@@ -1,21 +1,46 @@
-# Élevage.opti — Optimiseur Succès, Accouplements & Clonage (Dofus 3.7+)
+# Élevage.opti
 
-Application web dédiée à l'optimisation des succès d'élevage des **Dragodindes (66)**, **Muldos (120)** et **Volkornes (120)** selon les règles actualisées de Dofus 3.5 / 3.7+.
+Assistant d'élevage et suivi des succès pour **Dofus 3.7+**, couvrant les **66 Dragodindes**, **120 Muldos** et **120 Volkornes**.
 
-## Fonctionnalités clés
+Pensé pour tourner à côté du jeu, l'outil s'appuie uniquement sur l'état réel de l'étable — les montures **fécondes**, **non fécondes** et **stériles** — pour indiquer quoi accoupler, quoi cloner, quoi détruire et quoi capturer, sans perdre de lignées ni gaspiller de Makinas.
 
-- **Cycle continu en 4 phases** (remplaçant les étapes fictives E1–E10) :
-  1. **Mon Étable & Import IA/JSON** : gestion des stocks `Fécondes`, `Non fécondes (Enclos)` et `Stériles` + import compatible `dragodinde.fr` et captures d'écran IA.
-  2. **Accoupler** : compteurs de croisements en direct (`+1 Cible ♂`, `+1 Cible ♀`, `+1 Échec`), passage automatique des 2 parents en `Stériles`, ajout du bébé en `Non féconde`, validation automatique du succès et recommandations **Optimakina (+20%) / Animakina** adaptées au palier.
-  3. **Détruire & Cloner les Stériles** : séparation par génération entre la **liste rouge à détruire/extraire d'abord** (pour ne pas polluer le 50/50) et la **liste verte des paires à cloner** (paires identiques 100% garanties + duos utiles avec sélection en 1 clic de la monture gardée).
-  4. **Enclos & Captures** : priorisation des montures non fécondes selon le nombre d'enclos débloqués et suggestions de captures G1 sauvages.
-- **Annulation rapide (`Ctrl+Z`)**, sauvegarde automatique locale (`localStorage`) et export/import `.json`.
+---
 
-## Commandes
+## Fonctionnalités
+
+### Mode Élevage : la boucle en 4 temps
+
+1. **Étable** — Renseigner les stocks par génération et par sexe, importer une sauvegarde (`dragodinde.fr` ou `.json`), ou passer par l'import assisté à partir d'une capture d'écran.
+2. **Accoupler** — Enchaîner les croisements recommandés en un clic (`+1 Cible ♂`, `+1 Cible ♀`, `+1 Échec`). À chaque clic, les deux parents passent en stériles, le bébé rejoint les non fécondes et le succès correspondant est coché. Des recommandations **Optimakina (+20 %)** et **Animakina** s'affichent selon le palier et les réglages.
+3. **Cloner** — Nettoyer d'abord les stériles inutiles (liste rouge à extraire ou relâcher pour ne pas fausser le 50/50), puis cloner les meilleures paires (paires identiques garanties à 100 %, ou duos utiles avec choix de la monture à conserver).
+4. **Enclos** — Prioriser les montures non fécondes à monter en maturité/amour/endurance selon le nombre d'enclos débloqués, et repérer rapidement les captures G1 sauvages manquantes.
+
+En parallèle, deux onglets dédiés restent accessibles à tout moment :
+- **Succès** : vue globale de la progression par génération (`G1` à `G10`).
+- **Arbre** : explorateur des lignées et de toutes les recettes (y compris les recettes multiples des Muldos et Volkornes).
+
+### Mode Enclos & Timers
+
+Basculer vers **Enclos & Timers** depuis l'en-tête permet de suivre les jauges d'enclos en cours et de recevoir une alerte visuelle et sonore dès qu'un timer arrive à terme — même depuis le mode Élevage.
+
+### Confort en session de jeu
+
+- **Filet de sécurité `Ctrl+Z`** : annuler la dernière action à tout moment en cas de clic trop rapide.
+- **Réglages adaptés à l'avancée** : nombre d'enclos, niveau moyen des parents, stratégie Makina, cible prioritaire et bonus **Almanax (+20 %)**.
+- **100 % local et sans compte** : les données restent enregistrées dans le navigateur, avec export/import `.json` pour les sauvegardes.
+- **Tutoriel interactif** : tester la prise en main sur des données de démonstration sans écraser l'étable actuelle.
+
+---
+
+## Lancer l'application en local
+
+Prérequis : [Node.js](https://nodejs.org/).
 
 ```bash
 npm install
-npm run dev      # Serveur de développement local
-npm run test     # Suite de tests unitaires (Vitest)
-npm run build    # Build de production (dist/)
+npm run dev      # Serveur de développement
+npm run test     # Lancer la suite de tests (Vitest)
+npm run build    # Générer le build de production dans dist/
 ```
+
+Sous Windows, après un `npm run build`, le lanceur `Elevage.opti.exe` permet aussi de démarrer un serveur local sur `http://localhost:5173/` et d'ouvrir l'application directement dans le navigateur.
