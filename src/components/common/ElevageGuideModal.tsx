@@ -135,7 +135,7 @@ export const ElevageGuideModal: React.FC<ElevageGuideModalProps> = ({
                 <ol className="list-decimal space-y-1.5 pl-4 leading-relaxed text-zinc-300">
                   <li>
                     <strong className="font-semibold text-[#f4f4f5]">Étable :</strong> importe ton
-                    inventaire (OCR JSON ou saisie G1) par statut (<em>Fécondes</em>,{' '}
+                    inventaire (via screenshots ou saisie G1) par statut (<em>Fécondes</em>,{' '}
                     <em>Non fécondes</em>, <em>Stériles</em>).
                   </li>
                   <li>

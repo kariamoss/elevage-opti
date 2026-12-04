@@ -880,7 +880,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </h3>
                 <p className="text-xs text-[#a1a1aa] leading-relaxed">
                   Sauvegarde intégrale de toutes les espèces (étable, succès et réglages),
-                  distincte de l&apos;import OCR par lots de l&apos;onglet Étable.
+                  distincte de l&apos;import par screenshots de l&apos;onglet Étable.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button

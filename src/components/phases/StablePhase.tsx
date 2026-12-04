@@ -270,7 +270,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               Démarrage rapide — {meta.labelPlural}
             </p>
             <p className="text-sm text-zinc-300">
-              Importe ton étable via OCR JSON en une passe, ou saisis tes captures sauvages G1 ci-dessous puis clique sur <strong>Plan d’accouplement</strong>.
+              Importe ton étable à partir de screenshots, ou saisis tes captures sauvages G1 ci-dessous puis clique sur <strong>Plan d’accouplement</strong>.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -280,7 +280,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
             >
               <FileJson className="h-4 w-4 text-zinc-400" />
-              Ouvrir l’import OCR
+              Importer via screenshot
             </button>
             {onReplayTutorial && (
               <button
@@ -345,12 +345,12 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               {copiedPrompt ? (
                 <>
                   <Check className="h-4 w-4 text-emerald-400" />
-                  Prompt OCR universel copié !
+                  Prompt copié !
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4 text-zinc-400" />
-                  Copier le prompt OCR universel
+                  Copier le prompt IA (screenshots)
                 </>
               )}
             </button>
@@ -683,7 +683,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
 
         {/* Search & Filters */}
         <div className="flex flex-wrap items-center gap-2.5 border-t border-white/10 pt-3">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[200px] sm:flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
             <input
               type="text"
@@ -756,7 +756,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               </p>
               <p className="mt-1">
                 {!showEmpty
-                  ? 'Affiche les montures G1 pour saisir tes captures de départ ou utilise l’import OCR.'
+                  ? 'Affiche les montures G1 pour saisir tes captures de départ ou utilise l’import via screenshot.'
                   : 'Aucune monture ne correspond aux filtres actuels.'}
               </p>
             </div>
@@ -811,13 +811,13 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                 <div
                   key={node.id}
                   data-tutorial={nodeIdx === 0 ? 'stable-first-card' : undefined}
-                  className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 transition ${
+                  className={`flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 transition ${
                     total > 0
                       ? 'border-white/10 bg-[#0c0d10] hover:border-white/20'
                       : 'border-white/5 bg-[#0c0d10]/50 opacity-80 hover:border-white/15 hover:opacity-100'
                   }`}
                 >
-                  <div className="min-w-[170px] flex-1">
+                  <div className="min-w-0 flex-1 sm:min-w-[170px]">
                     <MountBadge
                       node={node}
                       variant="plain"
@@ -829,7 +829,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   </div>
 
                   {/* Male & Female Counters + Fixed Trash Slot */}
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:flex-nowrap sm:justify-start sm:gap-2.5">
                     <div className="flex items-center gap-1">
                       <span className="text-sm font-bold text-sky-400" title="Mâles">
                         ♂

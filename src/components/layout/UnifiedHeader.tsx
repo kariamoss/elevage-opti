@@ -197,11 +197,11 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   const focusedNode = settings.targetNodeId ? meta.byId[settings.targetNodeId] : null;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0c0d10]/95 backdrop-blur-md">
-      <div className="mx-auto max-w-[2080px] px-4 sm:px-6 lg:px-8">
+    <header className="relative sm:sticky sm:top-0 z-40 border-b border-white/10 bg-[#0c0d10]/95 backdrop-blur-md">
+      <div className="mx-auto max-w-[2080px] px-3 sm:px-6 lg:px-8">
         {/* Row 1: Brand + Mode Toggle + Species Switcher + Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 py-2">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2 sm:gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
             <div className="flex items-center gap-2">
               <img
                 src="/icon-256.png"
@@ -236,7 +236,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                 type="button"
                 aria-pressed={workspaceMode === 'elevage'}
                 onClick={() => onChangeWorkspaceMode('elevage')}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-[0.8125rem] ${
                   workspaceMode === 'elevage'
                     ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                     : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
@@ -250,7 +250,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                 data-tutorial="workspace-mode-enclos"
                 aria-pressed={workspaceMode === 'enclos'}
                 onClick={() => onChangeWorkspaceMode('enclos')}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-[0.8125rem] ${
                   workspaceMode === 'enclos'
                     ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                     : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
@@ -275,12 +275,12 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-start sm:gap-2.5">
             {workspaceMode === 'elevage' && (
-              /* Species Switcher */
+              /* Species Switcher (compact 3-col grid on mobile, inline flex on desktop) */
               <div
                 data-tutorial="species-switcher"
-                className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#13151a] p-0.5"
+                className="grid w-full grid-cols-3 gap-0.5 rounded-lg border border-white/10 bg-[#13151a] p-0.5 sm:flex sm:w-auto sm:items-center"
               >
                 {SPECIES_LIST.map((speciesId) => {
                   const m = SPECIES_REGISTRY[speciesId];
@@ -291,15 +291,18 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                       key={speciesId}
                       type="button"
                       onClick={() => setActiveSpecies(speciesId)}
-                      className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
+                      className={`flex min-w-0 items-center justify-center gap-1 rounded-md border px-1.5 py-1.5 text-xs font-semibold transition sm:justify-start sm:gap-1.5 sm:px-3 sm:text-[0.8125rem] ${
                         isActive
                           ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                           : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
                       }`}
                     >
-                      <span className="truncate">{m.labelPlural}</span>
+                      <span className="truncate sm:hidden">
+                        {speciesId === 'dragodinde' ? 'Drago' : m.labelPlural}
+                      </span>
+                      <span className="hidden truncate sm:inline">{m.labelPlural}</span>
                       <span
-                        className={`rounded border px-1.5 py-0.5 font-mono text-xs font-semibold leading-none tabular-nums ${
+                        className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[0.6875rem] font-semibold leading-none tabular-nums sm:px-1.5 sm:text-xs ${
                           isActive
                             ? 'border-white/10 bg-[#1a1d24] text-zinc-200'
                             : 'border-transparent bg-[#1a1d24]/70 text-zinc-400'

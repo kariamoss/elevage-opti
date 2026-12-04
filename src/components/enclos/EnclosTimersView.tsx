@@ -576,7 +576,7 @@ export const EnclosTimersView: React.FC = () => {
           NIVEAU 3 — VIDANGE (200k max, replié par défaut)
           ===================================================================== */}
       <details className="rounded-xl border border-white/10 bg-[#13151a] px-4 py-2.5 group">
-        <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold text-zinc-300 transition hover:text-zinc-100 group-open:text-zinc-100 select-none">
+        <summary className="flex flex-wrap min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold text-zinc-300 transition hover:text-zinc-100 group-open:text-zinc-100 select-none">
           <span className="inline-flex items-center gap-2">
             <Clock className="h-4 w-4 text-zinc-400" />
             <span>Paliers &amp; Vidange (200k max)</span>

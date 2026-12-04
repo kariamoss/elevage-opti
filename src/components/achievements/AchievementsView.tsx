@@ -180,7 +180,7 @@ export const AchievementsView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 border-t border-white/10 pt-3">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[200px] sm:flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
             <input
               type="text"
@@ -221,7 +221,7 @@ export const AchievementsView: React.FC = () => {
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => setFilterMode(f.id)}
-                  className={`rounded border px-3 py-1 font-semibold transition ${
+                  className={`rounded border px-2.5 sm:px-3 py-1 font-semibold transition ${
                     isActive
                       ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                       : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'

@@ -418,11 +418,11 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
   const isFertile = ext.status === 'fertile';
   const countClass = isFertile ? 'text-sky-300' : 'text-rose-300';
   const btnClass = isFertile
-    ? 'inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-zinc-800 hover:text-zinc-100'
-    : 'inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-rose-400/35 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/15';
+    ? 'inline-flex min-h-9 sm:min-h-8 w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-zinc-800 hover:text-zinc-100'
+    : 'inline-flex min-h-9 sm:min-h-8 w-full sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-md border border-rose-400/35 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/15';
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/10 bg-[#0c0d10] px-3.5 py-2.5">
+    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 rounded-md border border-white/10 bg-[#0c0d10] px-3.5 py-2.5">
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -767,7 +767,10 @@ export const CloningPhase: React.FC = () => {
               data-tutorial={genIdx === 0 ? 'cloning-first-gen' : undefined}
               className="rounded-xl border border-white/10 bg-[#13151a] overflow-hidden"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0c0d10] px-4 py-2.5">
+              <div
+                data-tutorial={genIdx === 0 ? 'cloning-first-gen-header' : undefined}
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0c0d10] px-4 py-2.5"
+              >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
                     Génération {gen}
@@ -806,7 +809,10 @@ export const CloningPhase: React.FC = () => {
               <div className={`grid gap-4 p-4 sm:p-5 ${isSplit ? 'lg:grid-cols-2' : ''}`}>
                 {/* TO DESTROY / EXTRACT FIRST */}
                 {hasExtractions && (
-                  <div className="border border-white/10 border-t-2 border-t-rose-400/80 bg-[#13151a] p-3.5 space-y-3">
+                  <div
+                    data-tutorial={genIdx === 0 ? 'cloning-first-gen-destroy' : undefined}
+                    className="border border-white/10 border-t-2 border-t-rose-400/80 bg-[#13151a] p-3.5 space-y-3"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                       <div className="flex items-center gap-2">
                         <Flame className="h-4 w-4 text-rose-400" aria-hidden="true" />
@@ -874,7 +880,10 @@ export const CloningPhase: React.FC = () => {
                 {(hasPairs || hasEstimated || genPlan.heldForNextCycle.length > 0) && (
                   <div className="space-y-3">
                     {hasPairs && (
-                      <div className="border border-white/10 border-t-2 border-t-emerald-400/80 bg-[#13151a] p-3.5 space-y-3">
+                      <div
+                        data-tutorial={genIdx === 0 ? 'cloning-first-gen-pairs' : undefined}
+                        className="border border-white/10 border-t-2 border-t-emerald-400/80 bg-[#13151a] p-3.5 space-y-3"
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                           <div className="flex items-center gap-2">
                             <Recycle className="h-4 w-4 text-emerald-400" aria-hidden="true" />

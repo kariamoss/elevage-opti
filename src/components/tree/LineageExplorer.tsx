@@ -144,7 +144,7 @@ export const LineageExplorer: React.FC = () => {
       </aside>
 
       {/* Right Detail View */}
-      <section className="rounded-xl border border-white/10 bg-[#13151a] p-5 space-y-5">
+      <section className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
           <div className="space-y-2">
             <h1 className="sr-only">Arbre généalogique — {meta.labelPlural}</h1>
@@ -214,7 +214,7 @@ export const LineageExplorer: React.FC = () => {
                         : 'border border-white/10 bg-[#0c0d10]'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-2">
                         <div className="flex min-w-0 flex-col items-start gap-1">
                           <MountBadge node={nA} compact onClick={() => setSelectedId(nA.id)} />

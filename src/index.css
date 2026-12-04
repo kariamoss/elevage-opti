@@ -148,6 +148,25 @@
   .animate-tutorial-click-ring {
     animation: none;
   }
+
+  .animate-tutorial-tab-hop {
+    animation: none;
+  }
+}
+
+@keyframes tutorial-tab-hop {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 184, 46, 0.65);
+    background-color: rgba(245, 184, 46, 0.14);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(245, 184, 46, 0);
+    background-color: transparent;
+  }
+}
+
+.animate-tutorial-tab-hop {
+  animation: tutorial-tab-hop 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes tutorial-click-pulse {

@@ -48,7 +48,7 @@ export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ trav
       onClick={handleCopy}
       title={`Cliquer pour copier : ${travel.copy}`}
       aria-label={`Copier la commande de trajet ${travel.display}`}
-      className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-semibold tabular-nums transition ${
+      className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-semibold tabular-nums transition ${
         copied
           ? 'border-emerald-400/45 bg-[#1a1d24] text-emerald-200'
           : 'border-white/15 bg-[#1a1d24] text-zinc-200 hover:border-white/30 hover:bg-[#27272a] hover:text-zinc-100'
@@ -59,7 +59,7 @@ export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ trav
       ) : (
         <Copy className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
       )}
-      <span>{travel.display}</span>
+      <span className="truncate">{travel.display}</span>
       {copied && (
         <span className="font-sans text-[0.625rem] font-semibold text-emerald-300">Copié</span>
       )}

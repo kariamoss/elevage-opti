@@ -499,16 +499,16 @@ export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
 
                 {/* Barre 4 zones intégrée avec repères Actuelle / Cible */}
                 <div className="relative flex h-6 overflow-hidden rounded border border-white/10 select-none">
-                  <div className="w-[30%] border-r border-[#0c0d10] bg-yellow-300/15 flex items-center justify-center text-xs font-bold text-zinc-200 whitespace-nowrap">
+                  <div className="w-[30%] border-r border-[#0c0d10] bg-yellow-300/15 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-200 whitespace-nowrap">
                     Endu
                   </div>
-                  <div className="w-[20%] border-r border-[#0c0d10] bg-sky-400/20 flex items-center justify-center text-xs font-bold text-zinc-100 whitespace-nowrap">
+                  <div className="w-[20%] border-r border-[#0c0d10] bg-sky-400/20 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-100 whitespace-nowrap">
                     Endu+Matu
                   </div>
-                  <div className="w-[20%] border-r border-[#0c0d10] bg-rose-400/20 flex items-center justify-center text-xs font-bold text-zinc-100 whitespace-nowrap">
+                  <div className="w-[20%] border-r border-[#0c0d10] bg-rose-400/20 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-100 whitespace-nowrap">
                     Amour+Matu
                   </div>
-                  <div className="w-[30%] bg-rose-500/15 flex items-center justify-center text-xs font-bold text-zinc-200 whitespace-nowrap">
+                  <div className="w-[30%] bg-rose-500/15 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-200 whitespace-nowrap">
                     Amour
                   </div>
                   <div

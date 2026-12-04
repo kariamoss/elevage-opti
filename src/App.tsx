@@ -179,7 +179,7 @@ const MainShell: React.FC<{
         onOpenHelp={() => setElevageGuideOpen(true)}
       />
 
-      <main className="mx-auto w-full max-w-[2080px] flex-1 px-4 sm:px-6 lg:px-8 py-5">
+      <main className="mx-auto w-full max-w-[2080px] flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-5">
         {workspaceMode === 'enclos' ? (
           <EnclosTimersView />
         ) : (
@@ -251,7 +251,7 @@ const MainShell: React.FC<{
           key={activeToast.id}
           role="status"
           aria-live="polite"
-          className={`animate-toast-in fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border px-3.5 py-2.5 text-xs shadow-2xl ${
+          className={`animate-toast-in fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 flex max-w-[calc(100vw-1.5rem)] sm:max-w-md flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 rounded-lg border px-3.5 py-2.5 text-xs shadow-2xl ${
             activeToast.tone === 'error'
               ? 'border-rose-500/50 bg-[#1f1216] text-rose-100'
               : activeToast.tone === 'success'

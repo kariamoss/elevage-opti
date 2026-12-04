@@ -266,7 +266,10 @@ export const EnclosurePhase: React.FC = () => {
         data-tutorial="enclosure-promote-section"
         className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-3.5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          data-tutorial="enclosure-promote-header"
+          className="flex flex-wrap items-center justify-between gap-3"
+        >
           <h1 className="text-base font-bold text-zinc-100">
             Enclos — Montures non fécondes à monter ({totalFertileUseful})
           </h1>
@@ -298,12 +301,13 @@ export const EnclosurePhase: React.FC = () => {
           </div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {orderedFertileItems.map((item) => {
+            {orderedFertileItems.map((item, itemIdx) => {
               const node = meta.byId[item.nodeId];
               return (
                 <div
                   key={`${item.nodeId}_${item.sex}`}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0c0d10] px-4 py-3"
+                  data-tutorial={itemIdx === 0 ? 'enclosure-promote-first-card' : undefined}
+                  className="flex flex-wrap items-center justify-between gap-2.5 sm:flex-nowrap sm:gap-3 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-3 sm:px-4"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -484,7 +488,7 @@ export const EnclosurePhase: React.FC = () => {
                     <p className="text-xs text-zinc-400">{cap.reason}</p>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-0.5">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
                     <button
                       type="button"
                       onClick={() => addCapturedG1(cap.nodeId, cap.sex, 1, false)}

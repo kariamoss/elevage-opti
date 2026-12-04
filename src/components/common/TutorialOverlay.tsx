@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,6 +25,7 @@ interface TutorialStepDef {
   optimizationNote?: string;
   actionHint?: string;
   targetSelector: string;
+  mobileTargetSelector?: string;
   requiredWorkspace: WorkspaceMode;
   requiredTab: ActiveTab;
   advanceOnClickTarget?: boolean;
@@ -44,13 +45,14 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     title: '1. Étable — Statuts & ajout des montures',
     body: 'Ces onglets reprennent les statuts de ton étable en jeu : Fécondes (prêtes), Non fécondes (enclos) et Stériles (à trier). Ajuste ensuite tes montures ♂ et ♀ sur chaque carte avec − / + ou en tapant le nombre.',
     targetSelector: '[data-tutorial="stable-inventory-section"]',
+    mobileTargetSelector: '[data-tutorial="stable-status-tabs"], [data-tutorial="stable-first-card"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
   },
   {
     id: 'stable-import',
-    title: 'Import OCR en une passe',
-    body: 'Pour éviter de tout saisir à la main, « Importer » propose un prompt IA prêt à copier : colle le résultat de captures de ton étable en jeu pour charger tes montures en une seule fois.',
+    title: 'Importer via screenshot',
+    body: 'Pour éviter de tout saisir à la main, « Importer » donne un prompt à copier : envoie-le avec des screenshots de ton étable à une IA (ChatGPT, Gemini…), puis colle sa réponse ici pour charger toutes tes montures d’un coup.',
     targetSelector: '[data-tutorial="stable-import-btn"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
@@ -71,6 +73,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     body: 'Les croisements sont classés par génération visée (ici Cible G3). Indique le résultat obtenu en jeu (+1 ♂, +1 ♀ ou +1 Échec) pour garder ton stock et tes succès à jour automatiquement.',
     optimizationNote: 'L’appli choisit automatiquement les paires qui débloquent un maximum de succès manquants en un minimum de cycles.',
     targetSelector: '[data-tutorial="mating-first-group"]',
+    mobileTargetSelector: '[data-tutorial="mating-first-group-header"], [data-tutorial="mating-first-row"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'mating',
   },
@@ -85,11 +88,20 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     advanceOnClickTarget: true,
   },
   {
-    id: 'cloning-gen',
-    title: '3. Cloner — Détruire (rouge) puis cloner (vert)',
-    body: 'Une fois accouplées, tes montures deviennent stériles. À gauche en rouge (« À détruire / extraire ») : retire d’abord celles qui ne servent plus à aucun croisement. À droite en vert (« Paires à cloner ») : clone deux stériles utiles en jeu pour obtenir une monture non féconde, puis clique sur celle obtenue.',
+    id: 'cloning-destroy',
+    title: '3. Cloner — À détruire / extraire (rouge)',
+    body: 'Une fois accouplées, tes montures deviennent stériles. Retire d’abord celles en rouge qui ne servent plus à aucun croisement pour récupérer leurs ressources.',
+    targetSelector: '[data-tutorial="cloning-first-gen-destroy"]',
+    mobileTargetSelector: '[data-tutorial="cloning-first-gen-header"], [data-tutorial="cloning-first-gen-destroy"]',
+    requiredWorkspace: 'elevage',
+    requiredTab: 'cloning',
+  },
+  {
+    id: 'cloning-pairs',
+    title: '3. Cloner — Paires à cloner (vert)',
+    body: 'Ensuite, clone deux stériles utiles en jeu pour obtenir une monture non féconde, puis clique sur celle obtenue.',
     optimizationNote: 'L’appli repère quelles montures détruire sans risque, lesquelles cloner et lesquelles garder de côté pour le prochain cycle.',
-    targetSelector: '[data-tutorial="cloning-first-gen"]',
+    targetSelector: '[data-tutorial="cloning-first-gen-pairs"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'cloning',
   },
@@ -109,6 +121,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     body: 'Cette zone liste uniquement les montures Non fécondes encore utiles pour la suite de ton élevage. Dès qu’elles deviennent fécondes en jeu, passe-les en Fécondes d’un clic pour lancer le cycle suivant.',
     optimizationNote: 'Les montures non fécondes dont tu n’as plus besoin sont envoyées dans « À détruire / extraire » sur l’écran précédent : tu ne gaspilles aucune place d’enclos.',
     targetSelector: '[data-tutorial="enclosure-promote-section"]',
+    mobileTargetSelector: '[data-tutorial="enclosure-promote-header"], [data-tutorial="enclosure-promote-first-card"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'enclosure',
   },
@@ -180,7 +193,9 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   onChooseRestoreBackup,
 }) => {
   const step = TUTORIAL_STEPS[stepIndex] ?? TUTORIAL_STEPS[0];
+  const maskId = useId();
   const [targetRect, setTargetRect] = useState<SpotlightRect | null>(null);
+  const [navTabRect, setNavTabRect] = useState<SpotlightRect | null>(null);
   const [resetSpecies, setResetSpecies] = useState<SpeciesId>('dragodinde');
   const [boxSize, setBoxSize] = useState<{ width: number; height: number }>({
     width: 340,
@@ -215,10 +230,48 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   const measureTarget = useCallback(() => {
     if (phase !== 'tour') {
       setTargetRect(null);
+      setNavTabRect(null);
       return;
     }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    // Measure current active menu tab in header so it stays un-dimmed across steps
+    if (step.id !== 'achievements-tree' && step.requiredWorkspace === 'elevage') {
+      const navEl = document.querySelector(
+        `[data-tutorial="nav-${step.requiredTab}"]`
+      ) as HTMLElement | null;
+      if (navEl) {
+        const nr = navEl.getBoundingClientRect();
+        if (nr.width > 0 && nr.height > 0 && nr.bottom > 0 && nr.top < vh) {
+          const nPad = 3;
+          const nLeft = Math.max(2, nr.left - nPad);
+          const nTop = Math.max(2, nr.top - nPad);
+          const nRight = Math.min(vw - 2, nr.right + nPad);
+          const nBottom = Math.min(vh - 2, nr.bottom + nPad);
+          setNavTabRect({
+            top: nTop,
+            left: nLeft,
+            width: Math.max(0, nRight - nLeft),
+            height: Math.max(0, nBottom - nTop),
+          });
+        } else {
+          setNavTabRect(null);
+        }
+      } else {
+        setNavTabRect(null);
+      }
+    } else {
+      setNavTabRect(null);
+    }
+
+    const activeSelector =
+      vw < 640 && step.mobileTargetSelector
+        ? step.mobileTargetSelector
+        : step.targetSelector;
+
     const elements = Array.from(
-      document.querySelectorAll(step.targetSelector)
+      document.querySelectorAll(activeSelector)
     ) as HTMLElement[];
     const visibleRects = elements
       .map((el) => ({ el, rect: el.getBoundingClientRect() }))
@@ -234,8 +287,6 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     const unionRight = Math.max(...visibleRects.map(({ rect }) => rect.right));
     const unionBottom = Math.max(...visibleRects.map(({ rect }) => rect.bottom));
 
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
     const left = Math.max(4, unionLeft - SPOTLIGHT_PAD);
     const top = Math.max(4, unionTop - SPOTLIGHT_PAD);
     const right = Math.min(vw - 4, unionRight + SPOTLIGHT_PAD);
@@ -252,11 +303,22 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
       lastScrolledStepRef.current = stepIndex;
       const firstEl = visibleRects[0].el;
       const inHeader = Boolean(firstEl.closest('header'));
-      if (!inHeader && (unionTop < 110 || unionBottom > vh - 160)) {
+      if (inHeader) {
+        if (unionTop < 0 || unionBottom > vh) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      } else if (vw < 640) {
+        if (unionTop < 12 || unionBottom > vh - 160) {
+          window.scrollTo({
+            top: Math.max(0, window.scrollY + unionTop - 12),
+            behavior: 'smooth',
+          });
+        }
+      } else if (unionTop < 110 || unionBottom > vh - 160) {
         firstEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
-  }, [phase, step.targetSelector, stepIndex]);
+  }, [phase, step.id, step.requiredWorkspace, step.requiredTab, step.targetSelector, step.mobileTargetSelector, stepIndex]);
 
   // Keep spotlight synced on resize, scroll, and DOM transitions
   useLayoutEffect(() => {
@@ -463,13 +525,20 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                           type="button"
                           aria-pressed={active}
                           onClick={() => setResetSpecies(spId)}
-                          className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          className={`rounded-md border px-2 py-1.5 text-xs font-semibold transition sm:px-2.5 ${
                             active
                               ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                               : 'border-white/10 bg-[#0c0d10] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
                           }`}
                         >
-                          {SPECIES_REGISTRY[spId].labelPlural}
+                          <span className="sm:hidden">
+                            {spId === 'dragodinde'
+                              ? 'Drago'
+                              : SPECIES_REGISTRY[spId].labelPlural}
+                          </span>
+                          <span className="hidden sm:inline">
+                            {SPECIES_REGISTRY[spId].labelPlural}
+                          </span>
                         </button>
                       );
                     })}
@@ -512,7 +581,8 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   // Compute floating text-box position following the spotlight rect
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-  const cardW = Math.min(384, vw - VIEWPORT_MARGIN * 2);
+  const maxCardW = vw < 640 ? 352 : 384;
+  const cardW = Math.min(maxCardW, vw - VIEWPORT_MARGIN * 2);
   const cardH = boxSize.height || 180;
   const gap = 12;
 
@@ -566,22 +636,76 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
 
   return (
     <>
-      {/* 4-panel dimming scrim leaving the spotlight hole completely interactive */}
+      {/* Dimming scrim with SVG mask leaving both targetRect and the current menu tab un-dimmed */}
+      <svg
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[60] h-full w-full"
+      >
+        <defs>
+          <mask id={maskId}>
+            <rect x="0" y="0" width="100%" height="100%" fill="white" />
+            {targetRect && (
+              <rect
+                x={targetRect.left}
+                y={targetRect.top}
+                width={targetRect.width}
+                height={targetRect.height}
+                rx={8}
+                fill="black"
+                style={{
+                  x: targetRect.left,
+                  y: targetRect.top,
+                  width: targetRect.width,
+                  height: targetRect.height,
+                  transition: 'all 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+                }}
+              />
+            )}
+            {navTabRect && (
+              <rect
+                x={navTabRect.left}
+                y={navTabRect.top}
+                width={navTabRect.width}
+                height={navTabRect.height}
+                rx={6}
+                fill="black"
+                style={{
+                  x: navTabRect.left,
+                  y: navTabRect.top,
+                  width: navTabRect.width,
+                  height: navTabRect.height,
+                  transition: 'all 280ms cubic-bezier(0.16, 1, 0.3, 1)',
+                }}
+              />
+            )}
+          </mask>
+        </defs>
+        <rect
+          x="0"
+          y="0"
+          width="100%"
+          height="100%"
+          fill="rgba(5, 6, 8, 0.75)"
+          mask={`url(#${maskId})`}
+        />
+      </svg>
+
+      {/* Transparent 4-panel click-blocker leaving only targetRect interactive */}
       {targetRect ? (
         <>
           <div
             aria-hidden="true"
-            className="fixed left-0 right-0 top-0 z-[60] bg-[#050608]/75 transition-all duration-150"
+            className="fixed left-0 right-0 top-0 z-[60]"
             style={{ height: Math.max(0, targetRect.top) }}
           />
           <div
             aria-hidden="true"
-            className="fixed bottom-0 left-0 right-0 z-[60] bg-[#050608]/75 transition-all duration-150"
+            className="fixed bottom-0 left-0 right-0 z-[60]"
             style={{ top: targetRect.top + targetRect.height }}
           />
           <div
             aria-hidden="true"
-            className="fixed left-0 z-[60] bg-[#050608]/75 transition-all duration-150"
+            className="fixed left-0 z-[60]"
             style={{
               top: targetRect.top,
               height: targetRect.height,
@@ -590,7 +714,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
           />
           <div
             aria-hidden="true"
-            className="fixed right-0 z-[60] bg-[#050608]/75 transition-all duration-150"
+            className="fixed right-0 z-[60]"
             style={{
               top: targetRect.top,
               height: targetRect.height,
@@ -600,7 +724,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
           {/* Spotlight Frame: pulsing amber when click required, clean static frame when informational */}
           <div
             aria-hidden="true"
-            className={`pointer-events-none fixed z-[61] rounded-lg border-2 transition-all duration-150 ${
+            className={`pointer-events-none fixed z-[61] rounded-lg border-2 transition-all duration-200 ease-out ${
               step.advanceOnClickTarget
                 ? 'border-[#f5b82e] animate-tutorial-click-ring'
                 : 'border-white/55 shadow-[0_0_0_1px_rgba(12,13,16,0.9),0_10px_28px_rgba(0,0,0,0.65)]'
@@ -616,8 +740,27 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
       ) : (
         <div
           aria-hidden="true"
-          className="fixed inset-0 z-[60] bg-[#050608]/75"
+          className="fixed inset-0 z-[60]"
         />
+      )}
+
+      {/* Gliding Active Menu Tab Indicator (un-dimmed tab transition cue) */}
+      {navTabRect && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed z-[61] rounded-md border border-white/40 transition-[top,left,width,height] duration-300 ease-out"
+          style={{
+            top: navTabRect.top,
+            left: navTabRect.left,
+            width: navTabRect.width,
+            height: navTabRect.height,
+          }}
+        >
+          <span
+            key={step.requiredTab}
+            className="absolute inset-0 rounded-md animate-tutorial-tab-hop"
+          />
+        </div>
       )}
 
       {/* Floating Concise Text-Box */}
@@ -632,7 +775,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
           left: boxLeft,
           width: cardW,
         }}
-        className="fixed z-[62] rounded-lg border border-white/20 bg-[#13151a] p-3.5 text-[#f4f4f5] shadow-[0_18px_48px_rgba(0,0,0,0.82)] transition-all duration-150"
+        className="fixed z-[62] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-lg border border-white/20 bg-[#13151a] p-3.5 text-[#f4f4f5] shadow-[0_18px_48px_rgba(0,0,0,0.82)] transition-all duration-150"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">

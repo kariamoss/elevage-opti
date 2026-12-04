@@ -487,7 +487,7 @@ export const MatingPhase: React.FC = () => {
           }
           setSelectedKeyboardLineId(line.id);
         }}
-        className={`px-4 py-3.5 transition last:rounded-b-xl ${
+        className={`px-3 py-3 sm:px-4 sm:py-3.5 transition last:rounded-b-xl ${
           isKeyboardTarget
             ? 'bg-[#27272a] ring-1 ring-inset ring-white/[0.28]'
             : lineDone
@@ -497,52 +497,58 @@ export const MatingPhase: React.FC = () => {
             : 'hover:bg-white/[0.02]'
         } ${isRecentlyChanged ? 'animate-line-reopt' : ''}`}
       >
-        <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-2.5 sm:gap-3.5 lg:flex-row lg:items-center lg:justify-between">
           {/* Couple -> Target */}
           <div className={hasMakinaAdvice ? 'space-y-2' : ''}>
-            <div className="flex flex-wrap items-center gap-2">
-              <MountBadge node={maleNode} sex="M" />
-              <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                ({availMale})
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:gap-2">
+              <span className="inline-flex max-w-full items-center gap-1.5">
+                <MountBadge node={maleNode} sex="M" />
+                <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                  ({availMale})
+                </span>
               </span>
               <span className="text-sm font-bold text-zinc-400">×</span>
-              <MountBadge node={femaleNode} sex="F" />
-              <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                ({availFemale})
+              <span className="inline-flex max-w-full items-center gap-1.5">
+                <MountBadge node={femaleNode} sex="F" />
+                <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                  ({availFemale})
+                </span>
               </span>
-              <ArrowRight className="h-4 w-4 text-zinc-400" />
-              <MountBadge node={targetNode} />
+              <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
+                <ArrowRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                <MountBadge node={targetNode} />
 
-              {unlockedEarly ? (
-                <span
-                  title={globalUnlockTooltip}
-                  className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                  Succès obtenu !
-                </span>
-              ) : isCompletedByCount ? (
-                <span className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                  Terminée
-                </span>
-              ) : !isNowObtained ? (
-                <span
-                  title={globalUnlockTooltip ?? 'Succès de naissance manquant'}
-                  className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-xs font-medium text-zinc-300"
-                >
-                  Succès
-                </span>
-              ) : (
-                <span
-                  title={parentReqTooltip}
-                  className={`rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-xs text-zinc-300 tabular-nums ${
-                    directChildren.length > 1 ? 'cursor-help' : ''
-                  }`}
-                >
-                  {parentReqLabel}
-                </span>
-              )}
+                {unlockedEarly ? (
+                  <span
+                    title={globalUnlockTooltip}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    Succès obtenu !
+                  </span>
+                ) : isCompletedByCount ? (
+                  <span className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    Terminée
+                  </span>
+                ) : !isNowObtained ? (
+                  <span
+                    title={globalUnlockTooltip ?? 'Succès de naissance manquant'}
+                    className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-xs font-medium text-zinc-300"
+                  >
+                    Succès
+                  </span>
+                ) : (
+                  <span
+                    title={parentReqTooltip}
+                    className={`rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-xs text-zinc-300 tabular-nums ${
+                      directChildren.length > 1 ? 'cursor-help' : ''
+                    }`}
+                  >
+                    {parentReqLabel}
+                  </span>
+                )}
+              </span>
             </div>
 
             {hasMakinaAdvice && (
@@ -553,8 +559,8 @@ export const MatingPhase: React.FC = () => {
           </div>
 
           {/* Counters & Contiguous 1 / 2 / 3 Quick Actions */}
-          <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:justify-end">
-            <div className="mr-1.5 flex flex-col items-end text-right">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5 lg:shrink-0 lg:justify-end">
+            <div className="flex w-full items-baseline justify-between border-t border-white/5 pt-2 sm:mr-1.5 sm:w-auto sm:flex-col sm:items-end sm:border-t-0 sm:pt-0 sm:text-right">
               <div className="font-mono text-sm font-bold text-zinc-200 tabular-nums whitespace-nowrap">
                 <span
                   className={
@@ -571,110 +577,112 @@ export const MatingPhase: React.FC = () => {
               </div>
             </div>
 
-            <button
-              type="button"
-              data-mating-action={`${line.id}-M`}
-              disabled={!canMateNow}
-              aria-label="Enregistrer +1 cible mâle"
-              title="Enregistrer +1 cible mâle (touche 1)"
-              onClick={(e) => {
-                recordMatingAttempt(line.id, 'target_M', {
-                  reproducteurBonusSex: reproBonus,
-                  anchor: getMatingAnchor(line.id, e.currentTarget),
-                });
-                if (reproBonus) {
-                  setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
-                }
-              }}
-              className={`inline-flex min-h-8 min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
-                canMateNow
-                  ? 'border-sky-400/35 bg-[#1a1d24] text-sky-100 hover:border-sky-400/60 hover:bg-sky-500/15 active:scale-[0.98]'
-                  : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
-              }`}
-            >
-              {isKeyboardTarget && (
-                <kbd className="shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-sky-300">
-                  1
-                </kbd>
-              )}
-              <span className="whitespace-nowrap">+1 ♂</span>
-            </button>
-
-            <button
-              type="button"
-              data-mating-action={`${line.id}-F`}
-              disabled={!canMateNow}
-              aria-label="Enregistrer +1 cible femelle"
-              title="Enregistrer +1 cible femelle (touche 2)"
-              onClick={(e) => {
-                recordMatingAttempt(line.id, 'target_F', {
-                  reproducteurBonusSex: reproBonus,
-                  anchor: getMatingAnchor(line.id, e.currentTarget),
-                });
-                if (reproBonus) {
-                  setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
-                }
-              }}
-              className={`inline-flex min-h-8 min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
-                canMateNow
-                  ? 'border-pink-400/35 bg-[#1a1d24] text-pink-100 hover:border-pink-400/60 hover:bg-pink-500/15 active:scale-[0.98]'
-                  : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
-              }`}
-            >
-              {isKeyboardTarget && (
-                <kbd className="shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-pink-300">
-                  2
-                </kbd>
-              )}
-              <span className="whitespace-nowrap">+1 ♀</span>
-            </button>
-
-            {/* +1 Echec & Options Chevron (Failure Baby + Repro) */}
-            <div className="inline-flex shrink-0">
+            <div className="flex w-full items-center gap-1.5 sm:contents">
               <button
                 type="button"
+                data-mating-action={`${line.id}-M`}
                 disabled={!canMateNow}
-                onClick={() => recordMatingAttempt(line.id, 'fail')}
-                title="Échec rapide sans garder le bébé : les 2 parents passent en Stériles"
-                className={`inline-flex min-h-8 min-w-[6.75rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-l-md border px-3 py-1.5 text-sm font-semibold transition ${
+                aria-label="Enregistrer +1 cible mâle"
+                title="Enregistrer +1 cible mâle (touche 1)"
+                onClick={(e) => {
+                  recordMatingAttempt(line.id, 'target_M', {
+                    reproducteurBonusSex: reproBonus,
+                    anchor: getMatingAnchor(line.id, e.currentTarget),
+                  });
+                  if (reproBonus) {
+                    setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
+                  }
+                }}
+                className={`inline-flex min-h-9 sm:min-h-8 flex-1 sm:flex-none sm:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 sm:px-3 py-1.5 text-sm font-semibold transition ${
                   canMateNow
-                    ? 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800'
+                    ? 'border-sky-400/35 bg-[#1a1d24] text-sky-100 hover:border-sky-400/60 hover:bg-sky-500/15 active:scale-[0.98]'
                     : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
                 }`}
               >
                 {isKeyboardTarget && (
-                  <kbd className="shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-zinc-300">
-                    3
+                  <kbd className="hidden md:inline-block shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-sky-300">
+                    1
                   </kbd>
                 )}
-                <span className="whitespace-nowrap">+1 Échec</span>
+                <span className="whitespace-nowrap">+1 ♂</span>
               </button>
+
               <button
                 type="button"
+                data-mating-action={`${line.id}-F`}
                 disabled={!canMateNow}
-                aria-expanded={isFailOpen}
-                aria-label="Options avancées : bonus Reproducteur ou bébé né lors de l'échec"
-                title="Options avancées : bonus Reproducteur (+2e bébé) ou préciser le bébé né lors de l'échec"
-                onClick={() => toggleFailDrawer(line.id)}
-                className={`inline-flex min-h-8 items-center gap-1 rounded-r-md border-y border-r px-2.5 py-1.5 text-sm font-semibold transition ${
-                  !canMateNow
-                    ? 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
-                    : isFailOpen || reproBonus
-                    ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
-                    : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:bg-zinc-800'
+                aria-label="Enregistrer +1 cible femelle"
+                title="Enregistrer +1 cible femelle (touche 2)"
+                onClick={(e) => {
+                  recordMatingAttempt(line.id, 'target_F', {
+                    reproducteurBonusSex: reproBonus,
+                    anchor: getMatingAnchor(line.id, e.currentTarget),
+                  });
+                  if (reproBonus) {
+                    setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
+                  }
+                }}
+                className={`inline-flex min-h-9 sm:min-h-8 flex-1 sm:flex-none sm:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 sm:px-3 py-1.5 text-sm font-semibold transition ${
+                  canMateNow
+                    ? 'border-pink-400/35 bg-[#1a1d24] text-pink-100 hover:border-pink-400/60 hover:bg-pink-500/15 active:scale-[0.98]'
+                    : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
                 }`}
               >
-                {reproBonus && (
-                  <span className="font-mono text-xs text-zinc-100 tabular-nums">
-                    +2e{reproBonus === 'M' ? '♂' : '♀'}
-                  </span>
+                {isKeyboardTarget && (
+                  <kbd className="hidden md:inline-block shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-pink-300">
+                    2
+                  </kbd>
                 )}
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${
-                    isFailOpen ? 'rotate-180' : ''
-                  }`}
-                />
+                <span className="whitespace-nowrap">+1 ♀</span>
               </button>
+
+              {/* +1 Echec & Options Chevron (Failure Baby + Repro) */}
+              <div className="inline-flex shrink-0">
+                <button
+                  type="button"
+                  disabled={!canMateNow}
+                  onClick={() => recordMatingAttempt(line.id, 'fail')}
+                  title="Échec rapide sans garder le bébé : les 2 parents passent en Stériles"
+                  className={`inline-flex min-h-9 sm:min-h-8 sm:min-w-[6.75rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-l-md border px-2.5 sm:px-3 py-1.5 text-sm font-semibold transition ${
+                    canMateNow
+                      ? 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800'
+                      : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                  }`}
+                >
+                  {isKeyboardTarget && (
+                    <kbd className="hidden md:inline-block shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-zinc-300">
+                      3
+                    </kbd>
+                  )}
+                  <span className="whitespace-nowrap">+1 Échec</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canMateNow}
+                  aria-expanded={isFailOpen}
+                  aria-label="Options avancées : bonus Reproducteur ou bébé né lors de l'échec"
+                  title="Options avancées : bonus Reproducteur (+2e bébé) ou préciser le bébé né lors de l'échec"
+                  onClick={() => toggleFailDrawer(line.id)}
+                  className={`inline-flex min-h-9 sm:min-h-8 items-center gap-1 rounded-r-md border-y border-r px-2 sm:px-2.5 py-1.5 text-sm font-semibold transition ${
+                    !canMateNow
+                      ? 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                      : isFailOpen || reproBonus
+                      ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                      : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:bg-zinc-800'
+                  }`}
+                >
+                  {reproBonus && (
+                    <span className="font-mono text-xs text-zinc-100 tabular-nums">
+                      +2e{reproBonus === 'M' ? '♂' : '♀'}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${
+                      isFailOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1077,7 +1085,10 @@ export const MatingPhase: React.FC = () => {
               data-tutorial={groupIdx === 0 ? 'mating-first-group' : undefined}
               className="rounded-xl border border-white/10 bg-[#13151a]"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-white/10 bg-[#0c0d10] px-4 py-2.5">
+              <div
+                data-tutorial={groupIdx === 0 ? 'mating-first-group-header' : undefined}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-white/10 bg-[#0c0d10] px-4 py-2.5"
+              >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
                     Cible G{gen}

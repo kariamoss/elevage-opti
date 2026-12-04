@@ -33,10 +33,10 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
 
   const variantClasses =
     variant === 'plain'
-      ? `inline-flex items-center gap-2 text-zinc-100 ${
+      ? `inline-flex max-w-full min-w-0 items-center gap-2 text-zinc-100 ${
           compact ? 'text-xs font-medium' : 'text-sm font-semibold'
         } ${onClick ? 'cursor-pointer rounded-md px-1 py-0.5 transition hover:text-amber-300' : ''}`
-      : `inline-flex items-center gap-2 rounded-md border border-white/10 bg-[#1a1d24] text-zinc-100 ${
+      : `inline-flex max-w-full min-w-0 items-center gap-2 rounded-md border border-white/10 bg-[#1a1d24] text-zinc-100 ${
           compact ? 'px-2 py-0.5 text-xs font-medium' : 'px-2.5 py-1 text-sm font-medium'
         } ${onClick ? 'cursor-pointer transition hover:border-amber-400/60 hover:bg-zinc-800' : ''}`;
 
