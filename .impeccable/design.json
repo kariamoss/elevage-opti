@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T21:50:26.000Z",
+  "title": "Design System: Élevage.opti",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Ambre Dofusien",
+        "canonical": "#f5b82e",
+        "tonalRamp": ["#2d2105", "#4a3609", "#72540d", "#9f7613", "#cc981b", "#f5b82e", "#f9cf69", "#fde8b0"]
+      },
+      "surface-canvas": {
+        "role": "neutral",
+        "displayName": "Graphite Profond",
+        "canonical": "#0c0d10",
+        "tonalRamp": ["#0c0d10", "#13151a", "#1a1d24", "#272a34", "#3b404f", "#525866", "#8c92a4", "#f4f4f5"]
+      },
+      "surface-panel": {
+        "role": "neutral",
+        "displayName": "Ardoise Console",
+        "canonical": "#13151a",
+        "tonalRamp": ["#0b0c0f", "#13151a", "#1b1e26", "#262b36", "#373e4d", "#555e70", "#9199a8", "#f4f4f5"]
+      },
+      "surface-elevated": {
+        "role": "neutral",
+        "displayName": "Acier Élevé",
+        "canonical": "#1a1d24",
+        "tonalRamp": ["#101216", "#1a1d24", "#232731", "#303542", "#434a5b", "#646d82", "#9ca3b5", "#f4f4f5"]
+      },
+      "surface-selected": {
+        "role": "neutral",
+        "displayName": "Zinc Actif",
+        "canonical": "#27272a",
+        "tonalRamp": ["#141416", "#1f1f22", "#27272a", "#37373c", "#4d4d54", "#71717a", "#a1a1aa", "#f4f4f5"]
+      },
+      "semantic-success": {
+        "role": "semantic",
+        "displayName": "Émeraude Clonage",
+        "canonical": "#34d399",
+        "tonalRamp": ["#052e1e", "#0a4c32", "#10734c", "#179b68", "#22c184", "#34d399", "#6ee7b7", "#d1fae5"]
+      },
+      "semantic-danger": {
+        "role": "semantic",
+        "displayName": "Rose Destruction",
+        "canonical": "#fb7185",
+        "tonalRamp": ["#3b0a14", "#611121", "#8c1a31", "#b92544", "#e13e60", "#fb7185", "#fda4af", "#ffe4e6"]
+      },
+      "semantic-male": {
+        "role": "semantic",
+        "displayName": "Ciel Mâle",
+        "canonical": "#38bdf8",
+        "tonalRamp": ["#07273b", "#0c4161", "#12608f", "#1a80bd", "#259fe3", "#38bdf8", "#7dd3fc", "#e0f2fe"]
+      },
+      "semantic-female": {
+        "role": "semantic",
+        "displayName": "Rose Femelle",
+        "canonical": "#f472b6",
+        "tonalRamp": ["#3b0a24", "#61113b", "#8c1a56", "#b92573", "#dd4293", "#f472b6", "#f9a8d4", "#fce7f3"]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Titres de phase et en-têtes de panneaux."
+      },
+      "metric-timer": {
+        "displayName": "Metric Timer",
+        "purpose": "Décomptes principaux d'enclos et heures de fin critiques en tabular-nums."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Libellés de lignes, explications Makina et infobulles."
+      },
+      "label": {
+        "displayName": "Mono Label",
+        "purpose": "Badges G1–G10, compteurs ♂/♀ et touches raccourcis 1/2/3."
+      }
+    },
+    "shadows": [
+      {
+        "name": "floating-overlay",
+        "value": "0 20px 25px -5px rgba(0,0,0,0.65)",
+        "purpose": "Modale réglages, popover retour parent et toast Ctrl+Z."
+      }
+    ],
+    "motion": [
+      {
+        "name": "toast-enter",
+        "value": "180ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Entrée douce du toast de confirmation en bas à droite."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Bouton d'action principal de la zone active (Ambre Dofusien exclusif).",
+      "html": "<button class=\"ds-btn-primary\">Lancer timer</button>",
+      "css": ".ds-btn-primary { background: #f5b82e; color: #0c0d10; border-radius: 6px; padding: 6px 12px; font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif; font-size: 12px; font-weight: 700; line-height: 1.4; border: none; cursor: pointer; transition: background 0.15s ease; } .ds-btn-primary:hover { background: #f9cf69; } .ds-btn-primary:focus-visible { outline: 2px solid #f5b82e; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Bouton utilitaire secondaire sur surface Acier Élevé avec couture 1 px.",
+      "html": "<button class=\"ds-btn-secondary\">Importer étable</button>",
+      "css": ".ds-btn-secondary { background: #1a1d24; color: #f4f4f5; border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 6px 10px; font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif; font-size: 12px; font-weight: 600; line-height: 1.4; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease; } .ds-btn-secondary:hover { background: #27272a; border-color: rgba(255,255,255,0.22); } .ds-btn-secondary:focus-visible { outline: 2px solid #f5b82e; outline-offset: 2px; }"
+    },
+    {
+      "name": "Selected Tab / Toggle",
+      "kind": "nav",
+      "refersTo": "button-secondary",
+      "description": "État sélectionné neutre à contraste élevé (surface-selected + border-active), sans ambre.",
+      "html": "<div class=\"ds-tab-group\"><button class=\"ds-tab ds-tab-active\">Phase 2 · Enclos</button><button class=\"ds-tab\">Phase 3 · Clonage</button></div>",
+      "css": ".ds-tab-group { display: inline-flex; gap: 4px; padding: 4px; background: #13151a; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; } .ds-tab { background: transparent; color: #a1a1aa; border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease; } .ds-tab:hover { color: #f4f4f5; background: #1a1d24; } .ds-tab-active { background: #27272a; color: #f4f4f5; border-color: rgba(255,255,255,0.28); } .ds-tab:focus-visible { outline: 2px solid #f5b82e; outline-offset: 2px; }"
+    },
+    {
+      "name": "ConfirmActionButton (Destructive Guard)",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Garde destructive en 2 clics armée sur place (Confirmer + Annuler).",
+      "html": "<div class=\"ds-confirm-group\"><button class=\"ds-btn-danger-confirm\">Confirmer purge (4s)</button><button class=\"ds-btn-cancel\">Annuler</button></div>",
+      "css": ".ds-confirm-group { display: inline-flex; align-items: center; gap: 6px; } .ds-btn-danger-confirm { background: rgba(251,113,133,0.16); color: #fb7185; border: 1px solid rgba(251,113,133,0.45); border-radius: 6px; padding: 6px 10px; font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif; font-size: 12px; font-weight: 700; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease; } .ds-btn-danger-confirm:hover { background: rgba(251,113,133,0.26); border-color: #fb7185; } .ds-btn-danger-confirm:focus-visible { outline: 2px solid #f5b82e; outline-offset: 2px; } .ds-btn-cancel { background: #1a1d24; color: #a1a1aa; border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 6px 10px; font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; transition: color 0.15s ease, border-color 0.15s ease; } .ds-btn-cancel:hover { color: #f4f4f5; border-color: rgba(255,255,255,0.28); } .ds-btn-cancel:focus-visible { outline: 2px solid #f5b82e; outline-offset: 2px; }"
+    },
+    {
+      "name": "MountBadge",
+      "kind": "chip",
+      "refersTo": "panel-card",
+      "description": "Pastille d'identification rapide d'une monture avec pastille bicolore diagonale, badge G{n} et sexe.",
+      "html": "<span class=\"ds-mount-badge\" tabindex=\"0\"><span class=\"ds-swatch\"></span><span class=\"ds-gen\">G3</span><span class=\"ds-name\">Roux</span><span class=\"ds-sex\">♂</span></span>",
+      "css": ".ds-mount-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1); background: #1a1d24; color: #f4f4f5; font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif; font-size: 12px; font-weight: 500; transition: background 0.15s ease, border-color 0.15s ease; } .ds-mount-badge:hover { background: #27272a; border-color: rgba(255,255,255,0.28); } .ds-mount-badge:focus-visible { outline: 2px solid #f5b82e; outline-offset: 2px; } .ds-swatch { width: 14px; height: 14px; border-radius: 9999px; background: #d96b27; box-shadow: inset 0 1px 2px rgba(0,0,0,0.4); } .ds-gen { background: #0c0d10; padding: 1px 4px; border-radius: 4px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; font-weight: 700; color: #f4f4f5; font-variant-numeric: tabular-nums; } .ds-sex { background: rgba(56,189,248,0.18); color: #38bdf8; padding: 1px 4px; border-radius: 4px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; font-weight: 700; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "La Console de Combat Élevage",
+    "overview": "Élevage.opti est une console opérationnelle sombre exclusive, conçue pour fonctionner en fenêtre partagée ou en Alt-Tab à côté du client Dofus 3.7. Toute l'interface privilégie la lisibilité immédiate, le contraste sur fond graphite profond et la séparation nette entre les actions rapides d'enregistrement et les actions destructives protégées.",
+    "keyCharacteristics": [
+      "Rail supérieur unifié regroupant espèces, actions globales, phases et progression G1–G10 sans scroller.",
+      "Chiffres tabulaires en JetBrains Mono pour les compteurs d'essais, ratios ♂/♀ et probabilités.",
+      "Encodage sémantique strict des couleurs : aucune teinte décorative superflue."
+    ],
+    "rules": [
+      {
+        "name": "The Single-CTA Amber Rule",
+        "body": "Ambre Dofusien (#f5b82e) est réservé EXCLUSIVEMENT au bouton d'action principal de la zone (ex: \"Lancer timer\") et au focus clavier. Les états sélectionnés (onglet actif, enclos sélectionné, preset 140k, toggle actif) utilisent un contraste neutre élevé (fond #27272a, texte #f4f4f5, bordure rgba(255,255,255,0.28)).",
+        "section": "colors"
+      },
+      {
+        "name": "The One-Accent-Per-Card Rule",
+        "body": "Une carte de stat (Amour, XP, Endu, Matu) n'affiche sa couleur sémantique que sur une bordure fine (2px) ou une pastille de 6px. Jamais d'aplats saturés pleine largeur sur les toggles ou sous-blocs.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do isoler chaque action destructive de masse derrière ConfirmActionButton et afficher le toast non bloquant Ctrl+Z.",
+      "Do utiliser tabular-nums sur tous les compteurs d'essais et de stocks."
+    ],
+    "donts": [
+      "Don't réintroduire de bascule vers un thème clair non maintenu ou de longs paragraphes introductifs en haut des phases.",
+      "Don't imbriquer un <button> interactif dans un élément role=\"checkbox\".",
+      "Don't colorer en ambre les onglets, presets ou toggles sélectionnés (utiliser surface-selected + border-active).",
+      "Don't afficher par défaut les tableaux de paliers, les encarts de conseils ou une double barre carburant au-dessus du slider."
+    ]
+  }
+}

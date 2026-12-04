@@ -1,0 +1,68 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import { CaptureTravelCommands } from '../../data';
+import { useBreedingStore } from '../../store/useBreedingStore';
+
+interface CaptureTravelCommandProps {
+  travel: CaptureTravelCommands;
+}
+
+/**
+ * Clickable Dofus /zaap + /travel command chip.
+ * Displays the concise single-/zaap command while copying the double-/zaap variant on click.
+ */
+export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ travel }) => {
+  const { notifyToast } = useBreedingStore();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(travel.copy);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => setCopied(false), 2000);
+      notifyToast(`Commande copiée : ${travel.copy}`, 'success', false);
+    } catch {
+      notifyToast(
+        'Accès au presse-papiers refusé : copie impossible automatiquement.',
+        'error',
+        false
+      );
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={`Cliquer pour copier : ${travel.copy}`}
+      aria-label={`Copier la commande de trajet ${travel.display}`}
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-semibold tabular-nums transition ${
+        copied
+          ? 'border-emerald-400/45 bg-[#1a1d24] text-emerald-200'
+          : 'border-white/15 bg-[#1a1d24] text-zinc-200 hover:border-white/30 hover:bg-[#27272a] hover:text-zinc-100'
+      }`}
+    >
+      {copied ? (
+        <Check className="h-3 w-3 shrink-0 text-emerald-400" aria-hidden="true" />
+      ) : (
+        <Copy className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
+      )}
+      <span>{travel.display}</span>
+      {copied && (
+        <span className="font-sans text-[0.625rem] font-semibold text-emerald-300">Copié</span>
+      )}
+    </button>
+  );
+};

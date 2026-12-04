@@ -1,0 +1,1171 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  RefreshCw,
+  Sparkles,
+  CheckCircle2,
+  ArrowRight,
+  Info,
+  Baby,
+  ChevronDown,
+  Search,
+  X,
+} from 'lucide-react';
+import { SPECIES_REGISTRY } from '../../data';
+import { getDirectDependentChildren } from '../../engine/demandSolver';
+import { getPossibleFailureOutcomes } from '../../engine/matingOutcomes';
+import { useBreedingStore, CelebrationAnchor } from '../../store/useBreedingStore';
+import { MatingLine, MountNode, Sex } from '../../types/breeding';
+import { MountBadge } from '../common/MountBadge';
+import { createMountSearchMatcher } from '../../utils/search';
+
+function getMatingAnchor(
+  lineId: string,
+  preferredEl?: HTMLElement | null,
+  fallbackActionKey?: 'M' | 'F'
+): CelebrationAnchor | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const escapedId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(lineId) : lineId;
+  const targetEl =
+    preferredEl ??
+    (fallbackActionKey
+      ? (document.querySelector(
+          `[data-mating-action="${escapedId}-${fallbackActionKey}"]`
+        ) as HTMLElement | null)
+      : null) ??
+    (document.querySelector(
+      `[data-mating-line-id="${escapedId}"]`
+    ) as HTMLElement | null);
+
+  if (!targetEl) return undefined;
+  const rect = targetEl.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return undefined;
+  return {
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
+  };
+}
+
+export const MatingPhase: React.FC = () => {
+  const {
+    state,
+    activeMatingLines,
+    matingDiffSummary,
+    lastReoptimizeEvent,
+    computedPlan,
+    recalculateMatingWave,
+    setAutoReoptimizeMating,
+    recordMatingAttempt,
+    setActiveTab,
+  } = useBreedingStore();
+
+  const sp = state.activeSpecies;
+  const meta = SPECIES_REGISTRY[sp];
+  const stock = state.stocks[sp];
+  const ach = state.achievements[sp];
+  const autoReoptimize = state.autoReoptimizeMating;
+
+  const [openFailLineId, setOpenFailLineId] = useState<string | null>(null);
+  const [failSearch, setFailSearch] = useState('');
+  const [failShowAllAncestors, setFailShowAllAncestors] = useState(false);
+  const [failReproMode, setFailReproMode] = useState(false);
+  const [pendingFailBabies, setPendingFailBabies] = useState<
+    { nodeId: string; sex: Sex }[]
+  >([]);
+  const [reproBonusByLine, setReproBonusByLine] = useState<Record<string, Sex | null>>({});
+  const [selectedKeyboardLineId, setSelectedKeyboardLineId] = useState<string | null>(null);
+  const [completedOpen, setCompletedOpen] = useState(false);
+  const [highlightedLineIds, setHighlightedLineIds] = useState<Set<string>>(() => new Set());
+  const prevPlannedReadyIdsRef = useRef<Set<string>>(new Set());
+
+  const closeFailDrawer = () => {
+    setOpenFailLineId(null);
+    setFailSearch('');
+    setFailShowAllAncestors(false);
+    setFailReproMode(false);
+    setPendingFailBabies([]);
+  };
+
+  const toggleFailDrawer = (lineId: string) => {
+    if (openFailLineId === lineId) {
+      closeFailDrawer();
+    } else {
+      setOpenFailLineId(lineId);
+      setFailSearch('');
+      setFailShowAllAncestors(false);
+      setFailReproMode(false);
+      setPendingFailBabies([]);
+    }
+  };
+
+  const hasEstimatedFecond = useMemo(
+    () =>
+      Object.values(stock).some(
+        (sc) => sc.sexEstimated?.fecond === true && sc.fecond.M + sc.fecond.F > 0
+      ),
+    [stock]
+  );
+
+  const summary = useMemo(() => {
+    let planned = 0;
+    let completed = 0;
+    let succM = 0;
+    let succF = 0;
+    let fails = 0;
+
+    for (const l of activeMatingLines) {
+      planned += l.plannedCount;
+      completed += l.completedCount;
+      succM += l.targetSuccessesM;
+      succF += l.targetSuccessesF;
+      fails += l.failuresCount;
+    }
+
+    let totalSterile = 0;
+    for (const counts of Object.values(stock)) {
+      totalSterile += counts.sterile.M + counts.sterile.F;
+    }
+
+    return {
+      planned,
+      completed,
+      succTotal: succM + succF,
+      succM,
+      succF,
+      fails,
+      totalSterile,
+    };
+  }, [activeMatingLines, stock]);
+
+  const { activeLines, completedLines } = useMemo(() => {
+    const active: MatingLine[] = [];
+    const completed: MatingLine[] = [];
+    for (const line of activeMatingLines) {
+      if (line.completedCount >= line.plannedCount) {
+        completed.push(line);
+      } else {
+        active.push(line);
+      }
+    }
+    return { activeLines: active, completedLines: completed };
+  }, [activeMatingLines]);
+
+  const groupedByGen = useMemo(() => {
+    const map = new Map<number, MatingLine[]>();
+    for (const line of activeLines) {
+      const list = map.get(line.targetGeneration) ?? [];
+      list.push(line);
+      map.set(line.targetGeneration, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[0] - a[0]);
+  }, [activeLines]);
+
+  // Actionable lines ordered as rendered (for 1/2/3 & ArrowUp/ArrowDown keyboard targeting)
+  const { plannedReady, overflowReady, actionableLines } = useMemo(() => {
+    const planned: MatingLine[] = [];
+    for (const [, lines] of groupedByGen) {
+      for (const l of lines) {
+        const availM = stock[l.maleId]?.fecond.M ?? 0;
+        const availF = stock[l.femaleId]?.fecond.F ?? 0;
+        if (availM >= 1 && availF >= 1) {
+          planned.push(l);
+        }
+      }
+    }
+    const overflow: MatingLine[] = [];
+    if (completedOpen) {
+      for (const l of completedLines) {
+        const availM = stock[l.maleId]?.fecond.M ?? 0;
+        const availF = stock[l.femaleId]?.fecond.F ?? 0;
+        if (availM >= 1 && availF >= 1) {
+          overflow.push(l);
+        }
+      }
+    }
+    return {
+      plannedReady: planned,
+      overflowReady: overflow,
+      actionableLines: [...planned, ...overflow],
+    };
+  }, [groupedByGen, completedLines, completedOpen, stock]);
+
+  // Subtle ~1.5s highlight on newly added or reallocated lines after reoptimization
+  useEffect(() => {
+    if (!lastReoptimizeEvent || lastReoptimizeEvent.species !== sp) {
+      setHighlightedLineIds(new Set());
+      return;
+    }
+    if (lastReoptimizeEvent.lineIds.length === 0) return;
+    setHighlightedLineIds(new Set(lastReoptimizeEvent.lineIds));
+    const timer = window.setTimeout(() => {
+      setHighlightedLineIds(new Set());
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [lastReoptimizeEvent, sp]);
+
+  // Move keyboard selection cleanly to the first uncompleted line when current line completes or reoptimizes
+  useEffect(() => {
+    const nextReadySet = new Set(plannedReady.map((l) => l.id));
+    if (selectedKeyboardLineId && !nextReadySet.has(selectedKeyboardLineId)) {
+      const wasActiveBefore = prevPlannedReadyIdsRef.current.has(selectedKeyboardLineId);
+      const isVisibleOverflow = overflowReady.some((l) => l.id === selectedKeyboardLineId);
+      if (wasActiveBefore || !isVisibleOverflow) {
+        setSelectedKeyboardLineId(plannedReady[0]?.id ?? null);
+      }
+    }
+    prevPlannedReadyIdsRef.current = nextReadySet;
+  }, [plannedReady, overflowReady, selectedKeyboardLineId]);
+
+  const activeKeyboardLine = useMemo(() => {
+    if (actionableLines.length === 0) return null;
+    if (selectedKeyboardLineId) {
+      const found = actionableLines.find((l) => l.id === selectedKeyboardLineId);
+      if (found) return found;
+    }
+    return actionableLines[0];
+  }, [actionableLines, selectedKeyboardLineId]);
+
+  // Close failure drawer on Escape
+  useEffect(() => {
+    if (!openFailLineId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeFailDrawer();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openFailLineId]);
+
+  // Fast keyboard shortcuts (1 = Cible M, 2 = Cible F, 3 = Echec, Up/Down = switch target row, R = Reoptimize)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (
+        document.querySelector(
+          '[role="dialog"][aria-modal="true"], [data-tutorial-overlay="true"]'
+        )
+      ) {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+      if (e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        recalculateMatingWave();
+        return;
+      }
+
+      if (!activeKeyboardLine || actionableLines.length === 0) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (actionableLines.length <= 1) return;
+        e.preventDefault();
+        const idx = actionableLines.findIndex((l) => l.id === activeKeyboardLine.id);
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = (idx + delta + actionableLines.length) % actionableLines.length;
+        setSelectedKeyboardLineId(actionableLines[nextIdx].id);
+        return;
+      }
+
+      const lineId = activeKeyboardLine.id;
+      const repro = reproBonusByLine[lineId] ?? null;
+
+      if (e.key === '1') {
+        e.preventDefault();
+        recordMatingAttempt(lineId, 'target_M', {
+          reproducteurBonusSex: repro,
+          anchor: getMatingAnchor(lineId, null, 'M'),
+        });
+        if (repro) setReproBonusByLine((p) => ({ ...p, [lineId]: null }));
+      } else if (e.key === '2') {
+        e.preventDefault();
+        recordMatingAttempt(lineId, 'target_F', {
+          reproducteurBonusSex: repro,
+          anchor: getMatingAnchor(lineId, null, 'F'),
+        });
+        if (repro) setReproBonusByLine((p) => ({ ...p, [lineId]: null }));
+      } else if (e.key === '3') {
+        e.preventDefault();
+        recordMatingAttempt(lineId, 'fail');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeKeyboardLine,
+    actionableLines,
+    reproBonusByLine,
+    recordMatingAttempt,
+    recalculateMatingWave,
+  ]);
+
+  const renderMakinaBadge = (line: MatingLine) => {
+    const { makina } = line;
+    if (makina.type === 'optimakina') {
+      return (
+        <div
+          title={makina.reason}
+          className="inline-flex cursor-help items-center gap-1 rounded border border-fuchsia-400/35 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-fuchsia-200 tabular-nums"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />
+          <span>
+            Optimakina G{makina.minMakinaGen}+ ({makina.effectiveRate}%)
+          </span>
+          <Info className="h-3 w-3 shrink-0 text-fuchsia-300/70" aria-hidden="true" />
+        </div>
+      );
+    }
+    if (makina.type === 'animakina_M' || makina.type === 'animakina_F') {
+      const wantM = makina.type === 'animakina_M';
+      return (
+        <div
+          title={makina.reason}
+          className={`inline-flex cursor-help items-center gap-1 rounded border bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold tabular-nums ${
+            wantM
+              ? 'border-sky-400/35 text-sky-200'
+              : 'border-pink-400/35 text-pink-200'
+          }`}
+        >
+          <Sparkles className={`h-3.5 w-3.5 ${wantM ? 'text-sky-400' : 'text-pink-400'}`} />
+          <span>
+            Animakina G{makina.minMakinaGen}+ → {wantM ? '♂' : '♀'}
+          </span>
+          <Info
+            className={`h-3 w-3 shrink-0 ${wantM ? 'text-sky-300/70' : 'text-pink-300/70'}`}
+            aria-hidden="true"
+          />
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const hasBetterPlan = matingDiffSummary.hasBetterPlan;
+  const reoptActionLabel =
+    autoReoptimize && !hasBetterPlan
+      ? 'Optimal'
+      : hasBetterPlan
+      ? matingDiffSummary.newGoalLines > 0
+        ? `Réoptimiser · +${matingDiffSummary.newGoalLines} ${
+            matingDiffSummary.newGoalLines > 1 ? 'cibles' : 'cible'
+          }`
+        : `Réoptimiser · ${matingDiffSummary.freedAttempts} ${
+            matingDiffSummary.freedAttempts > 1 ? 'essais' : 'essai'
+          }`
+      : 'Réoptimiser';
+
+  const renderMatingLineRow = (line: MatingLine, isTutorialFirstRow = false) => {
+    const maleNode = meta.byId[line.maleId];
+    const femaleNode = meta.byId[line.femaleId];
+    const targetNode = meta.byId[line.targetId];
+
+    const availMale = stock[line.maleId]?.fecond.M ?? 0;
+    const availFemale = stock[line.femaleId]?.fecond.F ?? 0;
+    const canMateNow = availMale >= 1 && availFemale >= 1;
+
+    const isNowObtained = !!ach.births[line.targetId];
+    const unlockedEarly = line.isMissingAchievement && isNowObtained;
+    const directChildren =
+      isNowObtained && !unlockedEarly
+        ? getDirectDependentChildren(
+            sp,
+            line.targetId,
+            computedPlan.demand,
+            ach.births
+          )
+        : [];
+    const parentReqLabel =
+      directChildren.length === 0
+        ? 'Parent requis'
+        : directChildren.length === 1
+        ? `Pour G${directChildren[0].generation} ${directChildren[0].name}`
+        : `Pour G${directChildren[0].generation} ${directChildren[0].name} +${
+            directChildren.length - 1
+          }`;
+    const parentReqTooltip =
+      directChildren.length === 0
+        ? 'Succès déjà validé ; ce croisement produit un parent requis pour la génération suivante'
+        : directChildren.length === 1
+        ? `Parent requis pour G${directChildren[0].generation} ${directChildren[0].name}`
+        : `Aussi requis pour (+${directChildren.length - 1}) : ${directChildren
+            .slice(1)
+            .map((c) => `G${c.generation} ${c.name}`)
+            .join(', ')}`;
+    const globalUnlockTooltip =
+      line.unlockedTargets.length > 0
+        ? `Débloque ${line.unlockedTargets.length} succès jusqu'en G10`
+        : undefined;
+    const isCompletedByCount = line.completedCount >= line.plannedCount;
+    const lineDone = isCompletedByCount || !canMateNow;
+    const totalTargetBorn = line.targetSuccessesM + line.targetSuccessesF;
+    const reproBonus = reproBonusByLine[line.id] ?? null;
+    const hasMakinaAdvice = line.makina.type !== 'none';
+    const canTargetKeyboard = canMateNow && (!isCompletedByCount || completedOpen);
+    const isKeyboardTarget = activeKeyboardLine?.id === line.id;
+    const isRecentlyChanged = highlightedLineIds.has(line.id);
+    const isFailOpen = openFailLineId === line.id && canMateNow;
+    const failureOutcomes = isFailOpen
+      ? getPossibleFailureOutcomes(
+          sp,
+          line.maleId,
+          line.femaleId,
+          line.targetId
+        )
+      : null;
+    const qFail = failSearch.trim();
+    const searchMatches =
+      isFailOpen && failureOutcomes && qFail
+        ? failureOutcomes.allNonTarget
+            .filter(createMountSearchMatcher(qFail))
+            .slice(0, 12)
+        : [];
+
+    const handlePickFailBaby = (
+      nodeId: string,
+      sex: Sex,
+      sourceEl?: HTMLElement | null
+    ) => {
+      const anchor = getMatingAnchor(line.id, sourceEl);
+      if (!failReproMode) {
+        recordMatingAttempt(line.id, 'fail', {
+          fallbackBaby: { nodeId, sex },
+          anchor,
+        });
+        closeFailDrawer();
+        return;
+      }
+      const next = [...pendingFailBabies, { nodeId, sex }];
+      if (next.length >= 2) {
+        recordMatingAttempt(line.id, 'fail', { fallbackBabies: next, anchor });
+        closeFailDrawer();
+      } else {
+        setPendingFailBabies(next);
+      }
+    };
+
+    const renderFailOutcomeRow = (node: MountNode) => (
+      <div
+        key={node.id}
+        className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5"
+      >
+        <MountBadge node={node} compact />
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={(e) => handlePickFailBaby(node.id, 'M', e.currentTarget)}
+            aria-label={`Échec avec naissance ${node.name} mâle`}
+            title={`Ajouter ${node.name} ♂ en enclos`}
+            className="rounded border border-sky-400/35 bg-[#1a1d24] px-2 py-1 text-xs font-bold text-sky-200 transition hover:border-sky-400/60 hover:bg-sky-500/15"
+          >
+            ♂
+          </button>
+          <button
+            type="button"
+            onClick={(e) => handlePickFailBaby(node.id, 'F', e.currentTarget)}
+            aria-label={`Échec avec naissance ${node.name} femelle`}
+            title={`Ajouter ${node.name} ♀ en enclos`}
+            className="rounded border border-pink-400/35 bg-[#1a1d24] px-2 py-1 text-xs font-bold text-pink-200 transition hover:border-pink-400/60 hover:bg-pink-500/15"
+          >
+            ♀
+          </button>
+        </div>
+      </div>
+    );
+
+    return (
+      <div
+        key={line.id}
+        data-mating-line-id={line.id}
+        data-tutorial={isTutorialFirstRow ? 'mating-first-row' : undefined}
+        onClick={(e) => {
+          if (!canTargetKeyboard) return;
+          if (
+            (e.target as HTMLElement).closest(
+              'button, a, input, select, textarea, summary'
+            )
+          ) {
+            return;
+          }
+          setSelectedKeyboardLineId(line.id);
+        }}
+        className={`px-4 py-3.5 transition last:rounded-b-xl ${
+          isKeyboardTarget
+            ? 'bg-[#27272a] ring-1 ring-inset ring-white/[0.28]'
+            : lineDone
+            ? 'bg-[#0c0d10]/55'
+            : canTargetKeyboard
+            ? 'cursor-pointer hover:bg-white/[0.02]'
+            : 'hover:bg-white/[0.02]'
+        } ${isRecentlyChanged ? 'animate-line-reopt' : ''}`}
+      >
+        <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
+          {/* Couple -> Target */}
+          <div className={hasMakinaAdvice ? 'space-y-2' : ''}>
+            <div className="flex flex-wrap items-center gap-2">
+              <MountBadge node={maleNode} sex="M" />
+              <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                ({availMale})
+              </span>
+              <span className="text-sm font-bold text-zinc-400">×</span>
+              <MountBadge node={femaleNode} sex="F" />
+              <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                ({availFemale})
+              </span>
+              <ArrowRight className="h-4 w-4 text-zinc-400" />
+              <MountBadge node={targetNode} />
+
+              {unlockedEarly ? (
+                <span
+                  title={globalUnlockTooltip}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  Succès obtenu !
+                </span>
+              ) : isCompletedByCount ? (
+                <span className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  Terminée
+                </span>
+              ) : !isNowObtained ? (
+                <span
+                  title={globalUnlockTooltip ?? 'Succès de naissance manquant'}
+                  className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-xs font-medium text-zinc-300"
+                >
+                  Succès
+                </span>
+              ) : (
+                <span
+                  title={parentReqTooltip}
+                  className={`rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-xs text-zinc-300 tabular-nums ${
+                    directChildren.length > 1 ? 'cursor-help' : ''
+                  }`}
+                >
+                  {parentReqLabel}
+                </span>
+              )}
+            </div>
+
+            {hasMakinaAdvice && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {renderMakinaBadge(line)}
+              </div>
+            )}
+          </div>
+
+          {/* Counters & Contiguous 1 / 2 / 3 Quick Actions */}
+          <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:justify-end">
+            <div className="mr-1.5 flex flex-col items-end text-right">
+              <div className="font-mono text-sm font-bold text-zinc-200 tabular-nums whitespace-nowrap">
+                <span
+                  className={
+                    isCompletedByCount ? 'text-emerald-400' : 'text-zinc-100'
+                  }
+                >
+                  {line.completedCount}
+                </span>{' '}
+                / {line.plannedCount} essais
+              </div>
+              <div className="font-mono text-xs text-zinc-400 tabular-nums whitespace-nowrap">
+                {totalTargetBorn} ok ({line.targetSuccessesM}♂ · {line.targetSuccessesF}
+                ♀){line.failuresCount > 0 && ` · ${line.failuresCount} éch.`}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-mating-action={`${line.id}-M`}
+              disabled={!canMateNow}
+              aria-label="Enregistrer +1 cible mâle"
+              title="Enregistrer +1 cible mâle (touche 1)"
+              onClick={(e) => {
+                recordMatingAttempt(line.id, 'target_M', {
+                  reproducteurBonusSex: reproBonus,
+                  anchor: getMatingAnchor(line.id, e.currentTarget),
+                });
+                if (reproBonus) {
+                  setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
+                }
+              }}
+              className={`inline-flex min-h-8 min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
+                canMateNow
+                  ? 'border-sky-400/35 bg-[#1a1d24] text-sky-100 hover:border-sky-400/60 hover:bg-sky-500/15 active:scale-[0.98]'
+                  : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+              }`}
+            >
+              {isKeyboardTarget && (
+                <kbd className="shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-sky-300">
+                  1
+                </kbd>
+              )}
+              <span className="whitespace-nowrap">+1 ♂</span>
+            </button>
+
+            <button
+              type="button"
+              data-mating-action={`${line.id}-F`}
+              disabled={!canMateNow}
+              aria-label="Enregistrer +1 cible femelle"
+              title="Enregistrer +1 cible femelle (touche 2)"
+              onClick={(e) => {
+                recordMatingAttempt(line.id, 'target_F', {
+                  reproducteurBonusSex: reproBonus,
+                  anchor: getMatingAnchor(line.id, e.currentTarget),
+                });
+                if (reproBonus) {
+                  setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
+                }
+              }}
+              className={`inline-flex min-h-8 min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
+                canMateNow
+                  ? 'border-pink-400/35 bg-[#1a1d24] text-pink-100 hover:border-pink-400/60 hover:bg-pink-500/15 active:scale-[0.98]'
+                  : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+              }`}
+            >
+              {isKeyboardTarget && (
+                <kbd className="shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-pink-300">
+                  2
+                </kbd>
+              )}
+              <span className="whitespace-nowrap">+1 ♀</span>
+            </button>
+
+            {/* +1 Echec & Options Chevron (Failure Baby + Repro) */}
+            <div className="inline-flex shrink-0">
+              <button
+                type="button"
+                disabled={!canMateNow}
+                onClick={() => recordMatingAttempt(line.id, 'fail')}
+                title="Échec rapide sans garder le bébé : les 2 parents passent en Stériles"
+                className={`inline-flex min-h-8 min-w-[6.75rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-l-md border px-3 py-1.5 text-sm font-semibold transition ${
+                  canMateNow
+                    ? 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800'
+                    : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                }`}
+              >
+                {isKeyboardTarget && (
+                  <kbd className="shrink-0 rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-zinc-300">
+                    3
+                  </kbd>
+                )}
+                <span className="whitespace-nowrap">+1 Échec</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canMateNow}
+                aria-expanded={isFailOpen}
+                aria-label="Options avancées : bonus Reproducteur ou bébé né lors de l'échec"
+                title="Options avancées : bonus Reproducteur (+2e bébé) ou préciser le bébé né lors de l'échec"
+                onClick={() => toggleFailDrawer(line.id)}
+                className={`inline-flex min-h-8 items-center gap-1 rounded-r-md border-y border-r px-2.5 py-1.5 text-sm font-semibold transition ${
+                  !canMateNow
+                    ? 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                    : isFailOpen || reproBonus
+                    ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                    : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:bg-zinc-800'
+                }`}
+              >
+                {reproBonus && (
+                  <span className="font-mono text-xs text-zinc-100 tabular-nums">
+                    +2e{reproBonus === 'M' ? '♂' : '♀'}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${
+                    isFailOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Inline Options Drawer: Repro (+2e cible) & Failure Outcomes */}
+        {isFailOpen && failureOutcomes && (
+          <div className="mt-3.5 rounded-lg border border-white/15 bg-[#0c0d10] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-200">
+                  <Baby className="h-4 w-4 text-zinc-400" />
+                  Repro (+2e bébé cible au prochain 1 / 2) :
+                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  {(['M', 'F'] as Sex[]).map((sx) => {
+                    const active = reproBonus === sx;
+                    return (
+                      <button
+                        key={sx}
+                        type="button"
+                        disabled={!canMateNow}
+                        aria-pressed={active}
+                        title="Capacité Reproducteur (3%) : ajoute un 2e bébé cible pour le prochain clic Cible"
+                        onClick={() =>
+                          setReproBonusByLine((p) => ({
+                            ...p,
+                            [line.id]: p[line.id] === sx ? null : sx,
+                          }))
+                        }
+                        className={`rounded border px-2.5 py-1 font-mono text-xs font-bold transition ${
+                          active
+                            ? sx === 'M'
+                              ? 'border-sky-400/60 bg-[#27272a] text-sky-200'
+                              : 'border-pink-400/60 bg-[#27272a] text-pink-200'
+                            : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-zinc-100'
+                        }`}
+                      >
+                        +2e {sx === 'M' ? '♂' : '♀'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {reproBonus && (
+                <span className="text-xs text-zinc-300">
+                  Armé : +2e {reproBonus === 'M' ? '♂' : '♀'} au prochain clic cible
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-zinc-100">
+                  Bébé né lors de l’échec (ajouté en Enclos) :
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={failReproMode}
+                  onClick={() => {
+                    setFailReproMode((v) => !v);
+                    setPendingFailBabies([]);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-bold transition ${
+                    failReproMode
+                      ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                      : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  <Baby className="h-3.5 w-3.5 text-zinc-400" />
+                  Repro (2 bébés)
+                </button>
+                {failReproMode && (
+                  <span className="text-xs text-zinc-300">
+                    {pendingFailBabies.length === 0
+                      ? 'Cliquez le 1er bébé'
+                      : `1/2 : ${meta.byId[pendingFailBabies[0].nodeId]?.name} ${
+                          pendingFailBabies[0].sex === 'M' ? '♂' : '♀'
+                        } — cliquez le 2e bébé`}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {failReproMode && pendingFailBabies.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      recordMatingAttempt(line.id, 'fail', {
+                        fallbackBabies: pendingFailBabies,
+                        anchor: getMatingAnchor(line.id, e.currentTarget),
+                      });
+                      closeFailDrawer();
+                    }}
+                    className="rounded border border-emerald-400/35 bg-[#1a1d24] px-3 py-1 text-xs font-bold text-emerald-200 hover:border-emerald-400/60 hover:bg-emerald-500/15"
+                  >
+                    Valider ({pendingFailBabies.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    recordMatingAttempt(line.id, 'fail');
+                    closeFailDrawer();
+                  }}
+                  className="rounded border border-white/10 bg-[#1a1d24] px-3 py-1 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+                >
+                  Échec sans garder
+                </button>
+                <button
+                  type="button"
+                  onClick={closeFailDrawer}
+                  aria-label="Fermer les options de croisement"
+                  className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {qFail ? (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Résultats dans {meta.labelPlural} ({searchMatches.length})
+                </div>
+                {searchMatches.length === 0 ? (
+                  <p className="text-sm text-zinc-400">
+                    Aucune monture trouvée pour « {failSearch} ».
+                  </p>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {searchMatches.map(renderFailOutcomeRow)}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {failureOutcomes.parents.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                      Parents directs
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {failureOutcomes.parents.map(renderFailOutcomeRow)}
+                    </div>
+                  </div>
+                )}
+
+                {failureOutcomes.crossAndDirect.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+                      Croisements possibles (autres)
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {failureOutcomes.crossAndDirect.map(renderFailOutcomeRow)}
+                    </div>
+                  </div>
+                )}
+
+                {failureOutcomes.ancestors.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                        Ancêtres (grands-parents)
+                      </span>
+                      {failureOutcomes.ancestors.length > 6 && (
+                        <button
+                          type="button"
+                          onClick={() => setFailShowAllAncestors((s) => !s)}
+                          className="text-xs font-semibold text-zinc-300 hover:text-zinc-100 hover:underline"
+                        >
+                          {failShowAllAncestors
+                            ? 'Réduire'
+                            : `Tout afficher (${failureOutcomes.ancestors.length})`}
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {(failShowAllAncestors
+                        ? failureOutcomes.ancestors
+                        : failureOutcomes.ancestors.slice(0, 6)
+                      ).map(renderFailOutcomeRow)}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="relative pt-0.5">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-zinc-500" />
+              <input
+                type="text"
+                value={failSearch}
+                onChange={(e) => setFailSearch(e.target.value)}
+                placeholder={`Autre ${meta.label.toLowerCase()} (généalogie élargie : ex. Amande, G1, Doré...)`}
+                className="w-full rounded-md border border-white/10 bg-[#13151a] py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+              />
+              {failSearch && (
+                <button
+                  type="button"
+                  onClick={() => setFailSearch('')}
+                  aria-label="Effacer la recherche"
+                  className="absolute right-2.5 top-2.5 rounded p-0.5 text-zinc-400 hover:text-zinc-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Compact KPI + Action Bar */}
+      <section className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-sm">
+            <h1 className="text-base font-bold text-zinc-100 mr-1">
+              Accouplements — {meta.labelPlural}
+            </h1>
+            <div className="flex items-center gap-1.5 rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 text-xs">
+              <span className="text-zinc-400">Essais</span>
+              <span className="font-mono font-bold text-zinc-100 tabular-nums">
+                {summary.completed}/{summary.planned}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 text-xs">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  summary.succTotal > 0 ? 'bg-emerald-400' : 'bg-zinc-600'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="text-zinc-400">Réussis</span>
+              <span className="font-mono font-bold text-zinc-100 tabular-nums">
+                {summary.succTotal}
+              </span>
+              <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                ({summary.succM}♂ · {summary.succF}♀)
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex items-center rounded-md border border-white/10 bg-[#0c0d10] p-0.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoReoptimize}
+                onClick={() => setAutoReoptimizeMating(!autoReoptimize)}
+                title={
+                  autoReoptimize
+                    ? 'Réoptimisation automatique active : met à jour les lignes restantes dès qu’une ligne se termine ou débloque son succès'
+                    : 'Réoptimisation manuelle : le plan reste figé jusqu’à ce que vous cliquiez sur Réoptimiser (R)'
+                }
+                className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  autoReoptimize
+                    ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                    : 'border-transparent bg-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    autoReoptimize ? 'bg-emerald-400' : 'bg-zinc-600'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>Auto</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={recalculateMatingWave}
+                title={
+                  hasBetterPlan
+                    ? 'Appliquer la réoptimisation des lignes restantes (R)'
+                    : autoReoptimize
+                    ? 'Le plan d’accouplement est à jour'
+                    : 'Recalculer les lignes restantes (R)'
+                }
+                className={`inline-flex items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-semibold tabular-nums transition ${
+                  hasBetterPlan && !autoReoptimize
+                    ? 'border-white/[0.28] bg-[#27272a] text-zinc-100 hover:bg-zinc-700/80'
+                    : autoReoptimize && !hasBetterPlan
+                    ? 'border-transparent bg-transparent text-zinc-400 hover:bg-[#1a1d24] hover:text-zinc-200'
+                    : 'border-transparent bg-[#1a1d24] text-zinc-200 hover:border-white/20 hover:bg-zinc-800'
+                }`}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    hasBetterPlan && !autoReoptimize
+                      ? 'text-zinc-100'
+                      : autoReoptimize && !hasBetterPlan
+                      ? 'text-zinc-500'
+                      : 'text-zinc-400'
+                  }`}
+                />
+                <span>{reoptActionLabel}</span>
+                {(!autoReoptimize || hasBetterPlan) && (
+                  <kbd className="rounded border border-white/15 bg-[#0c0d10] px-1.5 font-mono text-xs text-zinc-200">
+                    R
+                  </kbd>
+                )}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-tutorial="mating-go-cloning"
+              onClick={() => setActiveTab('cloning')}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] tabular-nums transition hover:bg-[#f7c54d]"
+            >
+              <span>Trier &amp; Cloner ({summary.totalSterile})</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {hasEstimatedFecond && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-3.5 py-2 text-sm text-zinc-300">
+            <div className="flex items-center gap-2">
+              <Info className="h-4 w-4 shrink-0 text-amber-400/90" aria-hidden="true" />
+              <span>
+                Des montures fécondes ont un sexe estimé : importe{' '}
+                <code className="rounded bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs text-zinc-100">
+                  feconde_male
+                </code>{' '}
+                en Étable pour un planning fiable.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('stable')}
+              className="shrink-0 font-semibold text-zinc-200 underline decoration-white/25 underline-offset-2 hover:text-white"
+            >
+              Étable
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Mating Lines by Target Generation */}
+      {activeMatingLines.length === 0 ? (
+        <section className="rounded-xl border border-dashed border-white/10 bg-[#13151a] p-10 text-center space-y-3">
+          <p className="text-base font-semibold text-zinc-200">
+            Aucun couple fécond compatible n’est prêt pour tes succès restants.
+          </p>
+          <p className="text-sm text-zinc-400">
+            Ajoute des montures en <strong>1. Étable</strong> ou passe tes non fécondes en
+            fécondes dans <strong>4. Enclos &amp; Captures</strong>.
+          </p>
+          <div className="flex justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('stable')}
+              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-200 hover:border-white/25 hover:bg-zinc-800"
+            >
+              Aller à l’Étable
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('enclosure')}
+              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 hover:border-white/25 hover:bg-zinc-800"
+            >
+              Enclos &amp; Captures
+            </button>
+          </div>
+        </section>
+      ) : groupedByGen.length === 0 ? (
+        <section className="rounded-xl border border-white/10 bg-[#13151a] px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-sm">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span className="font-semibold text-zinc-100">
+              Toutes les lignes planifiées de cette vague sont terminées ({completedLines.length}).
+            </span>
+            {hasBetterPlan && (
+              <span className="text-zinc-400">
+                Des parents libérés peuvent encore être réoptimisés (
+                <kbd className="rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-zinc-200">
+                  R
+                </kbd>
+                ).
+              </span>
+            )}
+          </div>
+        </section>
+      ) : (
+        groupedByGen.map(([gen, lines], groupIdx) => {
+          const noneMakinaLine = lines.find((l) => l.makina.type === 'none');
+          const baseRate = lines[0]?.makina.baseRate;
+          const groupCompleted = lines.reduce((a, l) => a + l.completedCount, 0);
+          const groupPlanned = lines.reduce((a, l) => a + l.plannedCount, 0);
+
+          return (
+            <section
+              key={gen}
+              data-tutorial={groupIdx === 0 ? 'mating-first-group' : undefined}
+              className="rounded-xl border border-white/10 bg-[#13151a]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-white/10 bg-[#0c0d10] px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
+                    Cible G{gen}
+                  </span>
+                  {noneMakinaLine ? (
+                    <span
+                      title={noneMakinaLine.makina.reason}
+                      className="inline-flex cursor-help items-center gap-1 rounded border border-white/10 bg-[#13151a] px-2 py-0.5 font-mono text-xs text-zinc-400 tabular-nums"
+                    >
+                      <span>Sans Makina ({noneMakinaLine.makina.effectiveRate}%)</span>
+                      <Info className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
+                    </span>
+                  ) : baseRate !== undefined ? (
+                    <span
+                      title={`Taux de base sans Makina : ${baseRate}%`}
+                      className="inline-flex items-center gap-1 rounded border border-white/10 bg-[#13151a] px-2 py-0.5 font-mono text-xs text-zinc-400 tabular-nums"
+                    >
+                      <span>Base {baseRate}%</span>
+                    </span>
+                  ) : null}
+                </div>
+                <span className="font-mono text-sm text-zinc-400 tabular-nums">
+                  {groupCompleted} / {groupPlanned} réalisés
+                </span>
+              </div>
+
+              <div className="divide-y divide-white/5">
+                {lines.map((line, lineIdx) =>
+                  renderMatingLineRow(line, groupIdx === 0 && lineIdx === 0)
+                )}
+              </div>
+            </section>
+          );
+        })
+      )}
+
+      {/* Completed Lines (Collapsible to keep active rows stable above) */}
+      {completedLines.length > 0 && (
+        <details
+          open={completedOpen}
+          onToggle={(e) => setCompletedOpen(e.currentTarget.open)}
+          className="rounded-xl border border-white/10 bg-[#13151a]"
+        >
+          <summary className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-zinc-300 select-none hover:text-zinc-100">
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              <span>Terminées ({completedLines.length})</span>
+            </span>
+            <span className="font-mono text-xs text-zinc-400 tabular-nums">
+              {completedLines.reduce((a, l) => a + l.completedCount, 0)} essais réalisés
+            </span>
+          </summary>
+          <div className="divide-y divide-white/5 border-t border-white/10">
+            {completedLines.map((line) => renderMatingLineRow(line))}
+          </div>
+        </details>
+      )}
+
+      {/* Resting Fecond Mounts */}
+      {computedPlan.restingMounts.length > 0 && (
+        <details className="rounded-xl border border-white/10 bg-[#13151a] p-4">
+          <summary className="cursor-pointer text-sm font-semibold text-zinc-300 tabular-nums">
+            Montures fécondes au repos ce tour (
+            {computedPlan.restingMounts.reduce((a, r) => a + r.count, 0)} sans partenaire immédiat)
+          </summary>
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {computedPlan.restingMounts.map((r, i) => {
+              const node = meta.byId[r.nodeId];
+              return (
+                <div
+                  key={`${r.nodeId}_${r.sex}_${i}`}
+                  className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-3 py-2.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <MountBadge node={node} sex={r.sex} compact />
+                    <p className="mt-1 truncate text-xs text-zinc-400" title={r.reason}>
+                      {r.reason}
+                    </p>
+                  </div>
+                  <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-200 tabular-nums">
+                    ×{r.count}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+};

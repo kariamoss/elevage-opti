@@ -1,0 +1,823 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AlarmMode,
+  DrainMode,
+  ENCLOS_LEGACY_KEYS,
+  ENCLOS_STORAGE_KEY,
+  EnclosItem,
+  EnclosTimerItem,
+  EnclosTimersState,
+  GAUGE_DEFS,
+  GAUGE_MAP,
+  GaugeKey,
+  MAX_FUEL,
+  MAX_STAT,
+  MassScope,
+  calcDrainMeta,
+  clamp,
+  computeGaugePointsNeeded,
+  createDefaultEnclosState,
+  fmtNum,
+  mergeEnclosState,
+  simulatePoints,
+  sortGaugeKeys,
+} from '../engine/enclosTimers';
+
+export interface EnclosToast {
+  id: number;
+  text: string;
+  tone: 'info' | 'success' | 'error';
+  canUndo: boolean;
+}
+
+export interface AlarmBanner {
+  title: string;
+  message: string;
+}
+
+interface UndoEntry {
+  label: string;
+  snapshot: EnclosTimersState;
+}
+
+export interface EnclosTimersContextValue {
+  state: EnclosTimersState;
+  currentEnclos: EnclosItem;
+  nowMs: number;
+  liveClock: string;
+  activeTimerCount: number;
+  doneTimerCount: number;
+  isAlarmRinging: boolean;
+  alarmBanner: AlarmBanner | null;
+  toast: EnclosToast | null;
+  canUndo: boolean;
+  lastUndoLabel: string | null;
+  inIframe: boolean;
+  notifPerm: NotificationPermission | 'unsupported';
+  undo: () => void;
+  dismissToast: () => void;
+  selectEnclos: (idx: number) => void;
+  renameEnclos: (idx: number, name: string) => void;
+  toggleGauge: (key: GaugeKey) => void;
+  applyCombo: (keys: GaugeKey[]) => void;
+  updateGaugeFuel: (key: GaugeKey, fuel: number, recordUndo?: boolean) => void;
+  updateGaugeMode: (key: GaugeKey, mode: DrainMode) => void;
+  updateStatCur: (key: GaugeKey, val: number) => void;
+  updateSer: (key: GaugeKey, field: 'serCur' | 'serTarget', val: number) => void;
+  updateXp: (field: 'xpLevel' | 'xpPct' | 'xpTarget', val: number) => void;
+  flipSerenityGauge: (fromKey: GaugeKey) => void;
+  setMassScope: (scope: MassScope) => void;
+  applyMassFuel: (mode: 'set' | 'add', value: number) => void;
+  startTimer: (key: GaugeKey, kind: 'goal' | 'drop') => void;
+  startBothActiveGoalTimers: () => void;
+  deleteTimer: (id: string) => void;
+  clearDoneTimers: () => void;
+  setAlarmMode: (mode: AlarmMode) => void;
+  setAlarmVol: (vol: number) => void;
+  testAlarm: () => void;
+  stopAlarmSound: () => void;
+  dismissAlarmBanner: () => void;
+  requestNotifications: () => Promise<'modal' | 'done'>;
+  resetAll: () => void;
+}
+
+const EnclosTimersContext = createContext<EnclosTimersContextValue | null>(null);
+
+function isInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function loadInitialState(): EnclosTimersState {
+  try {
+    const raw = window.localStorage.getItem(ENCLOS_STORAGE_KEY);
+    if (raw) return mergeEnclosState(JSON.parse(raw), false);
+    for (const key of ENCLOS_LEGACY_KEYS) {
+      const leg = window.localStorage.getItem(key);
+      if (leg) return mergeEnclosState(JSON.parse(leg), true);
+    }
+  } catch {
+    // Fallback to clean state
+  }
+  return createDefaultEnclosState();
+}
+
+function cloneState(s: EnclosTimersState): EnclosTimersState {
+  return JSON.parse(JSON.stringify(s)) as EnclosTimersState;
+}
+
+export const EnclosTimersProvider: React.FC<{
+  isWorkspaceActive: boolean;
+  children: React.ReactNode;
+}> = ({ isWorkspaceActive, children }) => {
+  const [state, setState] = useState<EnclosTimersState>(() => loadInitialState());
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [toast, setToast] = useState<EnclosToast | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [isAlarmRinging, setIsAlarmRinging] = useState(false);
+  const [alarmBanner, setAlarmBanner] = useState<AlarmBanner | null>(null);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? window.Notification.permission
+      : 'unsupported'
+  );
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const phraseGainRef = useRef<GainNode | null>(null);
+  const alarmIntervalRef = useRef<number | null>(null);
+  const titleBlinkRef = useRef<number | null>(null);
+  const activeNotifRef = useRef<Notification | null>(null);
+  const alarmSeqRef = useRef<number>(0);
+  const baseTitleRef = useRef<string>(
+    typeof document !== 'undefined' ? document.title : 'Élevage.opti'
+  );
+  const storageErrorShownRef = useRef(false);
+
+  const notify = useCallback(
+    (text: string, tone: 'info' | 'success' | 'error' = 'info', canUndo = false) => {
+      setToast({ id: Date.now() + Math.random(), text, tone, canUndo });
+    },
+    []
+  );
+
+  // Persist to localStorage with explicit error feedback
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(ENCLOS_STORAGE_KEY, JSON.stringify(state));
+        storageErrorShownRef.current = false;
+      } catch {
+        if (!storageErrorShownRef.current) {
+          storageErrorShownRef.current = true;
+          notify(
+            'Sauvegarde locale impossible (espace plein ou navigation privée).',
+            'error',
+            false
+          );
+        }
+      }
+    }, 150);
+    return () => window.clearTimeout(id);
+  }, [state, notify]);
+
+  // Auto-dismiss toast
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const ensureAudioCtx = useCallback(() => {
+    try {
+      if (!audioCtxRef.current) {
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (Ctx) audioCtxRef.current = new Ctx();
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // Audio unavailable
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const playTone = (
+    ctx: AudioContext,
+    dest: AudioNode,
+    freq: number,
+    startTime: number,
+    duration: number,
+    vol: number,
+    type: OscillatorType = 'triangle'
+  ) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, startTime);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol), startTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.03);
+  };
+
+  const stopPhraseAudio = useCallback(() => {
+    const master = phraseGainRef.current;
+    if (!master) return;
+    phraseGainRef.current = null;
+    try {
+      const ctx = audioCtxRef.current;
+      if (ctx) {
+        master.gain.cancelScheduledValues(ctx.currentTime);
+        master.gain.setValueAtTime(0, ctx.currentTime);
+      }
+      master.disconnect();
+    } catch {
+      // Ignore audio cleanup errors
+    }
+  }, []);
+
+  const closeActiveNotification = useCallback(() => {
+    const notif = activeNotifRef.current;
+    if (!notif) return;
+    activeNotifRef.current = null;
+    notif.onclick = null;
+    notif.onclose = null;
+    try {
+      notif.close();
+    } catch {
+      // Ignore notification close errors
+    }
+  }, []);
+
+  const playAlarmPhrase = useCallback(
+    (mode: AlarmMode, volNorm: number) => {
+      const ctx = ensureAudioCtx();
+      if (!ctx || volNorm <= 0) return;
+      stopPhraseAudio();
+      const master = ctx.createGain();
+      master.connect(ctx.destination);
+      phraseGainRef.current = master;
+      const now = ctx.currentTime + 0.02;
+      if (mode === 'insistent15') {
+        const notes = [880, 1174.66, 880, 1318.51];
+        notes.forEach((f, i) => {
+          playTone(ctx, master, f, now + i * 0.16, 0.22, volNorm * 0.32, 'sawtooth');
+          playTone(ctx, master, f * 0.5, now + i * 0.16, 0.24, volNorm * 0.22, 'triangle');
+        });
+      } else {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((f, i) => {
+          playTone(ctx, master, f, now + i * 0.15, 0.58, volNorm * 0.34, 'triangle');
+          playTone(ctx, master, f * 2, now + i * 0.15, 0.36, volNorm * 0.11, 'sine');
+        });
+      }
+    },
+    [ensureAudioCtx, stopPhraseAudio]
+  );
+
+  const stopAlarmSound = useCallback(() => {
+    if (alarmIntervalRef.current !== null) {
+      window.clearInterval(alarmIntervalRef.current);
+      alarmIntervalRef.current = null;
+    }
+    stopPhraseAudio();
+    closeActiveNotification();
+    setIsAlarmRinging(false);
+    if (titleBlinkRef.current !== null) {
+      window.clearInterval(titleBlinkRef.current);
+      titleBlinkRef.current = null;
+      document.title = baseTitleRef.current;
+    }
+  }, [closeActiveNotification, stopPhraseAudio]);
+
+  const triggerAlarm = useCallback(
+    (title: string, message: string, mode: AlarmMode, vol: number) => {
+      const seq = ++alarmSeqRef.current;
+      stopAlarmSound();
+      const volNorm = clamp(vol, 0, 100) / 100;
+      setAlarmBanner({ title, message });
+
+      let flip = false;
+      document.title = `[FIN] ${title}`;
+      titleBlinkRef.current = window.setInterval(() => {
+        flip = !flip;
+        document.title = flip ? `[FIN] ${title}` : baseTitleRef.current;
+      }, 850);
+
+      if (volNorm > 0) {
+        setIsAlarmRinging(true);
+        playAlarmPhrase(mode, volNorm);
+
+        let elapsed = 0;
+        const stepMs = mode === 'insistent15' ? 1300 : 1650;
+        const maxMs = mode === 'chime10' ? 10000 : mode === 'insistent15' ? 15000 : Infinity;
+
+        alarmIntervalRef.current = window.setInterval(() => {
+          elapsed += stepMs;
+          if (elapsed >= maxMs) {
+            if (alarmIntervalRef.current !== null) {
+              window.clearInterval(alarmIntervalRef.current);
+              alarmIntervalRef.current = null;
+            }
+            setIsAlarmRinging(false);
+            return;
+          }
+          playAlarmPhrase(mode, volNorm);
+        }, stepMs);
+      }
+
+      try {
+        if (!isInIframe() && 'Notification' in window && Notification.permission === 'granted') {
+          const notif = new Notification(`Élevage.opti — ${title}`, {
+            body: message,
+            icon: '/icon-256.png',
+            requireInteraction: true,
+          });
+          activeNotifRef.current = notif;
+
+          // Closing or clicking the Windows notification silences the alarm and dismisses the in-app banner
+          // so the user never has to acknowledge two notifications.
+          const acknowledgeFromSystemNotif = () => {
+            if (alarmSeqRef.current !== seq) return;
+            if (activeNotifRef.current === notif) {
+              activeNotifRef.current = null;
+            }
+            notif.onclick = null;
+            notif.onclose = null;
+            stopAlarmSound();
+            setAlarmBanner(null);
+          };
+
+          notif.onclick = () => {
+            acknowledgeFromSystemNotif();
+            try {
+              notif.close();
+            } catch {
+              // Ignore notification close errors
+            }
+          };
+          notif.onclose = () => {
+            acknowledgeFromSystemNotif();
+          };
+        }
+      } catch {
+        // Ignore notification errors
+      }
+    },
+    [playAlarmPhrase, stopAlarmSound]
+  );
+
+  // Clean up intervals on unmount
+  useEffect(() => () => stopAlarmSound(), [stopAlarmSound]);
+
+  // 1s global ticker (runs even when user is in Élevage mode!)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      setState((prev) => {
+        let firedTimer: EnclosTimerItem | null = null;
+        const hasPending = prev.timers.some((t) => !t.done && now >= t.endAt);
+        if (!hasPending) return prev;
+        const nextTimers = prev.timers.map((t) => {
+          if (!t.done && now >= t.endAt) {
+            if (!firedTimer) firedTimer = t;
+            return { ...t, done: true };
+          }
+          return t;
+        });
+        if (firedTimer) {
+          const ft = firedTimer as EnclosTimerItem;
+          window.setTimeout(() => {
+            triggerAlarm(
+              `${ft.enclosName} — ${ft.label}`,
+              `Votre objectif « ${ft.label} » sur ${ft.enclosName} est terminé.`,
+              prev.alarmMode,
+              prev.alarmVol
+            );
+          }, 0);
+        }
+        return { ...prev, timers: nextTimers };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [triggerAlarm]);
+
+  const mutateWithUndo = useCallback(
+    (label: string, mutator: (draft: EnclosTimersState) => void, showToast = true) => {
+      setState((prev) => {
+        const snap = cloneState(prev);
+        const next = cloneState(prev);
+        mutator(next);
+        setUndoStack((stack) => [...stack.slice(-29), { label, snapshot: snap }]);
+        return next;
+      });
+      if (showToast) notify(label, 'success', true);
+    },
+    [notify]
+  );
+
+  const undo = useCallback(() => {
+    setUndoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const last = stack[stack.length - 1];
+      setState(last.snapshot);
+      notify(`Annulé : ${last.label}`, 'info', false);
+      return stack.slice(0, -1);
+    });
+  }, [notify]);
+
+  // Keyboard shortcuts when Enclos workspace is active: Ctrl+Z and 1..6 to select enclosure
+  useEffect(() => {
+    if (!isWorkspaceActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+      if (isTyping) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          undo();
+        }
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '6') {
+        const idx = Number(e.key) - 1;
+        setState((prev) =>
+          prev.selectedEnclos === idx ? prev : { ...prev, selectedEnclos: idx }
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isWorkspaceActive, undoStack.length, undo]);
+
+  const currentEnclos = state.enclos[state.selectedEnclos] || state.enclos[0];
+
+  const d = new Date(nowMs);
+  const liveClock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  const activeTimerCount = state.timers.filter((t) => !t.done).length;
+  const doneTimerCount = state.timers.filter((t) => t.done).length;
+
+  const buildTimerForGauge = (
+    enc: EnclosItem,
+    key: GaugeKey,
+    kind: 'goal' | 'drop',
+    rates10s: [number, number, number, number],
+    now: number
+  ): EnclosTimerItem | null => {
+    const gs = enc.gauges[key];
+    const g = GAUGE_MAP[key];
+
+    if (kind === 'drop') {
+      const drain = calcDrainMeta(gs.fuel, rates10s);
+      if (!drain.curTier || drain.dropSec <= 0) return null;
+      return {
+        id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
+        enclosId: enc.id,
+        enclosName: enc.name,
+        gaugeKey: key,
+        kind: 'drop',
+        type: 'drop',
+        shortLabel: `Fin ${drain.curTier.code} (${g.shortLabel})`,
+        label: `Fin ${drain.curTier.code} (${g.label})`,
+        color: drain.curTier.color,
+        tierCode: drain.curTier.code,
+        startFuel: gs.fuel,
+        targetFuel: drain.curTier.min,
+        segments: [{ ratePerSec: drain.ratePerSec, pts: drain.ptsInCur, sec: drain.dropSec }],
+        startAt: now,
+        endAt: now + Math.round(drain.dropSec * 1000),
+        done: false,
+      };
+    }
+
+    const calc = computeGaugePointsNeeded(key, gs);
+    if (calc.wrongDir || calc.needed <= 0) return null;
+    const sim = simulatePoints(gs.fuel, calc.needed, gs.mode, rates10s);
+    if (!sim.ok || sim.totalSec <= 0) return null;
+
+    const base = {
+      id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
+      enclosId: enc.id,
+      enclosName: enc.name,
+      gaugeKey: key,
+      kind: 'goal' as const,
+      type: g.type,
+      shortLabel: g.shortLabel,
+      color: g.color,
+      startFuel: gs.fuel,
+      targetFuel: sim.fuelLeft,
+      segments: sim.segments,
+      startAt: now,
+      endAt: now + Math.round(sim.totalSec * 1000),
+      done: false,
+    };
+
+    if (g.type === 'stat') {
+      return {
+        ...base,
+        label: `${g.label} → 20 000`,
+        startVal: gs.statCur ?? 0,
+        targetVal: MAX_STAT,
+      };
+    }
+    if (g.type === 'ser') {
+      return {
+        ...base,
+        label: `${g.label} → ${fmtNum(gs.serTarget ?? 0)}`,
+        startVal: gs.serCur ?? 0,
+        targetVal: gs.serTarget ?? 0,
+        dir: g.dir,
+      };
+    }
+    return {
+      ...base,
+      label: `XP → Nv. ${gs.xpTarget ?? 50}`,
+      xpStartTotal: calc.curTotalXp,
+      xpTargetTotal: calc.tgtTotalXp,
+      xpTargetLvl: gs.xpTarget ?? 50,
+    };
+  };
+
+  const value: EnclosTimersContextValue = {
+    state,
+    currentEnclos,
+    nowMs,
+    liveClock,
+    activeTimerCount,
+    doneTimerCount,
+    isAlarmRinging,
+    alarmBanner,
+    toast,
+    canUndo: undoStack.length > 0,
+    lastUndoLabel: undoStack.length > 0 ? undoStack[undoStack.length - 1].label : null,
+    inIframe: isInIframe(),
+    notifPerm,
+    undo,
+    dismissToast: () => setToast(null),
+    selectEnclos: (idx) =>
+      setState((prev) => ({ ...prev, selectedEnclos: clamp(idx, 0, 5) })),
+    renameEnclos: (idx, name) => {
+      const clean = name.trim().slice(0, 32);
+      if (!clean) return;
+      mutateWithUndo(`Enclos ${idx + 1} renommé`, (draft) => {
+        draft.enclos[idx].name = clean;
+        draft.timers.forEach((t) => {
+          if (t.enclosId === idx) t.enclosName = clean;
+        });
+      });
+    },
+    toggleGauge: (key) => {
+      const enc = currentEnclos;
+      const isRemoving = enc.active.includes(key);
+      let evicted: GaugeKey | null = null;
+
+      if (!isRemoving) {
+        let next = [...enc.active];
+        if (key === 'serNeg') next = next.filter((k) => k !== 'serPos');
+        if (key === 'serPos') next = next.filter((k) => k !== 'serNeg');
+        if (next.length >= 2) evicted = next[0];
+      }
+
+      const msg = isRemoving
+        ? `${GAUGE_MAP[key].label} désactivée`
+        : evicted
+        ? `${GAUGE_MAP[evicted].label} remplacée par ${GAUGE_MAP[key].label}`
+        : `${GAUGE_MAP[key].label} activée`;
+
+      mutateWithUndo(msg, (draft) => {
+        const targetEnc = draft.enclos[draft.selectedEnclos];
+        if (targetEnc.active.includes(key)) {
+          targetEnc.active = targetEnc.active.filter((k) => k !== key);
+        } else {
+          if (key === 'serNeg') {
+            targetEnc.active = targetEnc.active.filter((k) => k !== 'serPos');
+          }
+          if (key === 'serPos') {
+            targetEnc.active = targetEnc.active.filter((k) => k !== 'serNeg');
+          }
+          if (targetEnc.active.length >= 2) targetEnc.active.shift();
+          targetEnc.active.push(key);
+        }
+      });
+    },
+    applyCombo: (keys) => {
+      const labels = keys.map((k) => GAUGE_MAP[k].shortLabel).join(' + ');
+      mutateWithUndo(`Combo ${labels} activé`, (draft) => {
+        draft.enclos[draft.selectedEnclos].active = keys.slice(0, 2);
+      });
+    },
+    updateGaugeFuel: (key, fuel) => {
+      setState((prev) => {
+        const next = cloneState(prev);
+        next.enclos[next.selectedEnclos].gauges[key].fuel = clamp(
+          Math.round(fuel),
+          0,
+          MAX_FUEL
+        );
+        return next;
+      });
+    },
+    updateGaugeMode: (key, mode) => {
+      setState((prev) => {
+        const next = cloneState(prev);
+        next.enclos[next.selectedEnclos].gauges[key].mode = mode;
+        return next;
+      });
+    },
+    updateStatCur: (key, val) => {
+      setState((prev) => {
+        const next = cloneState(prev);
+        next.enclos[next.selectedEnclos].gauges[key].statCur = clamp(
+          Math.round(val),
+          0,
+          MAX_STAT
+        );
+        return next;
+      });
+    },
+    updateSer: (key, field, val) => {
+      setState((prev) => {
+        const next = cloneState(prev);
+        next.enclos[next.selectedEnclos].gauges[key][field] = clamp(
+          Math.round(val),
+          -5000,
+          5000
+        );
+        return next;
+      });
+    },
+    updateXp: (field, val) => {
+      setState((prev) => {
+        const next = cloneState(prev);
+        const gs = next.enclos[next.selectedEnclos].gauges.xp;
+        if (field === 'xpLevel') {
+          gs.xpLevel = clamp(Math.round(val), 1, 199);
+          if ((gs.xpTarget ?? 50) <= gs.xpLevel) {
+            gs.xpTarget = Math.min(200, gs.xpLevel + 1);
+          }
+        } else if (field === 'xpPct') {
+          gs.xpPct = clamp(Math.round(val), 0, 99);
+        } else {
+          const minTgt = Math.min(200, (gs.xpLevel ?? 1) + 1);
+          gs.xpTarget = clamp(Math.round(val), minTgt, 200);
+        }
+        return next;
+      });
+    },
+    flipSerenityGauge: (fromKey) => {
+      const other: GaugeKey = fromKey === 'serPos' ? 'serNeg' : 'serPos';
+      mutateWithUndo(`Basculé sur ${GAUGE_MAP[other].machine}`, (draft) => {
+        const enc = draft.enclos[draft.selectedEnclos];
+        const curGs = enc.gauges[fromKey];
+        enc.gauges[other].serCur = curGs.serCur;
+        enc.gauges[other].serTarget = curGs.serTarget;
+        enc.active = enc.active.map((k) => (k === fromKey ? other : k));
+      });
+    },
+    setMassScope: (scope) => setState((prev) => ({ ...prev, massScope: scope })),
+    applyMassFuel: (mode, value) => {
+      const scopeLabel =
+        state.massScope === 'all' ? 'toutes les jauges (6 enclos)' : 'jauges actives (6 enclos)';
+      const actionLabel =
+        mode === 'add'
+          ? `+${fmtNum(value)} carburant sur ${scopeLabel}`
+          : `Carburant fixé à ${fmtNum(value)} sur ${scopeLabel}`;
+      mutateWithUndo(actionLabel, (draft) => {
+        draft.enclos.forEach((enc) => {
+          const keys =
+            draft.massScope === 'active' ? enc.active : GAUGE_DEFS.map((g) => g.key);
+          keys.forEach((k) => {
+            enc.gauges[k].fuel =
+              mode === 'add'
+                ? clamp(enc.gauges[k].fuel + value, 0, MAX_FUEL)
+                : clamp(value, 0, MAX_FUEL);
+          });
+        });
+      });
+    },
+    startTimer: (key, kind) => {
+      ensureAudioCtx();
+      const now = Date.now();
+      const timerObj = buildTimerForGauge(currentEnclos, key, kind, state.rates10s, now);
+      if (!timerObj) return;
+      const replaced = state.timers.some(
+        (t) => t.enclosId === currentEnclos.id && t.gaugeKey === key && t.kind === kind
+      );
+      const label = replaced
+        ? `Timer remplacé : ${timerObj.label}`
+        : `Timer lancé : ${timerObj.label}`;
+      mutateWithUndo(label, (draft) => {
+        draft.timers = draft.timers.filter(
+          (t) =>
+            !(
+              t.enclosId === currentEnclos.id &&
+              t.gaugeKey === key &&
+              t.kind === kind
+            )
+        );
+        draft.timers.push(timerObj);
+      });
+    },
+    startBothActiveGoalTimers: () => {
+      ensureAudioCtx();
+      const now = Date.now();
+      const created = sortGaugeKeys(currentEnclos.active)
+        .map((k) => buildTimerForGauge(currentEnclos, k, 'goal', state.rates10s, now))
+        .filter((x): x is EnclosTimerItem => x !== null);
+      if (created.length === 0) return;
+      mutateWithUndo(
+        `${created.length} timer${created.length > 1 ? 's' : ''} lancé${created.length > 1 ? 's' : ''} (${currentEnclos.name})`,
+        (draft) => {
+          created.forEach((timerObj) => {
+            draft.timers = draft.timers.filter(
+              (t) =>
+                !(
+                  t.enclosId === timerObj.enclosId &&
+                  t.gaugeKey === timerObj.gaugeKey &&
+                  t.kind === 'goal'
+                )
+            );
+            draft.timers.push(timerObj);
+          });
+        }
+      );
+    },
+    deleteTimer: (id) => {
+      const target = state.timers.find((t) => t.id === id);
+      mutateWithUndo(`Timer supprimé${target ? ` (${target.shortLabel})` : ''}`, (draft) => {
+        draft.timers = draft.timers.filter((t) => t.id !== id);
+      });
+    },
+    clearDoneTimers: () => {
+      if (doneTimerCount === 0) return;
+      mutateWithUndo('Timers terminés effacés', (draft) => {
+        draft.timers = draft.timers.filter((t) => !t.done);
+      });
+    },
+    setAlarmMode: (alarmMode) => setState((prev) => ({ ...prev, alarmMode })),
+    setAlarmVol: (alarmVol) =>
+      setState((prev) => ({ ...prev, alarmVol: clamp(alarmVol, 0, 100) })),
+    testAlarm: () => {
+      ensureAudioCtx();
+      triggerAlarm(
+        "Test d'alarme",
+        "L'alarme sonore et l'alerte visuelle fonctionnent correctement.",
+        state.alarmMode,
+        state.alarmVol
+      );
+    },
+    stopAlarmSound,
+    dismissAlarmBanner: () => {
+      stopAlarmSound();
+      setAlarmBanner(null);
+    },
+    requestNotifications: async () => {
+      if (isInIframe() || !('Notification' in window) || Notification.permission === 'denied') {
+        return 'modal';
+      }
+      if (Notification.permission === 'granted') {
+        new Notification('Élevage.opti', {
+          body: 'Les notifications système sont actives.',
+          icon: '/icon-256.png',
+        });
+        return 'done';
+      }
+      try {
+        const perm = await Notification.requestPermission();
+        setNotifPerm(perm);
+      } catch {
+        // ignore
+      }
+      return 'done';
+    },
+    resetAll: () => {
+      stopAlarmSound();
+      setAlarmBanner(null);
+      mutateWithUndo('Tous les enclos réinitialisés', (draft) => {
+        const def = createDefaultEnclosState();
+        draft.selectedEnclos = def.selectedEnclos;
+        draft.massScope = def.massScope;
+        draft.rates10s = def.rates10s;
+        draft.alarmMode = def.alarmMode;
+        draft.alarmVol = def.alarmVol;
+        draft.enclos = def.enclos;
+        draft.timers = def.timers;
+      });
+    },
+  };
+
+  return (
+    <EnclosTimersContext.Provider value={value}>
+      {children}
+    </EnclosTimersContext.Provider>
+  );
+};
+
+export function useEnclosTimers(): EnclosTimersContextValue {
+  const ctx = useContext(EnclosTimersContext);
+  if (!ctx) {
+    throw new Error('useEnclosTimers must be used inside EnclosTimersProvider');
+  }
+  return ctx;
+}

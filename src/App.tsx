@@ -1,0 +1,359 @@
+import React, { useCallback, useRef, useState } from 'react';
+import { CheckCircle2, AlertCircle, Info, Undo2, X, Bell } from 'lucide-react';
+import { UnifiedHeader, WorkspaceMode } from './components/layout/UnifiedHeader';
+import { SettingsModal } from './components/common/SettingsModal';
+import { ElevageGuideModal } from './components/common/ElevageGuideModal';
+import { ConfettiOverlay } from './components/common/ConfettiOverlay';
+import {
+  TutorialOverlay,
+  TutorialPhase,
+  TutorialSessionSource,
+} from './components/common/TutorialOverlay';
+import { StablePhase } from './components/phases/StablePhase';
+import { MatingPhase } from './components/phases/MatingPhase';
+import { CloningPhase } from './components/phases/CloningPhase';
+import { EnclosurePhase } from './components/phases/EnclosurePhase';
+import { AchievementsView } from './components/achievements/AchievementsView';
+import { LineageExplorer } from './components/tree/LineageExplorer';
+import { EnclosTimersView } from './components/enclos/EnclosTimersView';
+import {
+  ActiveTab,
+  BreedingProvider,
+  PersistedState,
+  useBreedingStore,
+} from './store/useBreedingStore';
+import { markTutorialDone } from './store/demoTutorialState';
+import { SpeciesId } from './types/breeding';
+import {
+  EnclosTimersProvider,
+  useEnclosTimers,
+} from './store/useEnclosTimersStore';
+
+const WORKSPACE_MODE_KEY = 'dofus_elevage_workspace_mode';
+
+function loadWorkspaceMode(): WorkspaceMode {
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_MODE_KEY);
+    if (raw === 'enclos' || raw === 'elevage') return raw;
+  } catch {
+    // ignore
+  }
+  return 'elevage';
+}
+
+const MainShell: React.FC<{
+  workspaceMode: WorkspaceMode;
+  onChangeWorkspaceMode: (mode: WorkspaceMode) => void;
+}> = ({ workspaceMode, onChangeWorkspaceMode }) => {
+  const {
+    state,
+    toast,
+    dismissToast,
+    undo,
+    notifyToast,
+    celebrationEvent,
+    dismissCelebration,
+    initialFirstVisitTutorial,
+    hasAnyUserProgress,
+    setActiveSpecies,
+    setActiveTab,
+    resetAllData,
+    loadDemoData,
+    restoreStateSnapshot,
+  } = useBreedingStore();
+  const enclos = useEnclosTimers();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [elevageGuideOpen, setElevageGuideOpen] = useState(false);
+  const [tutorialPhase, setTutorialPhase] = useState<TutorialPhase>(() =>
+    initialFirstVisitTutorial ? 'tour' : 'closed'
+  );
+  const [tutorialStep, setTutorialStep] = useState(0);
+  const [tutorialSource, setTutorialSource] = useState<TutorialSessionSource>('first_visit');
+  const tutorialBackupRef = useRef<PersistedState | null>(null);
+
+  const handleStartTutorial = useCallback(() => {
+    setElevageGuideOpen(false);
+    setSettingsOpen(false);
+    if (hasAnyUserProgress && tutorialPhase === 'closed') {
+      tutorialBackupRef.current = JSON.parse(JSON.stringify(state)) as PersistedState;
+      setTutorialSource('replay_with_backup');
+    } else {
+      tutorialBackupRef.current = null;
+      setTutorialSource(initialFirstVisitTutorial ? 'first_visit' : 'replay_empty');
+    }
+    loadDemoData();
+    onChangeWorkspaceMode('elevage');
+    setTutorialStep(0);
+    setTutorialPhase('tour');
+  }, [
+    hasAnyUserProgress,
+    tutorialPhase,
+    state,
+    initialFirstVisitTutorial,
+    loadDemoData,
+    onChangeWorkspaceMode,
+  ]);
+
+  const handleSyncTutorialRoute = useCallback(
+    (workspace: WorkspaceMode, tab: ActiveTab) => {
+      if (workspaceMode !== workspace) {
+        onChangeWorkspaceMode(workspace);
+      }
+      if (state.activeTab !== tab) {
+        setActiveTab(tab);
+      }
+    },
+    [workspaceMode, onChangeWorkspaceMode, state.activeTab, setActiveTab]
+  );
+
+  const handleTutorialStepChange = useCallback(
+    (nextIndex: number) => {
+      if (nextIndex >= 1 && state.activeSpecies !== 'muldo') {
+        setActiveSpecies('muldo');
+      }
+      setTutorialStep(nextIndex);
+    },
+    [state.activeSpecies, setActiveSpecies]
+  );
+
+  const handleTutorialReset = useCallback(
+    (initialSpecies: SpeciesId = 'dragodinde') => {
+      markTutorialDone();
+      tutorialBackupRef.current = null;
+      resetAllData('Données démo réinitialisées — étable prête !', initialSpecies);
+      setActiveTab('stable');
+      onChangeWorkspaceMode('elevage');
+      setTutorialPhase('closed');
+    },
+    [resetAllData, setActiveTab, onChangeWorkspaceMode]
+  );
+
+  const handleTutorialKeepDemo = useCallback(() => {
+    markTutorialDone();
+    tutorialBackupRef.current = null;
+    setTutorialPhase('closed');
+    notifyToast('Données fictives conservées — explore librement !', 'info', false);
+  }, [notifyToast]);
+
+  const handleTutorialRestoreBackup = useCallback(() => {
+    markTutorialDone();
+    if (tutorialBackupRef.current) {
+      restoreStateSnapshot(
+        tutorialBackupRef.current,
+        'Tes données personnelles ont été restaurées.'
+      );
+    }
+    tutorialBackupRef.current = null;
+    setTutorialPhase('closed');
+  }, [restoreStateSnapshot]);
+
+  const activeToast =
+    workspaceMode === 'enclos'
+      ? enclos.toast
+        ? {
+            id: enclos.toast.id,
+            text: enclos.toast.text,
+            tone: enclos.toast.tone,
+            canUndo: enclos.toast.canUndo,
+            onUndo: enclos.undo,
+            onDismiss: enclos.dismissToast,
+          }
+        : null
+      : toast
+      ? {
+          id: toast.id,
+          text: toast.text,
+          tone: toast.tone,
+          canUndo: toast.canUndo,
+          onUndo: undo,
+          onDismiss: dismissToast,
+        }
+      : null;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0c0d10] text-zinc-100">
+      <UnifiedHeader
+        workspaceMode={workspaceMode}
+        onChangeWorkspaceMode={onChangeWorkspaceMode}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenHelp={() => setElevageGuideOpen(true)}
+      />
+
+      <main className="mx-auto w-full max-w-[2080px] flex-1 px-4 sm:px-6 lg:px-8 py-5">
+        {workspaceMode === 'enclos' ? (
+          <EnclosTimersView />
+        ) : (
+          <>
+            {state.activeTab === 'stable' && (
+              <StablePhase
+                onOpenHelp={() => setElevageGuideOpen(true)}
+                onReplayTutorial={handleStartTutorial}
+                suppressImportGlow={tutorialPhase !== 'closed'}
+              />
+            )}
+            {state.activeTab === 'mating' && <MatingPhase />}
+            {state.activeTab === 'cloning' && <CloningPhase />}
+            {state.activeTab === 'enclosure' && <EnclosurePhase />}
+            {state.activeTab === 'achievements' && <AchievementsView />}
+            {state.activeTab === 'tree' && <LineageExplorer />}
+          </>
+        )}
+      </main>
+
+      {/* Non-blocking Alarm Completion Alert (works across both Élevage & Enclos modes) */}
+      {enclos.alarmBanner && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="animate-toast-in fixed top-16 right-4 z-50 w-[calc(100%-2rem)] max-w-sm rounded-lg border-2 border-amber-400 bg-[#19140c] p-3.5 shadow-2xl space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-amber-300">
+              <Bell className="h-4 w-4 shrink-0" />
+              <span>{enclos.alarmBanner.title}</span>
+            </div>
+            <button
+              type="button"
+              onClick={enclos.dismissAlarmBanner}
+              aria-label="Fermer l'alerte de fin de timer"
+              className="rounded border border-white/10 bg-[#1a1d24] p-1 text-zinc-300 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <p className="text-xs text-zinc-200 leading-relaxed">
+            {enclos.alarmBanner.message}
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            {workspaceMode !== 'enclos' && (
+              <button
+                type="button"
+                onClick={() => onChangeWorkspaceMode('enclos')}
+                className="rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:text-white"
+              >
+                Voir Enclos
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={enclos.dismissAlarmBanner}
+              className="rounded-md bg-amber-400 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-300"
+            >
+              Acquitter &amp; couper le son
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Non-blocking Action Feedback & Ctrl+Z Toast */}
+      {activeToast && (
+        <div
+          key={activeToast.id}
+          role="status"
+          aria-live="polite"
+          className={`animate-toast-in fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border px-3.5 py-2.5 text-xs shadow-2xl ${
+            activeToast.tone === 'error'
+              ? 'border-rose-500/50 bg-[#1f1216] text-rose-100'
+              : activeToast.tone === 'success'
+              ? 'border-emerald-500/40 bg-[#111a16] text-emerald-100'
+              : 'border-white/15 bg-[#1a1d24] text-zinc-100'
+          }`}
+        >
+          {activeToast.tone === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+          ) : activeToast.tone === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <Info className="h-4 w-4 shrink-0 text-amber-400" />
+          )}
+
+          <span className="font-medium">{activeToast.text}</span>
+
+          {activeToast.canUndo && (
+            <button
+              type="button"
+              onClick={activeToast.onUndo}
+              className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[0.7rem] font-bold text-amber-200 transition hover:bg-amber-400/25"
+            >
+              <Undo2 className="h-3 w-3" />
+              Annuler (Ctrl+Z)
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={activeToast.onDismiss}
+            aria-label="Fermer la notification"
+            className="rounded p-0.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={workspaceMode}
+        onClose={() => setSettingsOpen(false)}
+      />
+      <ElevageGuideModal
+        open={elevageGuideOpen}
+        initialTab={workspaceMode}
+        onClose={() => setElevageGuideOpen(false)}
+        onReplayTutorial={handleStartTutorial}
+      />
+      <ConfettiOverlay
+        celebration={celebrationEvent}
+        onDismiss={dismissCelebration}
+      />
+      <TutorialOverlay
+        phase={tutorialPhase}
+        stepIndex={tutorialStep}
+        sessionSource={tutorialSource}
+        workspaceMode={workspaceMode}
+        activeTab={state.activeTab}
+        onSyncRoute={handleSyncTutorialRoute}
+        onStepChange={handleTutorialStepChange}
+        onSkipToChoice={() => setTutorialPhase('choice')}
+        onRestartTour={() => {
+          loadDemoData();
+          onChangeWorkspaceMode('elevage');
+          setActiveTab('stable');
+          setTutorialStep(0);
+          setTutorialPhase('tour');
+        }}
+        onChooseReset={handleTutorialReset}
+        onChooseKeepDemo={handleTutorialKeepDemo}
+        onChooseRestoreBackup={handleTutorialRestoreBackup}
+      />
+    </div>
+  );
+};
+
+export const App: React.FC = () => {
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() =>
+    loadWorkspaceMode()
+  );
+
+  const handleChangeWorkspaceMode = (mode: WorkspaceMode) => {
+    setWorkspaceMode(mode);
+    try {
+      window.localStorage.setItem(WORKSPACE_MODE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <BreedingProvider isWorkspaceActive={workspaceMode === 'elevage'}>
+      <EnclosTimersProvider isWorkspaceActive={workspaceMode === 'enclos'}>
+        <MainShell
+          workspaceMode={workspaceMode}
+          onChangeWorkspaceMode={handleChangeWorkspaceMode}
+        />
+      </EnclosTimersProvider>
+    </BreedingProvider>
+  );
+};
+
+export default App;

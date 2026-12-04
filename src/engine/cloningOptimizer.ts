@@ -1,0 +1,577 @@
+import { SPECIES_REGISTRY } from '../data';
+import {
+  CloningPairPlan,
+  CloningSide,
+  EstimatedSterileItem,
+  ExtractionItem,
+  ExtractionReason,
+  GenerationCloningPlan,
+  Sex,
+  SpeciesId,
+  SpeciesSettings,
+  SpeciesStock,
+} from '../types/breeding';
+import {
+  DemandAnalysis,
+  getDirectDependentChildren,
+  getStockForNode,
+} from './demandSolver';
+
+interface SterileUnit {
+  nodeId: string;
+  sex: Sex;
+  priority: number;
+}
+
+function getCloningPairSortRank(pair: CloningPairPlan): number {
+  if (pair.kind === 'identical') return 0;
+  if (pair.kind === 'same_color') return 1;
+  if (pair.kind === 'mixed_useful') return 2;
+  return 3;
+}
+
+/**
+ * Optimizes all sterile mounts of a species by generation (G1..G10):
+ * 1. Separates sterile mounts into USEFUL (needed for future missing achievements/branches)
+ *    vs TRASH (G10 terminal, completed branches with 0 downstream demand, or sex surplus).
+ * 2. Outputs the Red List ("À détruire / Extraire d'abord") so unwanted mounts never pollute cloning.
+ * 3. Pairs USEFUL sterile mounts optimally:
+ *    - Priority 1: Identical pairs (same color + same sex) => 100% deterministic outcome!
+ *    - Priority 2: Same color, opposite sex (M + F) => 100% guaranteed color, 50/50 sex.
+ *    - Priority 3: Cross-color useful pairs of same generation => 100% useful mount, 50/50 pick.
+ *    - Leftover odd useful sterile: either kept safe for next wave (default) or paired 50/50 with a smart donor from extractions.
+ * 4. Ranks pairs by real sex/branch urgency (priorityScore DESC) so missing sexes surface first.
+ */
+export function buildCloningPlan(
+  species: SpeciesId,
+  stock: SpeciesStock,
+  demand: DemandAnalysis,
+  settings: SpeciesSettings
+): GenerationCloningPlan[] {
+  const meta = SPECIES_REGISTRY[species];
+  const plans: GenerationCloningPlan[] = [];
+
+  const getSideMetrics = (side: CloningSide) => {
+    const sc = getStockForNode(stock, side.nodeId);
+    const active = sc.fecond[side.sex] + sc.fertile[side.sex];
+    const oppSex: Sex = side.sex === 'M' ? 'F' : 'M';
+    const oppActive = sc.fecond[oppSex] + sc.fertile[oppSex];
+    const dInfo = demand.byNode[side.nodeId];
+    const ideal = dInfo?.idealUsefulSex[side.sex] ?? 1;
+    const deficit = Math.max(0, ideal - active);
+    const unlockedTargets = dInfo?.unlockedTargets ?? [];
+    const unlockedCount = unlockedTargets.length;
+
+    const hasZeroActive = active === 0 && ideal > 0;
+    const hasSevereImbalance = oppActive - active >= 3 && ideal > 0;
+    const urgency =
+      (hasZeroActive ? 3000 : 0) +
+      (active === 0 && oppActive >= 2 && ideal > 0 ? 200 : 0) +
+      (hasSevereImbalance ? 1000 : 0) +
+      deficit * 20 +
+      Math.min(50, unlockedCount);
+
+    return {
+      active,
+      oppActive,
+      ideal,
+      deficit,
+      unlockedTargets,
+      hasZeroActive,
+      hasSevereImbalance,
+      urgency,
+    };
+  };
+
+  const getSideZeroHint = (sex: Sex): string =>
+    sex === 'M' ? '0 ♂ actif' : '0 ♀ actif';
+
+  const getSideBalanceHint = (sex: Sex): string =>
+    sex === 'M' ? 'Équilibre ♂' : 'Équilibre ♀';
+
+  const getPairPriorityHint = (
+    kind: CloningPairPlan['kind'],
+    left: CloningSide,
+    right: CloningSide
+  ): string | undefined => {
+    const leftM = getSideMetrics(left);
+
+    if (kind === 'identical' || kind === 'salvage_50_50') {
+      if (leftM.hasZeroActive) return getSideZeroHint(left.sex);
+      if (leftM.hasSevereImbalance) return getSideBalanceHint(left.sex);
+      return undefined;
+    }
+
+    const rightM = getSideMetrics(right);
+
+    // 1) Total shortage takes precedence over imbalance
+    if (leftM.hasZeroActive || rightM.hasZeroActive) {
+      if (leftM.hasZeroActive && !rightM.hasZeroActive) return getSideZeroHint(left.sex);
+      if (!leftM.hasZeroActive && rightM.hasZeroActive) return getSideZeroHint(right.sex);
+      if (left.sex === right.sex) return getSideZeroHint(left.sex);
+      if (leftM.urgency > rightM.urgency) return getSideZeroHint(left.sex);
+      if (rightM.urgency > leftM.urgency) return getSideZeroHint(right.sex);
+      return '0 ♂/♀ actif';
+    }
+
+    // 2) Severe active sex imbalance (oppActive - active >= 3)
+    if (leftM.hasSevereImbalance || rightM.hasSevereImbalance) {
+      if (leftM.hasSevereImbalance && !rightM.hasSevereImbalance) {
+        return getSideBalanceHint(left.sex);
+      }
+      if (!leftM.hasSevereImbalance && rightM.hasSevereImbalance) {
+        return getSideBalanceHint(right.sex);
+      }
+      if (left.sex === right.sex) return getSideBalanceHint(left.sex);
+      if (leftM.urgency > rightM.urgency) return getSideBalanceHint(left.sex);
+      if (rightM.urgency > leftM.urgency) return getSideBalanceHint(right.sex);
+      return 'Équilibre ♂/♀';
+    }
+
+    return undefined;
+  };
+
+  const getPairDecisionHint = (
+    gen: number,
+    kind: CloningPairPlan['kind'],
+    left: CloningSide,
+    right: CloningSide,
+    priorityHint?: string
+  ): string | undefined => {
+    // Show direct G+1 child hint only on G2-G9 when no shortage/imbalance badge is shown
+    if (gen < 2 || gen > 9 || priorityHint) return undefined;
+
+    const children =
+      kind === 'mixed_useful'
+        ? (() => {
+            const leftChildren = getDirectDependentChildren(species, left.nodeId, demand);
+            if (leftChildren.length > 0) return leftChildren;
+            return getDirectDependentChildren(species, right.nodeId, demand);
+          })()
+        : getDirectDependentChildren(species, left.nodeId, demand);
+
+    if (children.length === 0) return undefined;
+    const first = children[0];
+    return children.length > 1
+      ? `Pour G${first.generation} ${first.name} +${children.length - 1}`
+      : `Pour G${first.generation} ${first.name}`;
+  };
+
+  const formatSideTooltipDetails = (side: CloningSide): string => {
+    const m = getSideMetrics(side);
+    const sexIcon = side.sex === 'M' ? '♂' : '♀';
+    const parts: string[] = [];
+    if (m.deficit > 0) {
+      parts.push(
+        `Manque ${m.deficit} ${sexIcon} (${m.active}/${m.ideal} non stérile${m.ideal > 1 ? 's' : ''})`
+      );
+    }
+    if (m.unlockedTargets.length > 0) {
+      parts.push(
+        `Débloque ${m.unlockedTargets.length} succès jusqu'en G10`
+      );
+    }
+    return parts.join(' · ');
+  };
+
+  const pushExtractionBySex = (
+    target: ExtractionItem[],
+    nodeId: string,
+    generation: number,
+    status: 'sterile' | 'fertile',
+    reason: ExtractionReason,
+    reasonLabel: string,
+    countM: number,
+    countF: number
+  ) => {
+    for (const [sex, count] of [
+      ['M', countM],
+      ['F', countF],
+    ] as [Sex, number][]) {
+      if (count <= 0) continue;
+      target.push({
+        nodeId,
+        sex,
+        count,
+        generation,
+        status,
+        reason,
+        reasonLabel,
+        expectedResources: generation >= 2 ? generation * count : 0,
+      });
+    }
+  };
+
+  for (let gen = 1; gen <= 10; gen++) {
+    const genNodes = meta.nodes.filter((n) => n.generation === gen);
+
+    let totalSterileInGen = 0;
+    const usefulBuckets: Record<string, { M: number; F: number; scoreM: number; scoreF: number }> = {};
+    const rawExtractions: ExtractionItem[] = [];
+    const fertileExtractions: ExtractionItem[] = [];
+    const estimatedSteriles: EstimatedSterileItem[] = [];
+
+    for (const node of genNodes) {
+      const sc = getStockForNode(stock, node.id);
+      const dInfo = demand.byNode[node.id];
+      const grossDown = dInfo?.downstreamGrossNeed ?? 0;
+
+      // Completed / G10 fertile (non-feconde) mounts: never put in enclosure; sell or extract directly
+      if ((gen === 10 || grossDown === 0) && (sc.fertile.M > 0 || sc.fertile.F > 0)) {
+        const fertileReason: ExtractionReason = gen === 10 ? 'g10_terminal' : 'branch_completed';
+        const fertileLabel =
+          gen === 10
+            ? 'G10 terminale (non féconde) : à vendre ou extraire, ne pas mettre en enclos.'
+            : 'Branche terminée (non féconde) : à vendre ou extraire, ne pas mettre en enclos.';
+        pushExtractionBySex(
+          fertileExtractions,
+          node.id,
+          gen,
+          'fertile',
+          fertileReason,
+          fertileLabel,
+          sc.fertile.M,
+          sc.fertile.F
+        );
+      }
+
+      const stM = sc.sterile.M;
+      const stF = sc.sterile.F;
+      if (stM === 0 && stF === 0) continue;
+
+      totalSterileInGen += stM + stF;
+
+      // Case A: Generation 10 or 0 downstream demand -> 100% useless to clone!
+      if (gen === 10 || grossDown === 0) {
+        const reason: ExtractionReason = gen === 10 ? 'g10_terminal' : 'branch_completed';
+        const reasonLabel =
+          gen === 10
+            ? 'G10 terminale : aucune génération supérieure, à purger avant clonage.'
+            : 'Branche terminée : tous les succès utilisant cette couleur sont déjà couverts.';
+
+        pushExtractionBySex(
+          rawExtractions,
+          node.id,
+          gen,
+          'sterile',
+          reason,
+          reasonLabel,
+          stM,
+          stF
+        );
+        continue;
+      }
+
+      // Case A2: Sterile sexes are estimated -> isolate from sex_surplus extractions and exact pairs
+      if (sc.sexEstimated?.sterile === true) {
+        estimatedSteriles.push({
+          nodeId: node.id,
+          total: stM + stF,
+          estM: stM,
+          estF: stF,
+        });
+        continue;
+      }
+
+      // Case B: Node still has downstream demand! Keep only steriles needed to cover sex deficits.
+      const activeM = sc.fecond.M + sc.fertile.M;
+      const activeF = sc.fecond.F + sc.fertile.F;
+      const idealM = dInfo?.idealUsefulSex.M ?? 1;
+      const idealF = dInfo?.idealUsefulSex.F ?? 1;
+
+      const deficitM = Math.max(0, idealM - activeM);
+      const deficitF = Math.max(0, idealF - activeF);
+
+      const maxUsefulSterileM = deficitM > 0 ? deficitM * 2 : 0;
+      const maxUsefulSterileF = deficitF > 0 ? deficitF * 2 : 0;
+
+      const keepM = Math.min(stM, maxUsefulSterileM);
+      const trashM = stM - keepM;
+
+      const keepF = Math.min(stF, maxUsefulSterileF);
+      const trashF = stF - keepF;
+
+      const buildSurplusReason = (
+        sex: Sex,
+        active: number,
+        ideal: number,
+        keep: number,
+        deficit: number
+      ): string => {
+        const sexIcon = sex === 'M' ? '♂' : '♀';
+        const oppIcon = sex === 'M' ? '♀' : '♂';
+        if (ideal === 0) {
+          return `Sexe non requis : partenaire déjà couvert en ${oppIcon} (besoin 0 ${sexIcon}).`;
+        }
+        if (active >= ideal) {
+          return `Quota déjà couvert (${active} ${sexIcon} non stérile${active > 1 ? 's' : ''} pour un besoin de ${ideal}).`;
+        }
+        return `Surplus au-delà du besoin (${keep} gardées pour combler ${deficit} ${sexIcon} manquant${deficit > 1 ? 's' : ''}).`;
+      };
+
+      if (trashM > 0) {
+        pushExtractionBySex(
+          rawExtractions,
+          node.id,
+          gen,
+          'sterile',
+          'sex_surplus',
+          buildSurplusReason('M', activeM, idealM, keepM, deficitM),
+          trashM,
+          0
+        );
+      }
+      if (trashF > 0) {
+        pushExtractionBySex(
+          rawExtractions,
+          node.id,
+          gen,
+          'sterile',
+          'sex_surplus',
+          buildSurplusReason('F', activeF, idealF, keepF, deficitF),
+          0,
+          trashF
+        );
+      }
+
+      if (keepM > 0 || keepF > 0) {
+        usefulBuckets[node.id] = {
+          M: keepM,
+          F: keepF,
+          scoreM: getSideMetrics({ nodeId: node.id, sex: 'M' }).urgency,
+          scoreF: getSideMetrics({ nodeId: node.id, sex: 'F' }).urgency,
+        };
+      }
+    }
+
+    if (totalSterileInGen === 0 && fertileExtractions.length === 0) continue;
+
+    const pairs: CloningPairPlan[] = [];
+    const leftoversSameColor: Record<string, { M: number; F: number; scoreM: number; scoreF: number }> = {};
+
+    // Pass 1: Identical pairs (same nodeId + same sex) -> 100% deterministic!
+    for (const [nodeId, bucket] of Object.entries(usefulBuckets)) {
+      const mPairs = Math.floor(bucket.M / 2);
+      if (mPairs > 0) {
+        const side: CloningSide = { nodeId, sex: 'M' };
+        const priorityHint = getPairPriorityHint('identical', side, side);
+        const tooltipDetail = formatSideTooltipDetails(side);
+        pairs.push({
+          id: `clone_id_${gen}_${nodeId}_M`,
+          generation: gen,
+          kind: 'identical',
+          left: side,
+          right: side,
+          repeatCount: mPairs,
+          explanation: `100% garanti : 2 ${meta.byId[nodeId].name} ♂ stériles donnent toujours 1 ${meta.byId[nodeId].name} ♂ non féconde.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+          priorityScore: getSideMetrics(side).urgency + 45,
+          priorityHint,
+          decisionHint: getPairDecisionHint(gen, 'identical', side, side, priorityHint),
+        });
+      }
+
+      const fPairs = Math.floor(bucket.F / 2);
+      if (fPairs > 0) {
+        const side: CloningSide = { nodeId, sex: 'F' };
+        const priorityHint = getPairPriorityHint('identical', side, side);
+        const tooltipDetail = formatSideTooltipDetails(side);
+        pairs.push({
+          id: `clone_id_${gen}_${nodeId}_F`,
+          generation: gen,
+          kind: 'identical',
+          left: side,
+          right: side,
+          repeatCount: fPairs,
+          explanation: `100% garanti : 2 ${meta.byId[nodeId].name} ♀ stériles donnent toujours 1 ${meta.byId[nodeId].name} ♀ non féconde.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+          priorityScore: getSideMetrics(side).urgency + 45,
+          priorityHint,
+          decisionHint: getPairDecisionHint(gen, 'identical', side, side, priorityHint),
+        });
+      }
+
+      leftoversSameColor[nodeId] = {
+        M: bucket.M % 2,
+        F: bucket.F % 2,
+        scoreM: bucket.scoreM,
+        scoreF: bucket.scoreF,
+      };
+    }
+
+    // Pass 2: Same-color opposite-sex pairs (1 M + 1 F of same nodeId) -> 100% color guaranteed, 50/50 sex!
+    const oddUnits: SterileUnit[] = [];
+    for (const [nodeId, rem] of Object.entries(leftoversSameColor)) {
+      if (rem.M === 1 && rem.F === 1) {
+        const left: CloningSide = { nodeId, sex: 'M' };
+        const right: CloningSide = { nodeId, sex: 'F' };
+        const priorityHint = getPairPriorityHint('same_color', left, right);
+        const tooltipDetail = formatSideTooltipDetails(
+          getSideMetrics(left).urgency >= getSideMetrics(right).urgency ? left : right
+        );
+        pairs.push({
+          id: `clone_samecol_${gen}_${nodeId}`,
+          generation: gen,
+          kind: 'same_color',
+          left,
+          right,
+          repeatCount: 1,
+          explanation: `Couleur ${meta.byId[nodeId].name} 100% garantie (50% ♂ / 50% ♀). Clique sur le sexe obtenu.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+          priorityScore: (getSideMetrics(left).urgency + getSideMetrics(right).urgency) / 2 + 20,
+          priorityHint,
+          decisionHint: getPairDecisionHint(gen, 'same_color', left, right, priorityHint),
+        });
+      } else if (rem.M === 1) {
+        oddUnits.push({ nodeId, sex: 'M', priority: rem.scoreM });
+      } else if (rem.F === 1) {
+        oddUnits.push({ nodeId, sex: 'F', priority: rem.scoreF });
+      }
+    }
+
+    // Pass 3: Pair remaining useful odd units of the same generation together (highest priority with highest priority)
+    oddUnits.sort(
+      (a, b) =>
+        b.priority - a.priority ||
+        a.nodeId.localeCompare(b.nodeId) ||
+        a.sex.localeCompare(b.sex)
+    );
+    while (oddUnits.length >= 2) {
+      const first = oddUnits.shift()!;
+      const second = oddUnits.shift()!;
+      const left: CloningSide = { nodeId: first.nodeId, sex: first.sex };
+      const right: CloningSide = { nodeId: second.nodeId, sex: second.sex };
+      const priorityHint = getPairPriorityHint('mixed_useful', left, right);
+      const tooltipDetail = formatSideTooltipDetails(
+        getSideMetrics(left).urgency >= getSideMetrics(right).urgency ? left : right
+      );
+      pairs.push({
+        id: `clone_mix_${gen}_${first.nodeId}_${first.sex}_${second.nodeId}_${second.sex}`,
+        generation: gen,
+        kind: 'mixed_useful',
+        left,
+        right,
+        repeatCount: 1,
+        explanation: `Les deux montures sont utiles en G${gen} (tirage 50/50). Clique sur celle qui a survécu.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+        priorityScore: (getSideMetrics(left).urgency + getSideMetrics(right).urgency) / 2,
+        priorityHint,
+        decisionHint: getPairDecisionHint(gen, 'mixed_useful', left, right, priorityHint),
+      });
+    }
+
+    // Pass 4: Handle at most 1 remaining odd useful unit
+    const heldForNextCycle: CloningSide[] = [];
+    if (oddUnits.length === 1) {
+      const lone = oddUnits[0];
+      if (settings.salvageOddSterile5050 && rawExtractions.length > 0) {
+        // Smart donor selection:
+        // (1) Same nodeId (opposite sex in sex_surplus, guaranteeing color)
+        // (2) Other sex_surplus
+        // (3) Any other available extraction
+        let donorIdx = rawExtractions.findIndex(
+          (e) => e.nodeId === lone.nodeId && e.reason === 'sex_surplus'
+        );
+        if (donorIdx === -1) {
+          donorIdx = rawExtractions.findIndex((e) => e.nodeId === lone.nodeId);
+        }
+        if (donorIdx === -1) {
+          donorIdx = rawExtractions.findIndex((e) => e.reason === 'sex_surplus');
+        }
+        if (donorIdx === -1) {
+          donorIdx = 0;
+        }
+
+        const donor = rawExtractions[donorIdx];
+        const donorSide: CloningSide = { nodeId: donor.nodeId, sex: donor.sex };
+        donor.count -= 1;
+        donor.expectedResources = gen >= 2 ? gen * donor.count : 0;
+        if (donor.count <= 0) {
+          rawExtractions.splice(donorIdx, 1);
+        }
+
+        const left: CloningSide = { nodeId: lone.nodeId, sex: lone.sex };
+        const isSameColorDonor = donorSide.nodeId === lone.nodeId;
+        const loneSexIcon = lone.sex === 'M' ? '♂' : '♀';
+        const donorSexIcon = donorSide.sex === 'M' ? '♂' : '♀';
+        const priorityHint = getPairPriorityHint('salvage_50_50', left, donorSide);
+        const tooltipDetail = formatSideTooltipDetails(left);
+
+        pairs.push({
+          id: `clone_salvage_${gen}_${lone.nodeId}_${lone.sex}_${donorSide.nodeId}_${donorSide.sex}`,
+          generation: gen,
+          kind: 'salvage_50_50',
+          left,
+          right: donorSide,
+          repeatCount: 1,
+          explanation: `${
+            isSameColorDonor
+              ? `Sauvetage 50/50 (même couleur) : couleur ${meta.byId[lone.nodeId].name} 100% garantie avec le surplus ${donorSexIcon} (50% ${loneSexIcon} utile / 50% ${donorSexIcon}).`
+              : `Sauvetage 50/50 : tente de sauver ${meta.byId[lone.nodeId].name} (${loneSexIcon}) avec une stérile destinée à la destruction.`
+          }${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+          priorityScore: getSideMetrics(left).urgency * 0.5 - 20,
+          priorityHint,
+          decisionHint: getPairDecisionHint(gen, 'salvage_50_50', left, donorSide, priorityHint),
+        });
+      } else {
+        heldForNextCycle.push({ nodeId: lone.nodeId, sex: lone.sex });
+      }
+    }
+
+    // Sort pairs by priorityScore DESC (total shortage > imbalance > real deficit),
+    // then pair kind rank (identical < same_color < mixed_useful < salvage_50_50) without M-before-F bias
+    pairs.sort((a, b) => {
+      if (b.priorityScore !== a.priorityScore) {
+        return b.priorityScore - a.priorityScore;
+      }
+      const rankDiff = getCloningPairSortRank(a) - getCloningPairSortRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const aLeftName = meta.byId[a.left.nodeId]?.name ?? a.left.nodeId;
+      const bLeftName = meta.byId[b.left.nodeId]?.name ?? b.left.nodeId;
+      const aRightName = meta.byId[a.right.nodeId]?.name ?? a.right.nodeId;
+      const bRightName = meta.byId[b.right.nodeId]?.name ?? b.right.nodeId;
+      return (
+        aLeftName.localeCompare(bLeftName, 'fr') ||
+        a.left.sex.localeCompare(b.left.sex) ||
+        aRightName.localeCompare(bRightName, 'fr') ||
+        a.right.sex.localeCompare(b.right.sex) ||
+        a.id.localeCompare(b.id)
+      );
+    });
+
+    const getEstimatedPriority = (nodeId: string): number => {
+      const d = demand.byNode[nodeId];
+      const mScore = getSideMetrics({ nodeId, sex: 'M' }).urgency;
+      const fScore = getSideMetrics({ nodeId, sex: 'F' }).urgency;
+      return (
+        Math.max(mScore, fScore) +
+        (d?.unlockedTargets.length ?? 0) * 10 +
+        (d?.downstreamGrossNeed ?? 0)
+      );
+    };
+
+    estimatedSteriles.sort((a, b) => {
+      const pa = getEstimatedPriority(a.nodeId);
+      const pb = getEstimatedPriority(b.nodeId);
+      if (pb !== pa) return pb - pa;
+      const ua = demand.byNode[a.nodeId]?.unlockedTargets.length ?? 0;
+      const ub = demand.byNode[b.nodeId]?.unlockedTargets.length ?? 0;
+      if (ub !== ua) return ub - ua;
+      const ga = demand.byNode[a.nodeId]?.downstreamGrossNeed ?? 0;
+      const gb = demand.byNode[b.nodeId]?.downstreamGrossNeed ?? 0;
+      if (gb !== ga) return gb - ga;
+      const nameA = meta.byId[a.nodeId]?.name ?? a.nodeId;
+      const nameB = meta.byId[b.nodeId]?.name ?? b.nodeId;
+      return nameA.localeCompare(nameB, 'fr');
+    });
+
+    plans.push({
+      generation: gen,
+      totalSterile: totalSterileInGen,
+      extractions: rawExtractions,
+      fertileExtractions,
+      pairs,
+      heldForNextCycle,
+      estimatedSteriles,
+    });
+  }
+
+  // Show highest generation first (most valuable mounts first)
+  return plans.sort((a, b) => b.generation - a.generation);
+}

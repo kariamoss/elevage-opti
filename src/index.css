@@ -1,0 +1,231 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #0c0d10;
+  --bg-surface: #13151a;
+  --bg-elevated: #1a1d24;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --accent-amber: #f5b82e;
+}
+
+@layer base {
+  html {
+    font-size: 16px;
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      font-size: 17px;
+    }
+  }
+
+  @media (min-width: 1536px) {
+    html {
+      font-size: 18px;
+    }
+  }
+
+  @media (min-width: 2200px) {
+    html {
+      font-size: 19px;
+    }
+  }
+
+  body {
+    font-family: 'Public Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-canvas);
+    color: #f4f4f5;
+    caret-color: var(--accent-amber);
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Hide native browser number spinners where dedicated - / + controls exist */
+  input[type='number'].no-spinners::-webkit-outer-spin-button,
+  input[type='number'].no-spinners::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type='number'].no-spinners {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  *:focus-visible {
+    outline: 2px solid rgba(245, 184, 46, 0.75);
+    outline-offset: 2px;
+  }
+
+  /* Custom slim dark scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0c0d10;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #272a34;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3b404f;
+  }
+}
+
+@keyframes toast-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toast-slide-up 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes celebration-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes celebration-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes celebration-finale-sheen {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.animate-celebration-in {
+  animation: celebration-pop-in 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.celebration-finale-frame {
+  background: linear-gradient(120deg, rgba(245, 184, 46, 0.85), rgba(52, 211, 153, 0.85), rgba(253, 224, 71, 0.9), rgba(167, 139, 250, 0.75), rgba(245, 184, 46, 0.85));
+  background-size: 240% 240%;
+  animation: celebration-finale-sheen 2.4s ease infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-celebration-in {
+    animation: celebration-fade-only 160ms ease-out forwards;
+  }
+
+  .celebration-finale-frame {
+    animation: none;
+    background-position: 0% 50%;
+  }
+
+  .animate-tutorial-click-ring {
+    animation: none;
+  }
+}
+
+@keyframes tutorial-click-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(12, 13, 16, 0.9), 0 0 0 3px rgba(245, 184, 46, 0.45), 0 10px 28px rgba(0, 0, 0, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(12, 13, 16, 0.9), 0 0 0 7px rgba(245, 184, 46, 0.14), 0 10px 28px rgba(0, 0, 0, 0.65);
+  }
+}
+
+.animate-tutorial-click-ring {
+  animation: tutorial-click-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes line-reopt-flash {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+    background-color: rgba(255, 255, 255, 0.045);
+  }
+  70% {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    background-color: rgba(255, 255, 255, 0.015);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0);
+    background-color: transparent;
+  }
+}
+
+.animate-line-reopt {
+  animation: line-reopt-flash 1500ms ease-out forwards;
+}
+
+/* Range sliders for Enclos & Timers (accessible, crisp, no neon glow) */
+input[type='range'].dofus-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 7px;
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--thumb-color, #f5b82e) 0%,
+    var(--thumb-color, #f5b82e) var(--pct, 50%),
+    #242834 var(--pct, 50%),
+    #242834 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+input[type='range'].dofus-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--thumb-color, #f5b82e);
+  border: 2px solid #0c0d10;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  cursor: grab;
+  transition: transform 0.1s ease;
+}
+
+input[type='range'].dofus-slider:active::-webkit-slider-thumb {
+  cursor: grabbing;
+  transform: scale(1.12);
+}
+
+input[type='range'].dofus-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--thumb-color, #f5b82e);
+  border: 2px solid #0c0d10;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  cursor: grab;
+}

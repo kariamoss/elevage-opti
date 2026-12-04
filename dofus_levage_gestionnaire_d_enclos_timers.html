@@ -1,0 +1,2896 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Élevage.opti : Gestionnaire d'Enclos &amp; Timers (MàJ 3.7)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Public Sans', 'Segoe UI', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            appBg: '#0c0d10',
+            panelBg: '#13151a',
+            cardBg: '#1a1d24',
+            inputBg: '#0c0d10',
+            dofusGold: '#f5b82e',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-app: #0c0d10;
+      --bg-panel: #13151a;
+      --bg-card: #1a1d24;
+      --border: rgba(255, 255, 255, 0.1);
+      --text-main: #f4f4f5;
+      --text-muted: #a1a1aa;
+      --gold: #f5b82e;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      background-color: #0c0d10;
+      color: var(--text-main);
+      font-family: 'Public Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      caret-color: #f5b82e;
+    }
+
+    .tabular {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }
+
+    *:focus-visible {
+      outline: 2px solid rgba(245, 184, 46, 0.8);
+      outline-offset: 2px;
+    }
+
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+    }
+
+    /* Grille droite des 2 cartes : minmax(0, 1fr) évite tout débordement des tableaux */
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+      gap: 12px;
+      min-width: 0;
+    }
+    @media (max-width: 900px) {
+      .cards-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    /* Grille fixe 6 colonnes ordonnées (Enclos 1 -> 6) alignée avec les onglets */
+    .timers-6col {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 8px;
+      align-items: start;
+    }
+    @media (max-width: 1120px) {
+      .timers-6col {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 640px) {
+      .timers-6col {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    /* Sliders accessibles sans halo néon à décalage nul */
+    input[type="range"].dofus-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 7px;
+      border-radius: 6px;
+      outline: none;
+      cursor: pointer;
+      touch-action: pan-y;
+      background: linear-gradient(
+        to right,
+        var(--thumb-color, #f5b82e) 0%,
+        var(--thumb-color, #f5b82e) var(--pct, 50%),
+        #242834 var(--pct, 50%),
+        #242834 100%
+      );
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    input[type="range"].dofus-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--thumb-color, #f5b82e);
+      border: 2px solid #0c0d10;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+      cursor: grab;
+      transition: transform 0.08s ease;
+    }
+
+    input[type="range"].dofus-slider:active::-webkit-slider-thumb {
+      cursor: grabbing;
+      transform: scale(1.12);
+    }
+
+    input[type="range"].dofus-slider::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--thumb-color, #f5b82e);
+      border: 2px solid #0c0d10;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+      cursor: grab;
+    }
+
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(6px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .modal-pop {
+      animation: modalIn 0.15s ease forwards;
+    }
+
+    .ser-link-l {
+      border-bottom: 1.5px solid rgba(217, 70, 239, 0.5);
+      border-left: 1.5px solid rgba(217, 70, 239, 0.5);
+      border-bottom-left-radius: 4px;
+    }
+    .ser-link-r {
+      border-bottom: 1.5px solid rgba(217, 70, 239, 0.5);
+      border-right: 1.5px solid rgba(217, 70, 239, 0.5);
+      border-bottom-right-radius: 4px;
+    }
+
+    tr.xp-row-click {
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+    tr.xp-row-click:hover {
+      background-color: rgba(245, 184, 46, 0.12);
+    }
+    tr.xp-row-target {
+      background-color: rgba(245, 184, 46, 0.17);
+    }
+    tr.xp-row-target:hover {
+      background-color: rgba(245, 184, 46, 0.24);
+    }
+  </style>
+</head>
+<body class="p-3 sm:p-4 text-[12px] leading-normal antialiased">
+
+  <div class="max-w-7xl mx-auto flex flex-col gap-3 pb-14">
+
+    <!-- =======================================================================
+         BLOC 1 : EN-TÊTE COMPACT (DESIGN.MD)
+         ======================================================================= -->
+    <header class="bg-panelBg border border-white/10 rounded-[8px] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+        <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-dofusGold font-extrabold text-[#0c0d10] text-sm">É</div>
+        <div class="flex flex-wrap items-baseline gap-2 min-w-0">
+          <h1 class="text-lg font-extrabold tracking-tight text-zinc-100">
+            Élevage<span class="text-dofusGold">.opti</span> Enclos &amp; Timers
+          </h1>
+          <span class="px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold bg-cardBg text-zinc-300 border border-white/10 tabular">
+            MàJ 3.7 · 200k · 10/20/30/40
+          </span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button id="btnUndo" type="button" disabled class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-cardBg border border-white/10 text-xs font-semibold text-zinc-500 cursor-not-allowed transition" title="Annuler la dernière action (Ctrl+Z)">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+          <span>Annuler</span>
+        </button>
+
+        <button id="btnNotifStatus" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-cardBg hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200 transition" title="Statut des notifications">
+          <svg class="w-3.5 h-3.5 text-dofusGold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          <span>Notifs</span>
+          <span id="notifPill" class="px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold bg-amber-400/15 text-amber-300 tabular">...</span>
+        </button>
+
+        <button id="btnGuide" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-cardBg hover:border-dofusGold/50 border border-white/10 text-xs font-semibold text-zinc-200 transition">
+          <svg class="w-3.5 h-3.5 text-dofusGold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          <span>Aide-mémoire</span>
+        </button>
+
+        <button id="btnResetAll" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/35 text-xs font-bold text-rose-300 transition">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>Reset tout</span>
+        </button>
+
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-appBg border border-white/10 text-xs font-bold text-dofusGold tabular">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span id="liveClock">--:--:--</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- =======================================================================
+         BLOC 2 : TIMERS EN COURS (6 COLONNES 1->6 ALIGNÉES AVEC LES ENCLOS)
+         ======================================================================= -->
+    <section class="bg-panelBg border border-white/10 rounded-[8px] p-3 flex flex-col gap-2.5" aria-label="Timers en cours par enclos">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-[15px] font-bold text-zinc-100">Timers en cours (enclos 1 à 6)</h2>
+          <span id="timersCount" class="px-2 py-0.5 rounded-[4px] text-[11px] font-bold bg-dofusGold/15 text-dofusGold border border-dofusGold/35 tabular">0 actif</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="btnStopSoundTop" type="button" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400 text-xs font-bold text-rose-100 transition">
+            <span>Couper le son</span>
+          </button>
+
+          <button id="btnClearDoneTimers" type="button" class="px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-white/25 border border-white/10 text-xs font-semibold text-zinc-200 transition">
+            Effacer terminés
+          </button>
+        </div>
+      </div>
+
+      <div id="timersGrid6" class="timers-6col"></div>
+    </section>
+
+    <!-- =======================================================================
+         BLOC 3 : 6 ONGLETS ENCLOS + BARRE D'ACTIONS DISTILLÉE
+         ======================================================================= -->
+    <section class="bg-panelBg border border-white/10 rounded-[8px] p-3 flex flex-col gap-2.5" aria-label="Sélection des enclos et raccourcis">
+      <div id="enclosTabs" role="tablist" aria-label="Enclos 1 à 6" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"></div>
+
+      <div class="pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <!-- 4 Combos -->
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mr-1">Combos actif :</span>
+          <button type="button" data-combo="endu,matu" class="px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-white/25 border border-white/10 text-xs font-semibold text-zinc-200 transition">Endu + Matu</button>
+          <button type="button" data-combo="amour,matu" class="px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-white/25 border border-white/10 text-xs font-semibold text-zinc-200 transition">Amour + Matu</button>
+          <button type="button" data-combo="endu,xp" class="px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-white/25 border border-white/10 text-xs font-semibold text-zinc-200 transition">Endu + XP</button>
+          <button type="button" data-combo="amour,xp" class="px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-white/25 border border-white/10 text-xs font-semibold text-zinc-200 transition">Amour + XP</button>
+        </div>
+
+        <!-- Tous les enclos (distillé : Portée + Sélecteur + Bouton sécurisé) -->
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Tous les enclos :</span>
+
+          <div id="scopeToggle" class="inline-flex p-0.5 rounded-[6px] bg-appBg border border-white/10" role="group" aria-label="Portée du remplissage global">
+            <button type="button" data-scope="active" class="px-2 py-1 rounded-[4px] text-xs font-bold transition">Jauges actives</button>
+            <button type="button" data-scope="all" class="px-2 py-1 rounded-[4px] text-xs font-semibold transition">Toutes (36)</button>
+          </div>
+
+          <select id="massPresetSelect" aria-label="Palier carburant à appliquer aux 6 enclos" class="bg-appBg border border-white/10 focus:border-dofusGold rounded-[6px] px-2.5 py-1 text-xs font-semibold text-zinc-100 outline-none">
+            <option value="set:80000">Extrait (80k)</option>
+            <option value="set:140000" selected>Philtre (140k)</option>
+            <option value="set:180000">Potion (180k)</option>
+            <option value="set:200000">Élixir (200k)</option>
+            <option value="add:10000">+10k Gigantesque</option>
+          </select>
+
+          <button id="btnMassApply" type="button" class="px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-dofusGold/60 border border-white/15 text-xs font-bold text-zinc-100 transition">
+            Appliquer
+          </button>
+          <div id="massConfirmWrap" class="hidden inline-flex items-center gap-1 rounded-[6px] border border-white/15 bg-zinc-950 p-0.5">
+            <button id="btnMassConfirmYes" type="button" class="px-2 py-1 rounded-[4px] bg-dofusGold text-[#0c0d10] text-[11px] font-bold">Confirmer (36)</button>
+            <button id="btnMassConfirmNo" type="button" class="px-1.5 py-1 rounded-[4px] text-[11px] text-zinc-400 hover:text-white">Annuler</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         BLOC 4 : ESPACE DE TRAVAIL PRINCIPAL (276PX JAUGES + 2 CARTES)
+         ======================================================================= -->
+    <main class="grid grid-cols-1 lg:grid-cols-[276px_minmax(0,1fr)] gap-3 items-start">
+
+      <aside class="bg-panelBg border border-white/10 rounded-[8px] p-3.5 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 id="activeEnclosTitle" class="text-[15px] font-bold text-zinc-100 truncate">Enclos 1 (Débutant)</h2>
+          <span id="activeCountBadge" class="px-2 py-0.5 rounded-[4px] text-[11px] font-bold bg-dofusGold/15 text-dofusGold border border-dofusGold/35 shrink-0 tabular">2/2 actives</span>
+        </div>
+
+        <div>
+          <div id="vgaugesGrid" class="grid grid-cols-6 gap-1.5"></div>
+          <div class="grid grid-cols-6 gap-1.5 mt-1" aria-hidden="true">
+            <div class="col-span-2 flex items-center justify-center gap-1 text-[11px] font-bold text-zinc-400">
+              <span class="flex-1 h-2 ser-link-l"></span>
+              <span>Liées</span>
+              <span class="flex-1 h-2 ser-link-r"></span>
+            </div>
+          </div>
+        </div>
+
+        <button id="btnStartBothActive" type="button" class="w-full py-2 px-3 rounded-[6px] bg-dofusGold/15 hover:bg-dofusGold/25 disabled:opacity-40 disabled:cursor-not-allowed border border-dofusGold/50 text-dofusGold text-xs font-bold transition">
+          Lancer les timers actifs
+        </button>
+
+        <div class="border-t border-white/10 pt-2.5 text-[11px] tabular">
+          <div class="flex items-center justify-between text-zinc-400 font-semibold pb-1 mb-1 border-b border-white/10">
+            <span>Palier (200k max)</span>
+            <span>Vidange</span>
+          </div>
+          <div id="miniDrainSummary" class="flex flex-col gap-1"></div>
+          <div class="mt-1.5 pt-1.5 border-t border-white/10 flex items-center justify-between text-zinc-300">
+            <span>Total 200k → 0</span>
+            <strong id="miniTotalDrain" class="text-zinc-100">35h 38m 53s</strong>
+          </div>
+        </div>
+      </aside>
+
+      <section id="cardsGrid" class="cards-grid" aria-label="Calculateurs des jauges activées"></section>
+    </main>
+
+    <!-- =======================================================================
+         BLOC 5 : ALARME & CALIBRATION EN BAS
+         ======================================================================= -->
+    <section class="bg-panelBg border border-white/10 rounded-[8px] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3" aria-label="Configuration alarme et notifications">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <label for="alarmMode" class="text-xs font-bold text-dofusGold">Alarme de fin :</label>
+        <select id="alarmMode" class="bg-appBg border border-white/10 focus:border-dofusGold rounded-[6px] px-2.5 py-1 text-xs font-semibold text-zinc-100 outline-none">
+          <option value="chime10">Carillon long (~10s)</option>
+          <option value="insistent15">Alarme insistante (~15s)</option>
+          <option value="loop">Boucle continue</option>
+        </select>
+
+        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-[6px] bg-appBg border border-white/10">
+          <label for="alarmVol" class="text-[11px] text-zinc-400">Volume</label>
+          <input type="range" id="alarmVol" min="0" max="100" value="80" class="dofus-slider !w-24" style="--thumb-color:#f5b82e; --pct:80%;" />
+          <span id="alarmVolLbl" class="text-[11px] font-bold text-zinc-200 tabular w-8 text-right">80%</span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnStopSoundBottom" type="button" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400 text-xs font-bold text-rose-100 transition">
+          <span>Couper le son</span>
+        </button>
+
+        <button id="btnReqNotif" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-white/25 border border-white/10 text-xs font-semibold text-zinc-200 transition">
+          <span>Activer notifications</span>
+        </button>
+
+        <button id="btnTestAlarm" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-dofusGold/15 hover:bg-dofusGold/25 border border-dofusGold/45 text-xs font-bold text-dofusGold transition">
+          <span>Tester son &amp; alerte</span>
+        </button>
+      </div>
+    </section>
+
+    <details class="bg-panelBg border border-white/10 rounded-[8px] px-3.5 py-2.5 group">
+      <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-zinc-300 group-open:text-zinc-100 group-open:mb-3 select-none">
+        <span>Calibration des vitesses par 10 secondes (défaut 3.7 : 10 / 20 / 30 / 40)</span>
+        <span class="text-[11px] font-normal text-zinc-400">Cliquer pour afficher / masquer</span>
+      </summary>
+
+      <div class="flex flex-col gap-3 pt-2.5 border-t border-white/10">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div class="bg-appBg border border-white/10 rounded-[6px] p-2.5 flex flex-col gap-1.5">
+            <label for="calT1" class="text-[11px] font-bold uppercase tracking-wider text-[#34d399]">T1 Extrait (0 → 80k)</label>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs text-zinc-400 font-semibold">
+                <input type="number" id="calT1" min="1" max="500" step="1" class="w-16 bg-panelBg border border-white/10 focus:border-dofusGold rounded-[4px] px-2 py-1 text-right font-bold text-zinc-100 outline-none tabular" />
+                <span>/ 10s</span>
+              </div>
+              <span id="calDrainT1" class="text-[11px] font-bold text-zinc-300 tabular">22h 13m 20s</span>
+            </div>
+          </div>
+
+          <div class="bg-appBg border border-white/10 rounded-[6px] p-2.5 flex flex-col gap-1.5">
+            <label for="calT2" class="text-[11px] font-bold uppercase tracking-wider text-[#38bdf8]">T2 Philtre (80k → 140k)</label>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs text-zinc-400 font-semibold">
+                <input type="number" id="calT2" min="1" max="500" step="1" class="w-16 bg-panelBg border border-white/10 focus:border-dofusGold rounded-[4px] px-2 py-1 text-right font-bold text-zinc-100 outline-none tabular" />
+                <span>/ 10s</span>
+              </div>
+              <span id="calDrainT2" class="text-[11px] font-bold text-zinc-300 tabular">8h 20m</span>
+            </div>
+          </div>
+
+          <div class="bg-appBg border border-white/10 rounded-[6px] p-2.5 flex flex-col gap-1.5">
+            <label for="calT3" class="text-[11px] font-bold uppercase tracking-wider text-[#a78bfa]">T3 Potion (140k → 180k)</label>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs text-zinc-400 font-semibold">
+                <input type="number" id="calT3" min="1" max="500" step="1" class="w-16 bg-panelBg border border-white/10 focus:border-dofusGold rounded-[4px] px-2 py-1 text-right font-bold text-zinc-100 outline-none tabular" />
+                <span>/ 10s</span>
+              </div>
+              <span id="calDrainT3" class="text-[11px] font-bold text-zinc-300 tabular">3h 42m 13s</span>
+            </div>
+          </div>
+
+          <div class="bg-appBg border border-white/10 rounded-[6px] p-2.5 flex flex-col gap-1.5">
+            <label for="calT4" class="text-[11px] font-bold uppercase tracking-wider text-dofusGold">T4 Élixir (180k → 200k)</label>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs text-zinc-400 font-semibold">
+                <input type="number" id="calT4" min="1" max="500" step="1" class="w-16 bg-panelBg border border-white/10 focus:border-dofusGold rounded-[4px] px-2 py-1 text-right font-bold text-zinc-100 outline-none tabular" />
+                <span>/ 10s</span>
+              </div>
+              <span id="calDrainT4" class="text-[11px] font-bold text-zinc-300 tabular">1h 23m 20s</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs text-zinc-400">
+            Raccourcis clavier : <code class="tabular text-zinc-200">1–6</code> pour changer d'enclos · <code class="tabular text-zinc-200">Ctrl+Z</code> pour annuler.
+          </span>
+          <button id="btnResetCalib" type="button" class="px-2.5 py-1 rounded-[6px] bg-cardBg hover:border-dofusGold/50 border border-white/10 text-xs font-bold text-dofusGold transition">
+            Réinitialiser (10 / 20 / 30 / 40)
+          </button>
+        </div>
+      </div>
+    </details>
+
+  </div>
+
+  <!-- TOAST ALERTE FIN DE TIMER -->
+  <div id="alertToast" role="alert" aria-live="assertive" class="hidden fixed top-4 right-4 z-[1100] w-[calc(100%-2rem)] max-w-sm bg-[#19140c] border-2 border-dofusGold rounded-[8px] p-3.5 shadow-2xl flex flex-col gap-2">
+    <div class="flex items-center justify-between gap-2">
+      <strong id="toastTitle" class="text-sm font-bold text-dofusGold">Timer terminé</strong>
+      <button id="btnCloseToast" type="button" aria-label="Fermer l'alerte" class="w-6 h-6 rounded-[4px] bg-cardBg border border-white/10 text-xs font-bold text-zinc-200 hover:text-white">✕</button>
+    </div>
+    <div id="toastMsg" class="text-xs text-zinc-200 leading-relaxed"></div>
+    <div class="flex justify-end pt-1">
+      <button id="btnAckToast" type="button" class="px-3 py-1.5 rounded-[6px] bg-dofusGold hover:bg-amber-300 text-[#0c0d10] text-xs font-bold transition">
+        Acquitter &amp; couper le son
+      </button>
+    </div>
+  </div>
+
+  <!-- TOAST FEEDBACK / UNDO CTRL+Z -->
+  <div id="undoToast" role="status" aria-live="polite" class="hidden fixed bottom-4 right-4 z-[1050] flex items-center gap-3 rounded-[8px] border border-white/15 bg-cardBg px-3.5 py-2.5 text-xs shadow-2xl text-zinc-100">
+    <span id="undoToastText" class="font-medium"></span>
+    <button id="btnToastUndo" type="button" class="hidden inline-flex items-center gap-1 rounded-[4px] border border-dofusGold/40 bg-dofusGold/15 px-2 py-0.5 tabular text-[11px] font-bold text-amber-200 hover:bg-dofusGold/25">
+      Annuler (Ctrl+Z)
+    </button>
+    <button id="btnToastDismiss" type="button" aria-label="Fermer la notification" class="text-zinc-400 hover:text-white">✕</button>
+  </div>
+
+  <!-- MODALE 1 : AIDE-MÉMOIRE ÉLEVEUR -->
+  <div id="guideModal" class="hidden fixed inset-0 z-[999] bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+    <div class="w-full max-w-3xl max-h-[88vh] overflow-y-auto bg-panelBg border border-white/15 rounded-[8px] p-5 shadow-2xl modal-pop flex flex-col gap-4">
+      <div class="flex items-center justify-between gap-3 pb-2.5 border-b border-white/10">
+        <div>
+          <h3 id="guideTitle" class="text-sm font-bold text-dofusGold">Aide-mémoire Éleveur : Dofus MàJ 3.7</h3>
+          <p class="text-xs text-zinc-400 mt-0.5">Mécaniques vérifiées, règle 2/2 et paliers XP rentables.</p>
+        </div>
+        <button type="button" data-close-modal="guideModal" class="px-2.5 py-1 rounded-[6px] bg-cardBg border border-white/10 text-xs font-bold text-zinc-200 hover:text-white">Fermer</button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div class="bg-appBg border border-white/10 rounded-[6px] p-3 flex flex-col gap-2">
+          <h4 class="font-bold text-dofusGold">Paliers &amp; vidange (200k max)</h4>
+          <ul class="list-disc pl-4 flex flex-col gap-1.5 text-zinc-300 tabular">
+            <li><strong class="text-[#34d399]">T1 Extrait</strong> (0 → 80k) : 10 / 10s (<span class="whitespace-nowrap">22h 13m 20s</span>)</li>
+            <li><strong class="text-[#38bdf8]">T2 Philtre</strong> (80k → 140k) : 20 / 10s (<span class="whitespace-nowrap">8h 20m</span>)</li>
+            <li><strong class="text-[#a78bfa]">T3 Potion</strong> (140k → 180k) : 30 / 10s (<span class="whitespace-nowrap">3h 42m 13s</span>)</li>
+            <li><strong class="text-dofusGold">T4 Élixir</strong> (180k → 200k) : 40 / 10s (<span class="whitespace-nowrap">1h 23m 20s</span>)</li>
+            <li><strong>Règle 2/2 &amp; Conso fixe :</strong> 2 machines actives max par enclos (Sér. −/+ mutuellement exclusives). Consommation identique pour 1 à 10 montures (<span class="text-dofusGold whitespace-nowrap">35h 38m 53s</span> au total).</li>
+          </ul>
+        </div>
+
+        <div class="bg-appBg border border-white/10 rounded-[6px] p-3 flex flex-col gap-2">
+          <h4 class="font-bold text-dofusGold">Plages de Sérénité (<span class="whitespace-nowrap">−5 000 à +5 000</span>)</h4>
+          <div class="flex h-5 rounded-[4px] overflow-hidden border border-white/10 text-[10px] font-bold text-white">
+            <div class="w-[30%] bg-amber-400/25 flex items-center justify-center border-r border-appBg">Endu</div>
+            <div class="w-[20%] bg-sky-400/30 flex items-center justify-center border-r border-appBg">E+M</div>
+            <div class="w-[20%] bg-rose-400/30 flex items-center justify-center border-r border-appBg">A+M</div>
+            <div class="w-[30%] bg-rose-500/25 flex items-center justify-center">Amour</div>
+          </div>
+          <ul class="list-disc pl-4 flex flex-col gap-1.5 text-zinc-300">
+            <li><strong class="text-amber-300">Endurance :</strong> −5 000 à −1</li>
+            <li><strong class="text-sky-300">Maturité :</strong> −2 000 à +2 000</li>
+            <li><strong class="text-rose-300">Amour :</strong> 0 à +5 000</li>
+            <li><strong>Double-montée :</strong> visez <strong class="text-dofusGold">−2 000</strong> pour Endu + Matu, puis <strong class="text-dofusGold">0</strong> pour Amour + Matu.</li>
+          </ul>
+        </div>
+
+        <div class="bg-appBg border border-white/10 rounded-[6px] p-3 flex flex-col gap-2">
+          <h4 class="font-bold text-dofusGold">Paliers XP rentables (<span class="whitespace-nowrap">retours 3.7</span>)</h4>
+          <ul class="list-disc pl-4 flex flex-col gap-1.5 text-zinc-300">
+            <li><strong class="text-emerald-300">Gén. 1–4 → Nv. 35 (~20k XP) :</strong> gratuit en parallèle d'Amour ou Endurance.</li>
+            <li><strong class="text-dofusGold">Gén. 4–7 → Nv. 50 (~42k XP) :</strong> meilleur équilibre quotidien (45 % / 65 % Opti).</li>
+            <li><strong class="text-sky-300">Gén. 6–8 → Nv. 67 (~77k XP) :</strong> cap 50/50 (70,1 % Opti), tient dans 1 jauge T1.</li>
+            <li><strong class="text-purple-300">Gén. 8–10 → Nv. 100 (172 668 XP) :</strong> plafond rentable (60 % / 80 % Opti).</li>
+            <li><strong class="text-rose-300">Nv. 167 (~555k XP) :</strong> 100 % avec Optimakina, très coûteux en carburant.</li>
+          </ul>
+        </div>
+
+        <div class="bg-appBg border border-white/10 rounded-[6px] p-3 flex flex-col gap-2">
+          <h4 class="font-bold text-dofusGold">Les 6 Enclos (Village des Éleveurs)</h4>
+          <table class="w-full text-xs tabular border-collapse">
+            <thead>
+              <tr class="text-zinc-400 border-b border-white/10">
+                <th class="text-left py-1">#</th>
+                <th class="text-left py-1">Enclos</th>
+                <th class="text-left py-1">Position</th>
+                <th class="text-right py-1">Métier</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-white/5 text-zinc-200">
+              <tr><td class="py-1 font-bold text-dofusGold">1</td><td>Débutant</td><td class="text-zinc-400">[-18, 0]</td><td class="text-right text-zinc-300">Niv. 1</td></tr>
+              <tr><td class="py-1 font-bold text-dofusGold">2</td><td>Novice</td><td class="text-zinc-400">[-19, 0]</td><td class="text-right text-zinc-300">Niv. 40</td></tr>
+              <tr><td class="py-1 font-bold text-dofusGold">3</td><td>Apprenti</td><td class="text-zinc-400">[-20, 0]</td><td class="text-right text-zinc-300">Niv. 80</td></tr>
+              <tr><td class="py-1 font-bold text-dofusGold">4</td><td>Initié</td><td class="text-zinc-400">[-20, 2]</td><td class="text-right text-zinc-300">Niv. 120</td></tr>
+              <tr><td class="py-1 font-bold text-dofusGold">5</td><td>Vétéran</td><td class="text-zinc-400">[-19, 2]</td><td class="text-right text-zinc-300">Niv. 160</td></tr>
+              <tr><td class="py-1 font-bold text-dofusGold">6</td><td>Maître</td><td class="text-zinc-400">[-18, 2]</td><td class="text-right text-zinc-300">Niv. 200</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE 2 : NOTIFICATIONS -->
+  <div id="notifModal" class="hidden fixed inset-0 z-[999] bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="notifModalTitle">
+    <div class="w-full max-w-lg bg-panelBg border border-white/15 rounded-[8px] p-5 shadow-2xl modal-pop flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+        <h3 id="notifModalTitle" class="text-sm font-bold text-dofusGold">Statut des notifications navigateur</h3>
+        <button type="button" data-close-modal="notifModal" class="px-2.5 py-1 rounded-[6px] bg-cardBg border border-white/10 text-xs font-bold">Fermer</button>
+      </div>
+      <div id="notifModalBody" class="text-xs text-zinc-300 flex flex-col gap-2.5 leading-relaxed"></div>
+      <div class="flex justify-end">
+        <button type="button" data-close-modal="notifModal" class="px-3.5 py-1.5 rounded-[6px] bg-dofusGold text-[#0c0d10] text-xs font-bold hover:bg-amber-300 transition">Compris</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE 3 : RENOMMER ENCLOS -->
+  <div id="renameModal" class="hidden fixed inset-0 z-[999] bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+    <div class="w-full max-w-sm bg-panelBg border border-white/15 rounded-[8px] p-4 shadow-2xl modal-pop flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 id="renameModalTitle" class="text-sm font-bold text-dofusGold">Renommer l'enclos</h3>
+        <button type="button" data-close-modal="renameModal" aria-label="Fermer" class="w-7 h-7 rounded-[6px] bg-cardBg border border-white/10 text-xs font-bold">✕</button>
+      </div>
+      <label for="renameInput" class="sr-only">Nouveau nom de l'enclos</label>
+      <input id="renameInput" type="text" maxlength="32" class="w-full bg-appBg border border-white/15 focus:border-dofusGold rounded-[6px] px-3 py-2 text-sm font-bold text-zinc-100 outline-none" placeholder="Nom de l'enclos..." />
+      <div class="flex justify-end gap-2">
+        <button type="button" data-close-modal="renameModal" class="px-3 py-1.5 rounded-[6px] bg-cardBg border border-white/10 text-xs font-semibold">Annuler</button>
+        <button id="btnConfirmRename" type="button" class="px-3.5 py-1.5 rounded-[6px] bg-dofusGold text-[#0c0d10] text-xs font-bold hover:bg-amber-300 transition">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE 4 : CONFIRMATION RESET -->
+  <div id="resetModal" class="hidden fixed inset-0 z-[999] bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="resetModalTitle">
+    <div class="w-full max-w-sm bg-panelBg border border-rose-500/50 rounded-[8px] p-4 shadow-2xl modal-pop flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 id="resetModalTitle" class="text-sm font-bold text-rose-300">Réinitialiser tous les enclos ?</h3>
+        <button type="button" data-close-modal="resetModal" aria-label="Fermer" class="w-7 h-7 rounded-[6px] bg-cardBg border border-white/10 text-xs font-bold">✕</button>
+      </div>
+      <p class="text-xs text-zinc-300 leading-relaxed">
+        Tous les enclos, leurs jauges, noms personnalisés, calibration et timers actifs seront remis à zéro (annulable via Ctrl+Z).
+      </p>
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" data-close-modal="resetModal" class="px-3 py-1.5 rounded-[6px] bg-cardBg border border-white/10 text-xs font-semibold">Annuler</button>
+        <button id="btnConfirmReset" type="button" class="px-3 py-1.5 rounded-[6px] bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400 text-xs font-bold text-rose-100 transition">Confirmer reset</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const MAX_FUEL = 200000;
+      const MAX_STAT = 20000;
+      const STORAGE_KEY = 'dofus_elevage_37_v4';
+      const LEGACY_KEYS = ['dofus_elevage_37_v3', 'dofus_elevage_37_v2', 'dofus_elevage_v37_state', 'dofus_elevage_state_v2'];
+      const DEFAULT_RATES_10S = [10, 20, 30, 40];
+
+      const TIERS = [
+        { idx: 0, code: 'T1', name: 'Extrait', min: 0,      max: 80000,  widthPct: 40, color: '#34d399' },
+        { idx: 1, code: 'T2', name: 'Philtre', min: 80000,  max: 140000, widthPct: 30, color: '#38bdf8' },
+        { idx: 2, code: 'T3', name: 'Potion',  min: 140000, max: 180000, widthPct: 20, color: '#a78bfa' },
+        { idx: 3, code: 'T4', name: 'Élixir',  min: 180000, max: 200000, widthPct: 10, color: '#f5b82e' },
+      ];
+
+      const GAUGE_DEFS = [
+        { key: 'serNeg', label: 'Sérénité −', shortLabel: 'Sér. −', machine: 'Baffeur',    short: 'Sér−', icon: '−',  color: '#d946ef', type: 'ser',  dir: -1 },
+        { key: 'serPos', label: 'Sérénité +', shortLabel: 'Sér. +', machine: 'Caresseur',  short: 'Sér+', icon: '+',  color: '#e879f9', type: 'ser',  dir: 1  },
+        {
+          key: 'endu', label: 'Endurance', shortLabel: 'Endurance', machine: 'Foudroyeur', short: 'Endu', icon: 'E', color: '#f5b82e', type: 'stat',
+          reqText: 'Requiert Sérénité entre −5 000 et −1 · Double-montée Endu+Matu entre −2 000 et −1',
+        },
+        {
+          key: 'matu', label: 'Maturité', shortLabel: 'Maturité', machine: 'Abreuvoir', short: 'Matu', icon: 'M', color: '#38bdf8', type: 'stat',
+          reqText: 'Requiert Sérénité entre −2 000 et +2 000 · Cumulable avec Endurance ou Amour',
+        },
+        {
+          key: 'amour', label: 'Amour', shortLabel: 'Amour', machine: 'Dragofesse', short: 'Amour', icon: 'A', color: '#fb7185', type: 'stat',
+          reqText: 'Requiert Sérénité entre 0 et +5 000 · Double-montée Amour+Matu entre 0 et +2 000',
+        },
+        { key: 'xp', label: 'Expérience', shortLabel: 'XP', machine: 'Mangeoire', short: 'XP', icon: 'XP', color: '#fde047', type: 'xp' },
+      ];
+
+      const GAUGE_MAP = Object.fromEntries(GAUGE_DEFS.map((g) => [g.key, g]));
+
+      const DEFAULT_ENCLOS_NAMES = [
+        'Enclos 1 (Débutant)',
+        'Enclos 2 (Novice)',
+        'Enclos 3 (Apprenti)',
+        'Enclos 4 (Initié)',
+        'Enclos 5 (Vétéran)',
+        'Enclos 6 (Maître)',
+      ];
+
+      const XP_MILESTONE_META = {
+        35:  { tag: 'Grat.',  cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' },
+        50:  { tag: 'Éco',    cls: 'bg-dofusGold/15 text-dofusGold border-dofusGold/50' },
+        67:  { tag: '50/50',  cls: 'bg-sky-500/15 text-sky-300 border-sky-400/40' },
+        100: { tag: 'G8-10',  cls: 'bg-purple-500/15 text-purple-300 border-purple-400/40' },
+        167: { tag: '100%',   cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40' },
+        200: { tag: 'Vente',  cls: 'bg-rose-500/15 text-rose-300 border-rose-500/40' },
+      };
+
+      const XP_TIER_ADVICE = {
+        0: {
+          border: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200',
+          text: "Conseil T1 (10/10s) : visez Nv. 35 (gratuit en parallèle d'Amour/Endu) pour Gén. 1–4, ou Nv. 50 (~12h) en routine éco. Au-delà de Nv. 67 (~21h), le temps explose en T1.",
+        },
+        1: {
+          border: 'border-sky-400/35 bg-sky-500/10 text-sky-200',
+          text: 'Conseil T2 (20/10s) : Nv. 50 (~6h, cycle quotidien) ou Nv. 67 (~11h, cap 50/50) sont les plus rentables. Réservez Nv. 100 (~24h) aux Gén. 8–10.',
+        },
+        2: {
+          border: 'border-purple-400/35 bg-purple-500/10 text-purple-200',
+          text: 'Conseil T3 (30/10s) : Nv. 67 (~7h) en routine ou Nv. 100 (~16h, 80 % avec Optimakina) pour sécuriser les Gén. 8–10.',
+        },
+        3: {
+          border: 'border-dofusGold/40 bg-dofusGold/10 text-amber-200',
+          text: 'Conseil T4 (40/10s) : Nv. 100 (~12h) est le meilleur plafond (Gén. 8–10 / revente). Après Nv. 100, chaque +1 % coûte 2× à 3× plus cher.',
+        },
+        empty: {
+          border: 'border-rose-500/35 bg-rose-500/10 text-rose-200',
+          text: 'Ajoutez du carburant XP pour calculer la durée et afficher le palier conseillé.',
+        },
+      };
+
+      const XP_TABLE = new Array(201).fill(0);
+      (function buildXpTable() {
+        const XP_100 = 172668;
+        const XP_200 = 867582;
+        const p1 = Math.log(XP_100 / 19) / Math.log(99);
+        for (let lvl = 1; lvl <= 100; lvl++) {
+          XP_TABLE[lvl] = Math.round(XP_100 * Math.pow((lvl - 1) / 99, p1));
+        }
+        XP_TABLE[1] = 0;
+        XP_TABLE[2] = 19;
+        XP_TABLE[100] = XP_100;
+
+        const deltaHigh = XP_200 - XP_100;
+        const a = (((XP_100 * p1) / 99) * 100) / deltaHigh;
+        for (let lvl = 101; lvl <= 200; lvl++) {
+          const t = (lvl - 100) / 100;
+          XP_TABLE[lvl] = Math.round(XP_100 + deltaHigh * (a * t + (1 - a) * Math.pow(t, 2.1)));
+        }
+        XP_TABLE[200] = XP_200;
+      })();
+
+      function xpForLevel(lvl) {
+        return XP_TABLE[clamp(Math.round(lvl), 1, 200)];
+      }
+
+      function levelAndPctFromXp(totalXp) {
+        const x = clamp(totalXp, 0, XP_TABLE[200]);
+        if (x >= XP_TABLE[200]) return { level: 200, pct: 0 };
+        let lo = 1;
+        let hi = 200;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >> 1;
+          if (XP_TABLE[mid] <= x) lo = mid;
+          else hi = mid;
+        }
+        const span = Math.max(1, XP_TABLE[lo + 1] - XP_TABLE[lo]);
+        const pct = clamp(Math.floor(((x - XP_TABLE[lo]) / span) * 100), 0, 99);
+        return { level: lo, pct };
+      }
+
+      function targetGenChance(lvl, withOptimakina = false) {
+        return Math.min(100, (withOptimakina ? 50 : 30) + lvl * 0.30);
+      }
+
+      function clamp(v, min, max) {
+        if (!Number.isFinite(v)) return min;
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function fmtNum(n) {
+        return Math.round(n).toLocaleString('fr-FR');
+      }
+
+      function fmtFuelK(n) {
+        if (n <= 0) return '0k';
+        const k = n / 1000;
+        if (Math.abs(k - Math.round(k)) < 0.05) return `${Math.round(k)}k`;
+        return `${k.toFixed(1).replace('.', ',')}k`;
+      }
+
+      function fmtCompactXp(n) {
+        if (!Number.isFinite(n) || n <= 0) return ':';
+        if (n >= 10000) return `${(n / 1000).toFixed(1).replace('.', ',')}k`;
+        return Math.round(n).toLocaleString('fr-FR');
+      }
+
+      function fmtPct(v) {
+        const r = Math.round(v * 10) / 10;
+        return (Number.isInteger(r) ? String(r) : r.toFixed(1).replace('.', ',')) + '%';
+      }
+
+      function fmtDuration(totalSec) {
+        if (!Number.isFinite(totalSec) || totalSec <= 0) return '0s';
+        const s = Math.round(totalSec);
+        const d = Math.floor(s / 86400);
+        const h = Math.floor((s % 86400) / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const sec = s % 60;
+        if (d > 0) return `${d}j ${h}h ${String(m).padStart(2, '0')}m`;
+        if (h > 0) {
+          return `${h}h ${String(m).padStart(2, '0')}m${h < 10 && sec > 0 ? ' ' + String(sec).padStart(2, '0') + 's' : ''}`;
+        }
+        if (m > 0) return sec > 0 ? `${m}m ${String(sec).padStart(2, '0')}s` : `${m}m 00s`;
+        return `${sec}s`;
+      }
+
+      function fmtDurationCompact(totalSec) {
+        if (!Number.isFinite(totalSec) || totalSec <= 0) return '0s';
+        const s = Math.round(totalSec);
+        const d = Math.floor(s / 86400);
+        const h = Math.floor((s % 86400) / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const sec = s % 60;
+        if (d > 0) return `${d}j ${h}h`;
+        if (h > 0) return `${h}h${String(m).padStart(2, '0')}`;
+        if (m > 0) return `${m}m${String(sec).padStart(2, '0')}`;
+        return `${sec}s`;
+      }
+
+      function fmtDurationExact(totalSec) {
+        if (!Number.isFinite(totalSec) || totalSec <= 0) return '0s';
+        const s = Math.round(totalSec);
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const sec = s % 60;
+        const parts = [];
+        if (h > 0) parts.push(`${h}h`);
+        if (m > 0 || (h > 0 && sec > 0)) parts.push(`${String(m).padStart(2, '0')}m`);
+        if (sec > 0) parts.push(`${String(sec).padStart(2, '0')}s`);
+        return parts.join(' ');
+      }
+
+      function fmtEta(totalSec, compact = false) {
+        if (!Number.isFinite(totalSec) || totalSec <= 0) return 'Maintenant';
+        const now = new Date();
+        const end = new Date(now.getTime() + totalSec * 1000);
+        const hh = String(end.getHours()).padStart(2, '0');
+        const mm = String(end.getMinutes()).padStart(2, '0');
+        const dayDiff = Math.round(
+          (new Date(end.getFullYear(), end.getMonth(), end.getDate()) -
+            new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000
+        );
+        if (compact) {
+          if (dayDiff === 0) return `${hh}:${mm}`;
+          if (dayDiff === 1) return `J+1 ${hh}:${mm}`;
+          return `J+${dayDiff} ${hh}:${mm}`;
+        }
+        if (dayDiff === 0) return `Aujourd'hui à ${hh}:${mm}`;
+        if (dayDiff === 1) return `Demain à ${hh}:${mm}`;
+        const dd = String(end.getDate()).padStart(2, '0');
+        const mo = String(end.getMonth() + 1).padStart(2, '0');
+        return `Le ${dd}/${mo} à ${hh}:${mm}`;
+      }
+
+      function getShortEnclosName(fullName, idx) {
+        const m = /\(([^)]+)\)/.exec(fullName);
+        if (m && m[1].trim()) return m[1].trim();
+        const cleaned = fullName.replace(new RegExp(`^Enclos\\s*${idx + 1}\\s*[-:]?\\s*`, 'i'), '').trim();
+        return cleaned || `Enclos ${idx + 1}`;
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, (m) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+        }[m]));
+      }
+
+      function setSliderTrack(sliderEl, val, min, max) {
+        if (!sliderEl) return;
+        const pct = max > min ? clamp(((val - min) / (max - min)) * 100, 0, 100) : 0;
+        sliderEl.style.setProperty('--pct', `${pct.toFixed(2)}%`);
+      }
+
+      function createDefaultGaugeState(key) {
+        const base = { fuel: 140000, mode: 'natural' };
+        if (key === 'serNeg') return { ...base, serCur: 1500, serTarget: -2000 };
+        if (key === 'serPos') return { ...base, serCur: -3200, serTarget: -2000 };
+        if (key === 'xp') return { ...base, xpLevel: 1, xpPct: 0, xpTarget: 50 };
+        return { ...base, statCur: 0 };
+      }
+
+      function createDefaultEnclos(idx) {
+        const gauges = {};
+        GAUGE_DEFS.forEach((g) => { gauges[g.key] = createDefaultGaugeState(g.key); });
+        return {
+          id: idx,
+          name: DEFAULT_ENCLOS_NAMES[idx],
+          active: idx === 0 ? ['amour', 'xp'] : ['endu', 'matu'],
+          gauges,
+        };
+      }
+
+      function createDefaultState() {
+        return {
+          selectedEnclos: 0,
+          massScope: 'active',
+          rates10s: [...DEFAULT_RATES_10S],
+          alarmMode: 'chime10',
+          alarmVol: 80,
+          enclos: Array.from({ length: 6 }, (_, i) => createDefaultEnclos(i)),
+          timers: [],
+        };
+      }
+
+      function mergeState(parsed, forceDefaultRates = false) {
+        const def = createDefaultState();
+        if (!parsed || typeof parsed !== 'object') return def;
+
+        if (typeof parsed.selectedEnclos === 'number' && parsed.selectedEnclos >= 0 && parsed.selectedEnclos < 6) {
+          def.selectedEnclos = parsed.selectedEnclos;
+        }
+        if (parsed.massScope === 'active' || parsed.massScope === 'all') {
+          def.massScope = parsed.massScope;
+        }
+        if (!forceDefaultRates && Array.isArray(parsed.rates10s) && parsed.rates10s.length === 4) {
+          const isOldBugged =
+            parsed.rates10s[0] === 20 &&
+            parsed.rates10s[1] === 40 &&
+            parsed.rates10s[2] === 60 &&
+            parsed.rates10s[3] === 80;
+          if (!isOldBugged) {
+            def.rates10s = parsed.rates10s.map((v, i) => {
+              const n = Number(v);
+              return Number.isFinite(n) && n > 0 ? n : DEFAULT_RATES_10S[i];
+            });
+          }
+        }
+        if (['chime10', 'insistent15', 'loop'].includes(parsed.alarmMode)) {
+          def.alarmMode = parsed.alarmMode;
+        }
+        if (typeof parsed.alarmVol === 'number') {
+          def.alarmVol = clamp(parsed.alarmVol, 0, 100);
+        }
+
+        if (Array.isArray(parsed.enclos)) {
+          for (let i = 0; i < 6; i++) {
+            const src = parsed.enclos[i];
+            if (!src) continue;
+            if (typeof src.name === 'string' && src.name.trim()) {
+              def.enclos[i].name = src.name.trim().slice(0, 32);
+            }
+            if (Array.isArray(src.active)) {
+              def.enclos[i].active = src.active.filter((k) => GAUGE_MAP[k]).slice(0, 2);
+            }
+            if (src.gauges && typeof src.gauges === 'object') {
+              GAUGE_DEFS.forEach((g) => {
+                const sg = src.gauges[g.key];
+                if (!sg) return;
+                const dst = def.enclos[i].gauges[g.key];
+                if (typeof sg.fuel === 'number') dst.fuel = clamp(Math.round(sg.fuel), 0, MAX_FUEL);
+                if (sg.mode === 'natural' || sg.mode === 'maintained') dst.mode = sg.mode;
+                if (g.type === 'stat' && typeof sg.statCur === 'number') {
+                  dst.statCur = clamp(Math.round(sg.statCur), 0, MAX_STAT);
+                }
+                if (g.type === 'ser') {
+                  if (typeof sg.serCur === 'number') dst.serCur = clamp(Math.round(sg.serCur), -5000, 5000);
+                  if (typeof sg.serTarget === 'number') dst.serTarget = clamp(Math.round(sg.serTarget), -5000, 5000);
+                }
+                if (g.type === 'xp') {
+                  if (typeof sg.xpLevel === 'number') dst.xpLevel = clamp(Math.round(sg.xpLevel), 1, 199);
+                  if (typeof sg.xpPct === 'number') dst.xpPct = clamp(Number(sg.xpPct), 0, 99.9);
+                  if (typeof sg.xpTarget === 'number') dst.xpTarget = clamp(Math.round(sg.xpTarget), 2, 200);
+                }
+              });
+            }
+          }
+        }
+
+        if (Array.isArray(parsed.timers)) {
+          def.timers = parsed.timers
+            .filter((t) => t && typeof t.endAt === 'number' && typeof t.enclosId === 'number' && t.enclosId >= 0 && t.enclosId < 6)
+            .map((t) => migrateLegacyTimer(t, def));
+        }
+
+        return def;
+      }
+
+      function migrateLegacyTimer(t, defState) {
+        const g = GAUGE_MAP[t.gaugeKey];
+        const copy = { ...t };
+        if (!copy.type) {
+          if (copy.kind === 'drop') copy.type = 'drop';
+          else if (g) copy.type = g.type;
+          else copy.type = 'stat';
+        }
+        if (!copy.shortLabel) {
+          copy.shortLabel = g ? g.shortLabel : (copy.label || 'Timer');
+        }
+        if (typeof copy.startVal !== 'number' && copy.type === 'stat') {
+          const totalSec = Math.max(1, (copy.endAt - copy.startAt) / 1000);
+          const estPts = clamp(Math.round(totalSec * 2), 0, MAX_STAT);
+          copy.targetVal = MAX_STAT;
+          copy.startVal = clamp(MAX_STAT - estPts, 0, MAX_STAT);
+        }
+        if (copy.type === 'drop' && typeof copy.startFuel !== 'number') {
+          const enc = defState.enclos[copy.enclosId];
+          const curF = enc && enc.gauges[copy.gaugeKey] ? enc.gauges[copy.gaugeKey].fuel : 140000;
+          const tier = getTierForFuel(curF) || TIERS[1];
+          copy.tierCode = tier.code;
+          copy.startFuel = curF;
+          copy.targetFuel = tier.min;
+        }
+        return copy;
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) return mergeState(JSON.parse(raw), false);
+          for (const key of LEGACY_KEYS) {
+            const legRaw = localStorage.getItem(key);
+            if (legRaw) return mergeState(JSON.parse(legRaw), true);
+          }
+        } catch (err) {
+          console.warn('Lecture localStorage impossible :', err);
+        }
+        return createDefaultState();
+      }
+
+      let state = loadState();
+      const undoStack = [];
+      let toastTimer = null;
+      let saveDebounce = null;
+      let renamingEnclosIdx = null;
+      let storageErrorShown = false;
+
+      function showFeedbackToast(text, allowUndo = false) {
+        const el = document.getElementById('undoToast');
+        document.getElementById('undoToastText').textContent = text;
+        document.getElementById('btnToastUndo').classList.toggle('hidden', !allowUndo);
+        el.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 4200);
+      }
+
+      function updateUndoButton() {
+        const btn = document.getElementById('btnUndo');
+        const hasUndo = undoStack.length > 0;
+        btn.disabled = !hasUndo;
+        btn.className = hasUndo
+          ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-dofusGold/10 hover:bg-dofusGold/20 border border-dofusGold/40 text-xs font-semibold text-amber-200 transition'
+          : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-cardBg border border-white/10 text-xs font-semibold text-zinc-500 cursor-not-allowed transition';
+        btn.title = hasUndo ? `Annuler (Ctrl+Z) : ${undoStack[undoStack.length - 1].label}` : 'Aucune action récente à annuler';
+      }
+
+      function pushUndo(label) {
+        undoStack.push({ label, snapshot: JSON.parse(JSON.stringify(state)) });
+        if (undoStack.length > 30) undoStack.shift();
+        updateUndoButton();
+      }
+
+      function performUndo() {
+        if (undoStack.length === 0) return;
+        const last = undoStack.pop();
+        state = last.snapshot;
+        saveStateNow();
+        renderAll();
+        updateUndoButton();
+        showFeedbackToast(`Annulé : ${last.label}`, false);
+      }
+
+      function saveStateNow() {
+        if (saveDebounce) {
+          clearTimeout(saveDebounce);
+          saveDebounce = null;
+        }
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          storageErrorShown = false;
+        } catch (_) {
+          if (!storageErrorShown) {
+            storageErrorShown = true;
+            showFeedbackToast('Sauvegarde locale impossible (espace plein ou navigation privée).', false);
+          }
+        }
+      }
+
+      function scheduleSaveState() {
+        if (saveDebounce) clearTimeout(saveDebounce);
+        saveDebounce = setTimeout(saveStateNow, 180);
+      }
+
+      function getCurrentEnclos() {
+        return state.enclos[state.selectedEnclos] || state.enclos[0];
+      }
+
+      function getCurrentGaugeState(key) {
+        return getCurrentEnclos().gauges[key];
+      }
+
+      function getTierForFuel(fuel) {
+        if (fuel <= 0) return null;
+        if (fuel > 180000) return TIERS[3];
+        if (fuel > 140000) return TIERS[2];
+        if (fuel > 80000) return TIERS[1];
+        return TIERS[0];
+      }
+
+      function calcDrainMeta(fuel) {
+        const curTier = getTierForFuel(fuel);
+        if (!curTier) return { curTier: null, dropSec: 0, emptySec: 0, nextTierCode: null, ratePerSec: 0, ptsInCur: 0 };
+
+        const ratePerSec = state.rates10s[curTier.idx] / 10;
+        const ptsInCur = fuel - curTier.min;
+        const dropSec = ptsInCur / ratePerSec;
+
+        let emptySec = 0;
+        let f = fuel;
+        for (let i = 3; i >= 0; i--) {
+          const t = TIERS[i];
+          if (f > t.min) {
+            const avail = Math.min(f, t.max) - t.min;
+            emptySec += avail / (state.rates10s[i] / 10);
+            f = t.min;
+          }
+        }
+
+        return {
+          curTier,
+          ratePerSec,
+          ptsInCur,
+          dropSec,
+          emptySec,
+          nextTierCode: curTier.idx > 0 ? TIERS[curTier.idx - 1].code : 'Vide',
+        };
+      }
+
+      function simulatePoints(fuel, pointsNeeded, mode) {
+        if (pointsNeeded <= 0) {
+          return { ok: true, totalSec: 0, fuelUsed: 0, fuelLeft: fuel, shortage: 0, breakdown: [], segments: [] };
+        }
+        const curTier = getTierForFuel(fuel);
+        if (!curTier) {
+          return { ok: false, totalSec: Infinity, fuelUsed: 0, fuelLeft: 0, shortage: pointsNeeded, breakdown: [], segments: [] };
+        }
+
+        if (mode === 'maintained') {
+          const ratePerSec = state.rates10s[curTier.idx] / 10;
+          const totalSec = pointsNeeded / ratePerSec;
+          return {
+            ok: true,
+            totalSec,
+            fuelUsed: pointsNeeded,
+            fuelLeft: fuel,
+            shortage: 0,
+            breakdown: [{ tier: curTier, pts: pointsNeeded, sec: totalSec }],
+            segments: [{ ratePerSec, pts: pointsNeeded, sec: totalSec }],
+          };
+        }
+
+        let remaining = pointsNeeded;
+        let f = fuel;
+        let totalSec = 0;
+        const breakdown = [];
+        const segments = [];
+        for (let i = 3; i >= 0; i--) {
+          if (remaining <= 0 || f <= 0) break;
+          const t = TIERS[i];
+          if (f > t.min) {
+            const avail = Math.min(f, t.max) - t.min;
+            const take = Math.min(remaining, avail);
+            const ratePerSec = state.rates10s[i] / 10;
+            const sec = take / ratePerSec;
+            breakdown.push({ tier: t, pts: take, sec });
+            segments.push({ ratePerSec, pts: take, sec });
+            f -= take;
+            remaining -= take;
+            totalSec += sec;
+          }
+        }
+
+        return {
+          ok: remaining <= 0.001,
+          totalSec,
+          fuelUsed: pointsNeeded - Math.max(0, remaining),
+          fuelLeft: Math.max(0, f),
+          shortage: Math.max(0, remaining),
+          breakdown,
+          segments,
+        };
+      }
+
+      function computeGaugePointsNeeded(key, gs) {
+        const g = GAUGE_MAP[key];
+        if (g.type === 'stat') {
+          return { needed: Math.max(0, MAX_STAT - gs.statCur), wrongDir: false };
+        }
+        if (g.type === 'ser') {
+          const diff = gs.serTarget - gs.serCur;
+          if (diff === 0) return { needed: 0, wrongDir: false, diff: 0 };
+          const wrongDir = (g.dir > 0 && diff < 0) || (g.dir < 0 && diff > 0);
+          return { needed: wrongDir ? 0 : Math.abs(diff), wrongDir, diff };
+        }
+        if (g.type === 'xp') {
+          const baseCur = xpForLevel(gs.xpLevel);
+          const nextLvlXp = xpForLevel(Math.min(200, gs.xpLevel + 1));
+          const curTotalXp = Math.round(baseCur + (nextLvlXp - baseCur) * (gs.xpPct / 100));
+          const tgtTotalXp = xpForLevel(gs.xpTarget);
+          return {
+            needed: Math.max(0, tgtTotalXp - curTotalXp),
+            curTotalXp,
+            tgtTotalXp,
+            wrongDir: false,
+          };
+        }
+        return { needed: 0, wrongDir: false };
+      }
+
+      function computeTimerProgressPts(timer, nowMs) {
+        const elapsedSec = Math.max(0, (nowMs - timer.startAt) / 1000);
+        if (Array.isArray(timer.segments) && timer.segments.length > 0) {
+          let rem = elapsedSec;
+          let gained = 0;
+          for (const seg of timer.segments) {
+            if (rem <= 0) break;
+            const dt = Math.min(rem, seg.sec);
+            gained += dt * seg.ratePerSec;
+            rem -= dt;
+          }
+          return gained;
+        }
+        const totalMs = Math.max(1000, timer.endAt - timer.startAt);
+        const frac = clamp((nowMs - timer.startAt) / totalMs, 0, 1);
+        if (timer.type === 'stat') {
+          const s = typeof timer.startVal === 'number' ? timer.startVal : 0;
+          const e = typeof timer.targetVal === 'number' ? timer.targetVal : MAX_STAT;
+          return (e - s) * frac;
+        }
+        if (timer.type === 'ser') {
+          const s = typeof timer.startVal === 'number' ? timer.startVal : 0;
+          const e = typeof timer.targetVal === 'number' ? timer.targetVal : 0;
+          return Math.abs(e - s) * frac;
+        }
+        if (timer.type === 'xp') {
+          const s = typeof timer.xpStartTotal === 'number' ? timer.xpStartTotal : 0;
+          const e = typeof timer.xpTargetTotal === 'number' ? timer.xpTargetTotal : s;
+          return Math.max(0, e - s) * frac;
+        }
+        if (timer.type === 'drop') {
+          const s = typeof timer.startFuel === 'number' ? timer.startFuel : 140000;
+          const e = typeof timer.targetFuel === 'number' ? timer.targetFuel : 80000;
+          return Math.max(0, s - e) * frac;
+        }
+        return 0;
+      }
+
+      function formatTimerLiveStatus(timer, nowMs) {
+        const gained = computeTimerProgressPts(timer, nowMs);
+
+        if (timer.type === 'stat') {
+          const target = typeof timer.targetVal === 'number' ? timer.targetVal : MAX_STAT;
+          if (timer.done || nowMs >= timer.endAt) {
+            return `${fmtNum(target)} / ${fmtNum(target)}`;
+          }
+          const start = typeof timer.startVal === 'number' ? timer.startVal : 0;
+          const cur = clamp(Math.round(start + gained), 0, target);
+          return `${fmtNum(cur)} / ${fmtNum(target)}`;
+        }
+
+        if (timer.type === 'ser') {
+          const target = typeof timer.targetVal === 'number' ? timer.targetVal : 0;
+          if (timer.done || nowMs >= timer.endAt) {
+            return `${fmtNum(target)}`;
+          }
+          const start = typeof timer.startVal === 'number' ? timer.startVal : 0;
+          const dir = typeof timer.dir === 'number' ? timer.dir : (target >= start ? 1 : -1);
+          const raw = Math.round(start + dir * gained);
+          const cur = dir >= 0 ? Math.min(target, raw) : Math.max(target, raw);
+          return `${fmtNum(cur)} → ${fmtNum(target)}`;
+        }
+
+        if (timer.type === 'xp') {
+          const tgtLvl = timer.xpTargetLvl || 50;
+          if (timer.done || nowMs >= timer.endAt) {
+            return `Nv. ${tgtLvl}`;
+          }
+          if (typeof timer.xpStartTotal === 'number' && typeof timer.xpTargetTotal === 'number') {
+            const curXp = Math.min(timer.xpTargetTotal, timer.xpStartTotal + gained);
+            const info = levelAndPctFromXp(curXp);
+            return `Nv. ${info.level} (${info.pct}%) → Nv. ${tgtLvl}`;
+          }
+          return `→ Nv. ${tgtLvl}`;
+        }
+
+        if (timer.type === 'drop') {
+          const code = timer.tierCode || 'T?';
+          const tgtFuel = typeof timer.targetFuel === 'number' ? timer.targetFuel : 0;
+          if (timer.done || nowMs >= timer.endAt) {
+            return `${code} fini (${fmtFuelK(tgtFuel)})`;
+          }
+          const startFuel = typeof timer.startFuel === 'number' ? timer.startFuel : tgtFuel;
+          const curFuel = Math.max(tgtFuel, startFuel - gained);
+          return `${code} · ${fmtFuelK(curFuel)} → ${fmtFuelK(tgtFuel)}`;
+        }
+
+        return timer.label || '';
+      }
+
+      let audioCtx = null;
+      let alarmInterval = null;
+      let titleBlinkInterval = null;
+      const BASE_TITLE = document.title;
+
+      function isInIframe() {
+        try { return window.self !== window.top; } catch (_) { return true; }
+      }
+
+      function ensureAudioCtx() {
+        try {
+          if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) audioCtx = new Ctx();
+          }
+          if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+        } catch (_) {}
+        return audioCtx;
+      }
+
+      function playTone(ctx, freq, startTime, duration, vol, type = 'triangle') {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, startTime);
+        gain.gain.setValueAtTime(0.0001, startTime);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol), startTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startTime);
+        osc.stop(startTime + duration + 0.03);
+      }
+
+      function playAlarmPhrase(mode, volNorm) {
+        const ctx = ensureAudioCtx();
+        if (!ctx || volNorm <= 0) return;
+        const now = ctx.currentTime + 0.02;
+        if (mode === 'insistent15') {
+          const notes = [880, 1174.66, 880, 1318.51];
+          notes.forEach((f, i) => {
+            playTone(ctx, f, now + i * 0.16, 0.22, volNorm * 0.32, 'sawtooth');
+            playTone(ctx, f * 0.5, now + i * 0.16, 0.24, volNorm * 0.22, 'triangle');
+          });
+        } else {
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          notes.forEach((f, i) => {
+            playTone(ctx, f, now + i * 0.15, 0.58, volNorm * 0.34, 'triangle');
+            playTone(ctx, f * 2, now + i * 0.15, 0.36, volNorm * 0.11, 'sine');
+          });
+        }
+      }
+
+      function setStopSoundButtonsVisible(visible) {
+        document.getElementById('btnStopSoundTop').classList.toggle('hidden', !visible);
+        document.getElementById('btnStopSoundBottom').classList.toggle('hidden', !visible);
+      }
+
+      function stopAlarmSound() {
+        if (alarmInterval) {
+          clearInterval(alarmInterval);
+          alarmInterval = null;
+        }
+        setStopSoundButtonsVisible(false);
+        if (titleBlinkInterval) {
+          clearInterval(titleBlinkInterval);
+          titleBlinkInterval = null;
+          document.title = BASE_TITLE;
+        }
+      }
+
+      function triggerAlarm(title, message) {
+        stopAlarmSound();
+        const volNorm = clamp(state.alarmVol, 0, 100) / 100;
+        const mode = state.alarmMode || 'chime10';
+
+        document.getElementById('toastTitle').textContent = title;
+        document.getElementById('toastMsg').textContent = message;
+        document.getElementById('alertToast').classList.remove('hidden');
+
+        let flip = false;
+        document.title = `[FIN] ${title}`;
+        titleBlinkInterval = setInterval(() => {
+          flip = !flip;
+          document.title = flip ? `[FIN] ${title}` : BASE_TITLE;
+        }, 850);
+
+        if (volNorm > 0) {
+          setStopSoundButtonsVisible(true);
+          playAlarmPhrase(mode, volNorm);
+
+          let elapsed = 0;
+          const stepMs = mode === 'insistent15' ? 1300 : 1650;
+          const maxMs = mode === 'chime10' ? 10000 : mode === 'insistent15' ? 15000 : Infinity;
+
+          alarmInterval = setInterval(() => {
+            elapsed += stepMs;
+            if (elapsed >= maxMs) {
+              clearInterval(alarmInterval);
+              alarmInterval = null;
+              setStopSoundButtonsVisible(false);
+              return;
+            }
+            playAlarmPhrase(mode, volNorm);
+          }, stepMs);
+        }
+
+        try {
+          if (!isInIframe() && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification('Élevage.opti : ' + title, { body: message, requireInteraction: true });
+          }
+        } catch (_) {}
+      }
+
+      function updateNotifUI() {
+        const pill = document.getElementById('notifPill');
+        const reqBtn = document.getElementById('btnReqNotif');
+        const inFrame = isInIframe();
+
+        if (inFrame) {
+          pill.className = 'px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold bg-rose-500/20 text-rose-300 tabular';
+          pill.textContent = 'Iframe';
+          reqBtn.textContent = 'Bloquées (iframe)';
+          return;
+        }
+        if (!('Notification' in window)) {
+          pill.className = 'px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold bg-rose-500/20 text-rose-300 tabular';
+          pill.textContent = 'Indispo';
+          reqBtn.textContent = 'Non supportées';
+          return;
+        }
+        const perm = Notification.permission;
+        if (perm === 'granted') {
+          pill.className = 'px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold bg-emerald-500/20 text-emerald-300 tabular';
+          pill.textContent = 'Actives';
+          reqBtn.textContent = 'Notifications actives';
+        } else if (perm === 'denied') {
+          pill.className = 'px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold bg-rose-500/20 text-rose-300 tabular';
+          pill.textContent = 'Bloquées';
+          reqBtn.textContent = 'Bloquées (navigateur)';
+        } else {
+          pill.className = 'px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold bg-dofusGold/15 text-amber-300 tabular';
+          pill.textContent = 'À activer';
+          reqBtn.textContent = 'Activer notifications';
+        }
+      }
+
+      function openNotifModal() {
+        const body = document.getElementById('notifModalBody');
+        if (isInIframe()) {
+          body.innerHTML = `
+            <p class="text-zinc-100 font-bold">Pourquoi les notifications système sont-elles bloquées ici ?</p>
+            <p>Cette page est intégrée dans un <strong>cadre (iframe)</strong>. Par sécurité, les navigateurs bloquent l'API <code>Notification</code> dans les iframes inter-domaines.</p>
+            <div class="p-2.5 rounded-[6px] bg-emerald-500/10 border border-emerald-500/35 text-emerald-200">
+              L'<strong>alarme sonore longue</strong> (Carillon ~10s, Insistante ~15s ou Boucle), le toast d'alerte et le clignotement du titre d'onglet fonctionnent pleinement ici.
+            </div>
+            <p>Pour recevoir des pop-ups système hors de l'onglet, ouvrez directement le fichier <code>dofus_levage_gestionnaire_d_enclos_timers.html</code> dans votre navigateur.</p>
+          `;
+        } else {
+          const perm = 'Notification' in window ? Notification.permission : 'non supporté';
+          body.innerHTML = `
+            <p>Statut actuel des notifications navigateur : <strong class="text-zinc-100">${perm}</strong>.</p>
+            <p>Si elles sont bloquées, autorisez-les dans les paramètres du site à gauche de la barre d'adresse puis rechargez la page.</p>
+            <p>L'<strong>alarme sonore longue</strong> et l'<strong>alerte visuelle</strong> fonctionnent dès le premier clic sur la page.</p>
+          `;
+        }
+        document.getElementById('notifModal').classList.remove('hidden');
+      }
+
+      const cardRefs = {};
+
+      function buildStatSectionHtml(g) {
+        const inputId = `stat-input-${g.key}`;
+        return `
+          <div class="px-3.5 py-3 flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label for="${inputId}" class="text-xs font-semibold text-zinc-300">2. Monture (${g.label})</label>
+              <div class="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-400">
+                <input id="${inputId}" type="number" data-ref="statInput" min="0" max="${MAX_STAT}" step="10" class="w-24 bg-appBg border border-white/10 focus:border-dofusGold rounded-[6px] px-2 py-1 text-right text-xs font-bold text-zinc-100 outline-none tabular" />
+                <span class="tabular">/ 20 000</span>
+              </div>
+            </div>
+
+            <div class="py-0.5">
+              <input type="range" data-ref="statSlider" min="0" max="${MAX_STAT}" step="10" class="dofus-slider" style="--thumb-color:${g.color};" aria-label="Valeur actuelle monture ${g.label}" />
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1">
+                <button type="button" data-stat-set="0" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">0</button>
+                <button type="button" data-stat-set="5000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">5 000</button>
+                <button type="button" data-stat-set="10000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">10 000</button>
+                <button type="button" data-stat-set="15000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">15 000</button>
+              </div>
+              <strong class="text-xs font-bold tabular" style="color:${g.color};" data-ref="statMissing">Manque : 20 000 pts</strong>
+            </div>
+
+            <div class="px-2.5 py-1.5 rounded-[4px] bg-appBg border border-white/10 text-[11px] text-zinc-300">
+              ${g.reqText}
+            </div>
+          </div>`;
+      }
+
+      function buildSerSectionHtml(g) {
+        const curId = `ser-cur-${g.key}`;
+        const tgtId = `ser-tgt-${g.key}`;
+        return `
+          <div class="px-3.5 py-3 flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-zinc-300">2. Sérénité (−5 000 à +5 000)</span>
+              <strong class="text-xs font-bold text-zinc-100 tabular" data-ref="serDelta">Écart : 0 pts</strong>
+            </div>
+
+            <div class="relative flex h-6 rounded-[4px] overflow-hidden border border-white/10 select-none">
+              <div class="w-[30%] bg-amber-400/20 flex items-center justify-center text-[10px] font-bold text-amber-100 border-r border-appBg">Endu</div>
+              <div class="w-[20%] bg-sky-400/25 flex items-center justify-center text-[10px] font-bold text-sky-100 border-r border-appBg">Endu+Matu</div>
+              <div class="w-[20%] bg-rose-400/25 flex items-center justify-center text-[10px] font-bold text-rose-100 border-r border-appBg">Amour+Matu</div>
+              <div class="w-[30%] bg-rose-500/20 flex items-center justify-center text-[10px] font-bold text-rose-100">Amour</div>
+              <div class="absolute top-0 bottom-0 w-[3px] -translate-x-1/2 bg-white z-10 pointer-events-none" data-ref="serMarkerCur" title="Sérénité actuelle"></div>
+              <div class="absolute top-0 bottom-0 w-[3px] -translate-x-1/2 bg-dofusGold z-10 pointer-events-none" data-ref="serMarkerTgt" title="Sérénité cible"></div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <label for="${curId}" class="text-xs text-zinc-300 font-semibold flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-white inline-block"></span>Actuelle :</label>
+              <input id="${curId}" type="number" data-ref="serCurInput" min="-5000" max="5000" step="10" class="w-24 bg-appBg border border-white/10 focus:border-dofusGold rounded-[6px] px-2 py-1 text-right text-xs font-bold text-zinc-100 outline-none tabular" />
+            </div>
+            <div class="py-0.5">
+              <input type="range" data-ref="serCurSlider" min="-5000" max="5000" step="10" class="dofus-slider" style="--thumb-color:${g.color};" aria-label="Sérénité actuelle ${g.label}" />
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <label for="${tgtId}" class="text-xs text-zinc-300 font-semibold flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-dofusGold inline-block"></span>Cible :</label>
+              <input id="${tgtId}" type="number" data-ref="serTgtInput" min="-5000" max="5000" step="10" class="w-24 bg-appBg border border-white/10 focus:border-dofusGold rounded-[6px] px-2 py-1 text-right text-xs font-bold text-zinc-100 outline-none tabular" />
+            </div>
+            <div class="py-0.5">
+              <input type="range" data-ref="serTgtSlider" min="-5000" max="5000" step="10" class="dofus-slider" style="--thumb-color:#f5b82e;" aria-label="Sérénité cible ${g.label}" />
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1">
+              <button type="button" data-ser-target="-5000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">−5 000</button>
+              <button type="button" data-ser-target="-2000" class="px-2 py-1 rounded-[4px] bg-dofusGold/15 hover:bg-dofusGold/25 border border-dofusGold/60 text-dofusGold text-[11px] font-bold tabular">−2 000 (Matu)</button>
+              <button type="button" data-ser-target="0" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">0</button>
+              <button type="button" data-ser-target="2000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">+2 000 (Fin Matu)</button>
+              <button type="button" data-ser-target="5000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular">+5 000</button>
+            </div>
+
+            <div class="hidden p-2.5 rounded-[6px] bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-2" data-ref="serDirWarn">
+              <span data-ref="serDirWarnTxt">Sens inversé !</span>
+              <button type="button" data-ref="btnFlipSer" class="px-2.5 py-1 rounded-[4px] bg-dofusGold text-[#0c0d10] text-xs font-bold hover:bg-amber-300 transition">Basculer</button>
+            </div>
+          </div>`;
+      }
+
+      function buildXpSectionHtml(g) {
+        return `
+          <div class="px-3.5 py-3 flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-zinc-300">2. Niveau &amp; XP (Courbe 3.7)</span>
+              <strong class="text-xs font-bold text-dofusGold tabular" data-ref="xpMissing">Manque : 0 XP</strong>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-1">
+                  <label for="xp-lvl-input" class="text-[11px] text-zinc-400">Niv. actuel</label>
+                  <input id="xp-lvl-input" type="number" data-ref="xpLvlInput" min="1" max="199" step="1" class="w-14 bg-appBg border border-white/10 focus:border-dofusGold rounded-[4px] px-1.5 py-0.5 text-right text-xs font-bold text-zinc-100 outline-none tabular" />
+                </div>
+                <input type="range" data-ref="xpLvlSlider" min="1" max="199" step="1" class="dofus-slider" style="--thumb-color:${g.color};" aria-label="Niveau actuel de la monture" />
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-1">
+                  <label for="xp-pct-input" class="text-[11px] text-zinc-400">Avanc. %</label>
+                  <input id="xp-pct-input" type="number" data-ref="xpPctInput" min="0" max="99" step="1" class="w-14 bg-appBg border border-white/10 focus:border-sky-400 rounded-[4px] px-1.5 py-0.5 text-right text-xs font-bold text-zinc-100 outline-none tabular" />
+                </div>
+                <input type="range" data-ref="xpPctSlider" min="0" max="99" step="1" class="dofus-slider" style="--thumb-color:#38bdf8;" aria-label="Progression en pourcentage dans le niveau" />
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-1">
+                  <label for="xp-tgt-input" class="text-[11px] text-amber-300 font-semibold">Cible</label>
+                  <input id="xp-tgt-input" type="number" data-ref="xpTgtInput" min="2" max="200" step="1" class="w-14 bg-appBg border border-dofusGold/40 focus:border-dofusGold rounded-[4px] px-1.5 py-0.5 text-right text-xs font-bold text-dofusGold outline-none tabular" />
+                </div>
+                <input type="range" data-ref="xpTgtSlider" min="2" max="200" step="1" class="dofus-slider" style="--thumb-color:#f5b82e;" aria-label="Niveau cible de la monture" />
+              </div>
+            </div>
+
+            <div class="px-2.5 py-1.5 rounded-[4px] bg-appBg border border-white/10 text-[11px] text-zinc-300 tabular" data-ref="xpChancePill">--</div>
+
+            <div class="px-2.5 py-1.5 rounded-[4px] border text-[11px] leading-relaxed" data-ref="xpTierAdvice">--</div>
+
+            <div class="bg-appBg border border-white/10 rounded-[6px] p-2 overflow-x-auto">
+              <div class="flex flex-wrap items-center justify-between gap-1 mb-1 px-1">
+                <span class="text-[11px] font-bold text-zinc-300">Paliers XP &amp; rentabilité (cliquer = cible)</span>
+                <span class="text-[11px] text-zinc-400">XP/+1% : coût par +1 % gén.</span>
+              </div>
+              <table class="w-full border-collapse text-[11px] tabular">
+                <thead>
+                  <tr class="text-zinc-400 border-b border-white/10">
+                    <th class="text-left py-1 px-1 font-semibold whitespace-nowrap">Palier</th>
+                    <th class="text-right py-1 px-1 font-semibold whitespace-nowrap">XP req.</th>
+                    <th class="text-right py-1 px-1 font-semibold whitespace-nowrap">Durée</th>
+                    <th class="text-right py-1 px-1 font-semibold whitespace-nowrap">Heure</th>
+                    <th class="text-right py-1 px-1 font-semibold whitespace-nowrap">Gén. ×2</th>
+                    <th class="text-right py-1 px-1 font-semibold whitespace-nowrap">+Opti</th>
+                    <th class="text-right py-1 px-1 font-semibold whitespace-nowrap">XP/+1%</th>
+                  </tr>
+                </thead>
+                <tbody data-ref="xpTableBody" class="divide-y divide-white/[0.06]"></tbody>
+              </table>
+            </div>
+          </div>`;
+      }
+
+      function buildAllCardsOnce() {
+        const grid = document.getElementById('cardsGrid');
+        grid.innerHTML = '';
+
+        const empty = document.createElement('div');
+        empty.id = 'emptyCardsState';
+        empty.className = 'hidden col-span-full text-center py-8 px-5 bg-panelBg border border-dashed border-white/15 rounded-[8px] text-zinc-400 text-xs';
+        empty.innerHTML = 'Aucune jauge activée sur cet enclos. Sélectionnez 1 ou 2 jauges à gauche ou choisissez un combo ci-dessus.';
+        grid.appendChild(empty);
+
+        GAUGE_DEFS.forEach((g) => {
+          const card = document.createElement('article');
+          card.className = 'hidden min-w-0 bg-panelBg border border-white/10 rounded-[8px] flex flex-col divide-y divide-white/10';
+          card.dataset.gauge = g.key;
+
+          const mountHtml =
+            g.type === 'stat' ? buildStatSectionHtml(g) :
+            g.type === 'ser' ? buildSerSectionHtml(g) :
+            buildXpSectionHtml(g);
+
+          const fuelInputId = `fuel-input-${g.key}`;
+
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2 px-3.5 py-2.5">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-8 h-8 rounded-[6px] flex items-center justify-center text-xs font-extrabold shrink-0 border" style="background:${g.color}1a; color:${g.color}; border-color:${g.color}4d;">
+                  ${g.icon}
+                </div>
+                <div class="min-w-0">
+                  <h3 class="text-sm font-bold text-zinc-100 truncate">${g.label}</h3>
+                  <div class="text-xs text-zinc-400 truncate" data-ref="machineSub">${g.machine}</div>
+                </div>
+              </div>
+              <span class="px-2 py-0.5 rounded-[4px] text-[11px] font-bold border whitespace-nowrap tabular" data-ref="tierBadge">T2 Philtre · +20/10s</span>
+            </div>
+
+            <div class="px-3.5 py-3 flex flex-col gap-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="${fuelInputId}" class="text-xs font-semibold text-zinc-300">1. Carburant (${g.machine})</label>
+                <div class="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-400">
+                  <input id="${fuelInputId}" type="number" data-ref="fuelInput" min="0" max="${MAX_FUEL}" step="100" class="w-24 bg-appBg border border-white/10 focus:border-dofusGold rounded-[6px] px-2 py-1 text-right text-xs font-bold text-zinc-100 outline-none tabular" />
+                  <span class="tabular">/ 200k</span>
+                </div>
+              </div>
+
+              <div>
+                <div class="relative flex h-5 rounded-[4px] overflow-hidden bg-appBg border border-white/10">
+                  ${TIERS.map((t) => `
+                    <div class="relative h-full flex items-center justify-center overflow-hidden ${t.idx < 3 ? 'border-r border-appBg' : ''}" style="width:${t.widthPct}%;">
+                      <div class="absolute inset-y-0 left-0 opacity-85 pointer-events-none" data-tier-fill="${t.idx}" style="background:${t.color}; width:0%;"></div>
+                      <span class="relative z-10 text-[10px] font-bold text-white drop-shadow pointer-events-none whitespace-nowrap tabular">${t.code}${t.idx < 3 ? ' ' + t.name : ''}</span>
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="relative h-3.5 text-[10px] text-zinc-400 font-semibold tabular mt-0.5">
+                  <span class="absolute left-0">0</span>
+                  <span class="absolute -translate-x-1/2" style="left:40%;">80k</span>
+                  <span class="absolute -translate-x-1/2" style="left:70%;">140k</span>
+                  <span class="absolute -translate-x-1/2" style="left:90%;">180k</span>
+                  <span class="absolute right-0">200k</span>
+                </div>
+              </div>
+
+              <div class="py-0.5">
+                <input type="range" data-ref="fuelSlider" min="0" max="${MAX_FUEL}" step="100" class="dofus-slider" style="--thumb-color:${g.color};" aria-label="Niveau carburant ${g.label}" />
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1">
+                  <button type="button" data-fuel-add="10000" class="px-2 py-1 rounded-[4px] bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold tabular transition">+10k</button>
+                  <button type="button" data-fuel-set="80000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular transition">80k</button>
+                  <button type="button" data-fuel-set="140000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular transition">140k</button>
+                  <button type="button" data-fuel-set="180000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular transition">180k</button>
+                  <button type="button" data-fuel-set="200000" class="px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-[11px] font-bold tabular transition">200k</button>
+                </div>
+
+                <div class="inline-flex p-0.5 rounded-[6px] bg-appBg border border-white/10">
+                  <button type="button" data-mode="natural" class="px-2 py-1 rounded-[4px] text-[11px] font-bold transition">Descente naturelle</button>
+                  <button type="button" data-mode="maintained" class="px-2 py-1 rounded-[4px] text-[11px] font-bold transition" title="Suppose un réapprovisionnement pour maintenir ce palier">Palier maintenu</button>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 tabular">
+                <span data-ref="dropInfo">Fin T2 dans --</span>
+                <span data-ref="emptyInfo">Vide dans --</span>
+              </div>
+            </div>
+
+            ${mountHtml}
+
+            <div class="bg-appBg/70 px-3.5 py-3 flex flex-col gap-2.5 rounded-b-[8px]">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <div class="text-xl font-bold tracking-tight text-zinc-100 tabular" data-ref="resTime">--</div>
+                <div class="text-xs font-bold text-dofusGold tabular" data-ref="resEta">--</div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-2 text-xs tabular">
+                <div>
+                  <span class="text-zinc-400" data-ref="m1Lbl">Conso : </span>
+                  <strong class="text-rose-400" data-ref="m1Val">--</strong>
+                </div>
+                <div>
+                  <span class="text-zinc-400" data-ref="m2Lbl">Reste jauge : </span>
+                  <strong class="text-emerald-400" data-ref="m2Val">--</strong>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap gap-1.5 tabular" data-ref="breakdown"></div>
+
+              <div class="flex flex-wrap gap-2 pt-0.5">
+                <button type="button" data-ref="btnStartGoal" class="flex-1 min-w-[165px] py-2 px-3 rounded-[6px] bg-dofusGold hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed text-[#0c0d10] text-xs font-bold flex items-center justify-center gap-1.5 transition">
+                  Lancer timer (Objectif)
+                </button>
+                <button type="button" data-ref="btnStartDrop" class="py-2 px-3 rounded-[6px] bg-dofusGold/10 hover:bg-dofusGold/20 disabled:opacity-40 disabled:cursor-not-allowed border border-dofusGold/40 text-dofusGold text-xs font-bold whitespace-nowrap tabular transition">
+                  Fin palier
+                </button>
+              </div>
+            </div>
+          `;
+
+          grid.appendChild(card);
+
+          const ref = (name) => card.querySelector(`[data-ref="${name}"]`);
+          const refs = {
+            card,
+            machineSub: ref('machineSub'),
+            tierBadge: ref('tierBadge'),
+            fuelInput: ref('fuelInput'),
+            fuelSlider: ref('fuelSlider'),
+            tierFills: [0, 1, 2, 3].map((i) => card.querySelector(`[data-tier-fill="${i}"]`)),
+            fuelSetBtns: Array.from(card.querySelectorAll('[data-fuel-set]')),
+            modeBtns: Array.from(card.querySelectorAll('[data-mode]')),
+            dropInfo: ref('dropInfo'),
+            emptyInfo: ref('emptyInfo'),
+            resTime: ref('resTime'),
+            resEta: ref('resEta'),
+            m1Lbl: ref('m1Lbl'),
+            m1Val: ref('m1Val'),
+            m2Lbl: ref('m2Lbl'),
+            m2Val: ref('m2Val'),
+            breakdown: ref('breakdown'),
+            btnStartGoal: ref('btnStartGoal'),
+            btnStartDrop: ref('btnStartDrop'),
+          };
+
+          refs.fuelSlider.addEventListener('input', () => {
+            const gs = getCurrentGaugeState(g.key);
+            gs.fuel = Number(refs.fuelSlider.value);
+            refs.fuelInput.value = gs.fuel;
+            setSliderTrack(refs.fuelSlider, gs.fuel, 0, MAX_FUEL);
+            scheduleSaveState();
+            updateCardView(g.key);
+            updateVerticalGauges();
+          });
+
+          refs.fuelInput.addEventListener('input', () => {
+            if (refs.fuelInput.value === '') return;
+            const gs = getCurrentGaugeState(g.key);
+            const v = clamp(Math.round(Number(refs.fuelInput.value)), 0, MAX_FUEL);
+            gs.fuel = v;
+            refs.fuelSlider.value = v;
+            setSliderTrack(refs.fuelSlider, v, 0, MAX_FUEL);
+            scheduleSaveState();
+            updateCardView(g.key);
+            updateVerticalGauges();
+          });
+          refs.fuelInput.addEventListener('blur', () => {
+            refs.fuelInput.value = getCurrentGaugeState(g.key).fuel;
+          });
+
+          card.querySelector('[data-fuel-add]').addEventListener('click', () => {
+            const gs = getCurrentGaugeState(g.key);
+            gs.fuel = clamp(gs.fuel + 10000, 0, MAX_FUEL);
+            saveStateNow();
+            syncCardInputsAndView(g.key);
+            updateVerticalGauges();
+          });
+
+          refs.fuelSetBtns.forEach((btn) => {
+            btn.addEventListener('click', () => {
+              getCurrentGaugeState(g.key).fuel = Number(btn.dataset.fuelSet);
+              saveStateNow();
+              syncCardInputsAndView(g.key);
+              updateVerticalGauges();
+            });
+          });
+
+          refs.modeBtns.forEach((btn) => {
+            btn.addEventListener('click', () => {
+              getCurrentGaugeState(g.key).mode = btn.dataset.mode;
+              saveStateNow();
+              updateCardView(g.key);
+            });
+          });
+
+          if (g.type === 'stat') {
+            refs.statSlider = ref('statSlider');
+            refs.statInput = ref('statInput');
+            refs.statMissing = ref('statMissing');
+
+            refs.statSlider.addEventListener('input', () => {
+              const gs = getCurrentGaugeState(g.key);
+              gs.statCur = Number(refs.statSlider.value);
+              refs.statInput.value = gs.statCur;
+              setSliderTrack(refs.statSlider, gs.statCur, 0, MAX_STAT);
+              scheduleSaveState();
+              updateCardView(g.key);
+            });
+
+            refs.statInput.addEventListener('input', () => {
+              if (refs.statInput.value === '') return;
+              const gs = getCurrentGaugeState(g.key);
+              const v = clamp(Math.round(Number(refs.statInput.value)), 0, MAX_STAT);
+              gs.statCur = v;
+              refs.statSlider.value = v;
+              setSliderTrack(refs.statSlider, v, 0, MAX_STAT);
+              scheduleSaveState();
+              updateCardView(g.key);
+            });
+            refs.statInput.addEventListener('blur', () => {
+              refs.statInput.value = getCurrentGaugeState(g.key).statCur;
+            });
+
+            card.querySelectorAll('[data-stat-set]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                getCurrentGaugeState(g.key).statCur = Number(btn.dataset.statSet);
+                saveStateNow();
+                syncCardInputsAndView(g.key);
+              });
+            });
+          } else if (g.type === 'ser') {
+            refs.serCurSlider = ref('serCurSlider');
+            refs.serCurInput = ref('serCurInput');
+            refs.serTgtSlider = ref('serTgtSlider');
+            refs.serTgtInput = ref('serTgtInput');
+            refs.serDelta = ref('serDelta');
+            refs.serMarkerCur = ref('serMarkerCur');
+            refs.serMarkerTgt = ref('serMarkerTgt');
+            refs.serDirWarn = ref('serDirWarn');
+            refs.serDirWarnTxt = ref('serDirWarnTxt');
+            refs.btnFlipSer = ref('btnFlipSer');
+
+            refs.serCurSlider.addEventListener('input', () => {
+              const gs = getCurrentGaugeState(g.key);
+              gs.serCur = Number(refs.serCurSlider.value);
+              refs.serCurInput.value = gs.serCur;
+              setSliderTrack(refs.serCurSlider, gs.serCur, -5000, 5000);
+              scheduleSaveState();
+              updateCardView(g.key);
+            });
+
+            refs.serCurInput.addEventListener('input', () => {
+              if (refs.serCurInput.value === '' || refs.serCurInput.value === '-') return;
+              const gs = getCurrentGaugeState(g.key);
+              const v = clamp(Math.round(Number(refs.serCurInput.value)), -5000, 5000);
+              gs.serCur = v;
+              refs.serCurSlider.value = v;
+              setSliderTrack(refs.serCurSlider, v, -5000, 5000);
+              scheduleSaveState();
+              updateCardView(g.key);
+            });
+            refs.serCurInput.addEventListener('blur', () => {
+              refs.serCurInput.value = getCurrentGaugeState(g.key).serCur;
+            });
+
+            refs.serTgtSlider.addEventListener('input', () => {
+              const gs = getCurrentGaugeState(g.key);
+              gs.serTarget = Number(refs.serTgtSlider.value);
+              refs.serTgtInput.value = gs.serTarget;
+              setSliderTrack(refs.serTgtSlider, gs.serTarget, -5000, 5000);
+              scheduleSaveState();
+              updateCardView(g.key);
+            });
+
+            refs.serTgtInput.addEventListener('input', () => {
+              if (refs.serTgtInput.value === '' || refs.serTgtInput.value === '-') return;
+              const gs = getCurrentGaugeState(g.key);
+              const v = clamp(Math.round(Number(refs.serTgtInput.value)), -5000, 5000);
+              gs.serTarget = v;
+              refs.serTgtSlider.value = v;
+              setSliderTrack(refs.serTgtSlider, v, -5000, 5000);
+              scheduleSaveState();
+              updateCardView(g.key);
+            });
+            refs.serTgtInput.addEventListener('blur', () => {
+              refs.serTgtInput.value = getCurrentGaugeState(g.key).serTarget;
+            });
+
+            card.querySelectorAll('[data-ser-target]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                getCurrentGaugeState(g.key).serTarget = Number(btn.dataset.serTarget);
+                saveStateNow();
+                syncCardInputsAndView(g.key);
+              });
+            });
+
+            refs.btnFlipSer.addEventListener('click', () => {
+              const enc = getCurrentEnclos();
+              const other = g.key === 'serPos' ? 'serNeg' : 'serPos';
+              pushUndo(`Basculer sur ${GAUGE_MAP[other].machine}`);
+              const curGs = enc.gauges[g.key];
+              enc.gauges[other].serCur = curGs.serCur;
+              enc.gauges[other].serTarget = curGs.serTarget;
+              enc.active = enc.active.map((k) => (k === g.key ? other : k));
+              saveStateNow();
+              renderAll();
+              showFeedbackToast(`Basculé sur ${GAUGE_MAP[other].machine}`, true);
+            });
+          } else if (g.type === 'xp') {
+            refs.xpLvlSlider = ref('xpLvlSlider');
+            refs.xpLvlInput = ref('xpLvlInput');
+            refs.xpPctSlider = ref('xpPctSlider');
+            refs.xpPctInput = ref('xpPctInput');
+            refs.xpTgtSlider = ref('xpTgtSlider');
+            refs.xpTgtInput = ref('xpTgtInput');
+            refs.xpMissing = ref('xpMissing');
+            refs.xpChancePill = ref('xpChancePill');
+            refs.xpTierAdvice = ref('xpTierAdvice');
+            refs.xpTableBody = ref('xpTableBody');
+
+            const enforceTargetAboveCurrent = () => {
+              const gs = getCurrentGaugeState('xp');
+              if (gs.xpTarget <= gs.xpLevel) {
+                gs.xpTarget = Math.min(200, gs.xpLevel + 1);
+                refs.xpTgtSlider.value = gs.xpTarget;
+                refs.xpTgtInput.value = gs.xpTarget;
+                setSliderTrack(refs.xpTgtSlider, gs.xpTarget, 2, 200);
+              }
+            };
+
+            refs.xpLvlSlider.addEventListener('input', () => {
+              const gs = getCurrentGaugeState('xp');
+              gs.xpLevel = Number(refs.xpLvlSlider.value);
+              refs.xpLvlInput.value = gs.xpLevel;
+              setSliderTrack(refs.xpLvlSlider, gs.xpLevel, 1, 199);
+              enforceTargetAboveCurrent();
+              scheduleSaveState();
+              updateCardView('xp');
+            });
+
+            refs.xpLvlInput.addEventListener('input', () => {
+              if (refs.xpLvlInput.value === '') return;
+              const gs = getCurrentGaugeState('xp');
+              gs.xpLevel = clamp(Math.round(Number(refs.xpLvlInput.value)), 1, 199);
+              refs.xpLvlSlider.value = gs.xpLevel;
+              setSliderTrack(refs.xpLvlSlider, gs.xpLevel, 1, 199);
+              enforceTargetAboveCurrent();
+              scheduleSaveState();
+              updateCardView('xp');
+            });
+            refs.xpLvlInput.addEventListener('blur', () => {
+              refs.xpLvlInput.value = getCurrentGaugeState('xp').xpLevel;
+            });
+
+            refs.xpPctSlider.addEventListener('input', () => {
+              const gs = getCurrentGaugeState('xp');
+              gs.xpPct = Number(refs.xpPctSlider.value);
+              refs.xpPctInput.value = gs.xpPct;
+              setSliderTrack(refs.xpPctSlider, gs.xpPct, 0, 99);
+              scheduleSaveState();
+              updateCardView('xp');
+            });
+
+            refs.xpPctInput.addEventListener('input', () => {
+              if (refs.xpPctInput.value === '') return;
+              const gs = getCurrentGaugeState('xp');
+              gs.xpPct = clamp(Math.round(Number(refs.xpPctInput.value)), 0, 99);
+              refs.xpPctSlider.value = gs.xpPct;
+              setSliderTrack(refs.xpPctSlider, gs.xpPct, 0, 99);
+              scheduleSaveState();
+              updateCardView('xp');
+            });
+            refs.xpPctInput.addEventListener('blur', () => {
+              refs.xpPctInput.value = Math.round(getCurrentGaugeState('xp').xpPct);
+            });
+
+            refs.xpTgtSlider.addEventListener('input', () => {
+              const gs = getCurrentGaugeState('xp');
+              gs.xpTarget = clamp(Number(refs.xpTgtSlider.value), Math.min(200, gs.xpLevel + 1), 200);
+              refs.xpTgtInput.value = gs.xpTarget;
+              setSliderTrack(refs.xpTgtSlider, gs.xpTarget, 2, 200);
+              scheduleSaveState();
+              updateCardView('xp');
+            });
+
+            refs.xpTgtInput.addEventListener('input', () => {
+              if (refs.xpTgtInput.value === '') return;
+              const gs = getCurrentGaugeState('xp');
+              gs.xpTarget = clamp(Math.round(Number(refs.xpTgtInput.value)), Math.min(200, gs.xpLevel + 1), 200);
+              refs.xpTgtSlider.value = gs.xpTarget;
+              setSliderTrack(refs.xpTgtSlider, gs.xpTarget, 2, 200);
+              scheduleSaveState();
+              updateCardView('xp');
+            });
+            refs.xpTgtInput.addEventListener('blur', () => {
+              refs.xpTgtInput.value = getCurrentGaugeState('xp').xpTarget;
+            });
+
+            refs.xpTableBody.addEventListener('click', (e) => {
+              const tr = e.target.closest('tr[data-row-lvl]');
+              if (!tr) return;
+              const lvl = Number(tr.dataset.rowLvl);
+              const gs = getCurrentGaugeState('xp');
+              if (lvl > gs.xpLevel && lvl <= 200) {
+                gs.xpTarget = lvl;
+                saveStateNow();
+                syncCardInputsAndView('xp');
+              }
+            });
+          }
+
+          refs.btnStartGoal.addEventListener('click', () => startTimerForGauge(g.key, 'goal'));
+          refs.btnStartDrop.addEventListener('click', () => startTimerForGauge(g.key, 'drop'));
+
+          cardRefs[g.key] = refs;
+        });
+      }
+
+      function renderEnclosTabs() {
+        const container = document.getElementById('enclosTabs');
+        container.innerHTML = '';
+
+        state.enclos.forEach((enc, idx) => {
+          const isActive = idx === state.selectedEnclos;
+          const hasRunningTimer = state.timers.some((t) => t.enclosId === idx && !t.done);
+          const dotsHtml = enc.active
+            .map((k) => `<span class="w-2 h-2 rounded-full inline-block shrink-0" style="background:${GAUGE_MAP[k].color};" title="${GAUGE_MAP[k].label}"></span>`)
+            .join('');
+
+          const wrap = document.createElement('div');
+          wrap.className = isActive
+            ? 'flex items-center rounded-[6px] bg-dofusGold/10 border border-dofusGold transition min-w-0'
+            : 'flex items-center rounded-[6px] bg-appBg hover:border-white/25 border border-white/10 transition min-w-0';
+
+          const tabBtn = document.createElement('button');
+          tabBtn.type = 'button';
+          tabBtn.setAttribute('role', 'tab');
+          tabBtn.setAttribute('aria-selected', String(isActive));
+          tabBtn.title = `${enc.name} (touche ${idx + 1})`;
+          tabBtn.className = 'flex-1 flex items-center justify-between gap-1.5 px-2.5 py-2 text-left min-w-0';
+          tabBtn.innerHTML = `
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-5 h-5 rounded-[4px] flex items-center justify-center text-[11px] font-bold tabular shrink-0 ${isActive ? 'bg-dofusGold text-[#0c0d10]' : 'bg-zinc-800 text-dofusGold'}">${idx + 1}</span>
+              <span class="text-xs font-bold text-zinc-100 truncate">${escapeHtml(enc.name)}</span>
+            </div>
+            <span class="flex items-center gap-1 shrink-0">
+              ${dotsHtml}
+              ${hasRunningTimer ? '<span class="w-2 h-2 rounded-full bg-emerald-400" title="Timer actif"></span>' : ''}
+            </span>
+          `;
+          tabBtn.addEventListener('click', () => {
+            state.selectedEnclos = idx;
+            saveStateNow();
+            renderAll();
+          });
+
+          const renameBtn = document.createElement('button');
+          renameBtn.type = 'button';
+          renameBtn.setAttribute('aria-label', `Renommer ${enc.name}`);
+          renameBtn.title = `Renommer ${enc.name}`;
+          renameBtn.className = 'shrink-0 border-l border-white/10 px-2 py-2 text-zinc-400 hover:text-dofusGold transition';
+          renameBtn.innerHTML = '<svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
+          renameBtn.addEventListener('click', () => {
+            renamingEnclosIdx = idx;
+            const inp = document.getElementById('renameInput');
+            inp.value = enc.name;
+            document.getElementById('renameModal').classList.remove('hidden');
+            setTimeout(() => { inp.focus(); inp.select(); }, 20);
+          });
+
+          wrap.appendChild(tabBtn);
+          wrap.appendChild(renameBtn);
+          container.appendChild(wrap);
+        });
+      }
+
+      function updateVerticalGauges() {
+        const enc = getCurrentEnclos();
+        document.getElementById('activeEnclosTitle').textContent = enc.name;
+        document.getElementById('activeCountBadge').textContent = `${enc.active.length}/2 actives`;
+
+        const btnBoth = document.getElementById('btnStartBothActive');
+        btnBoth.disabled = enc.active.length === 0;
+        btnBoth.textContent = `Lancer les ${enc.active.length} timer${enc.active.length > 1 ? 's' : ''} actif${enc.active.length > 1 ? 's' : ''}`;
+
+        const grid = document.getElementById('vgaugesGrid');
+        if (grid.children.length === 0) {
+          GAUGE_DEFS.forEach((g) => {
+            const col = document.createElement('button');
+            col.type = 'button';
+            col.dataset.vgauge = g.key;
+            col.title = `${g.label} (${g.machine}) : cliquer pour activer/désactiver`;
+            col.className = 'flex flex-col items-center gap-1 py-2 px-1 rounded-[6px] bg-appBg border border-white/10 transition';
+            col.innerHTML = `
+              <div class="relative w-3.5 h-24 bg-[#090a0d] rounded-full border border-white/15 overflow-hidden">
+                <div class="absolute inset-x-0 h-[1px] bg-white/25 z-10 pointer-events-none" style="bottom:40%;"></div>
+                <div class="absolute inset-x-0 h-[1px] bg-white/25 z-10 pointer-events-none" style="bottom:70%;"></div>
+                <div class="absolute inset-x-0 h-[1px] bg-white/25 z-10 pointer-events-none" style="bottom:90%;"></div>
+                <div class="vgauge-fill absolute inset-x-0 bottom-0 rounded-full transition-[height] duration-100" style="background:${g.color}; height:0%;"></div>
+              </div>
+              <div class="text-[10px] font-bold leading-none" style="color:${g.color};">${g.short}</div>
+              <div class="vgauge-val text-[10px] font-bold text-zinc-300 tabular">0k</div>
+              <div class="vgauge-tier text-[10px] font-bold tabular">--</div>
+            `;
+            col.addEventListener('click', () => toggleGaugeActive(g.key));
+            grid.appendChild(col);
+          });
+        }
+
+        GAUGE_DEFS.forEach((g) => {
+          const col = grid.querySelector(`[data-vgauge="${g.key}"]`);
+          const gs = enc.gauges[g.key];
+          const isAct = enc.active.includes(g.key);
+          col.setAttribute('aria-pressed', String(isAct));
+
+          col.className = isAct
+            ? 'flex flex-col items-center gap-1 py-2 px-1 rounded-[6px] bg-dofusGold/10 border border-dofusGold transition'
+            : 'flex flex-col items-center gap-1 py-2 px-1 rounded-[6px] bg-appBg hover:border-white/25 border border-white/10 transition';
+
+          col.querySelector('.vgauge-fill').style.height = `${(gs.fuel / MAX_FUEL) * 100}%`;
+          col.querySelector('.vgauge-val').textContent = `${Math.round(gs.fuel / 1000)}k`;
+          const t = getTierForFuel(gs.fuel);
+          const tEl = col.querySelector('.vgauge-tier');
+          tEl.textContent = t ? t.code : 'Vide';
+          tEl.style.color = t ? t.color : '#fb7185';
+        });
+
+        const mini = document.getElementById('miniDrainSummary');
+        let totalSec = 0;
+        mini.innerHTML = TIERS.slice()
+          .reverse()
+          .map((t) => {
+            const span = t.max - t.min;
+            const sec = span / (state.rates10s[t.idx] / 10);
+            totalSec += sec;
+            const calEl = document.getElementById(`calDrain${t.code}`);
+            if (calEl) calEl.textContent = fmtDurationExact(sec);
+            return `
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold" style="color:${t.color};">${t.code} ${t.name} <span class="text-zinc-400 font-normal">(${state.rates10s[t.idx]}/10s)</span></span>
+                <span class="text-zinc-200 font-semibold">${fmtDurationExact(sec)}</span>
+              </div>`;
+          })
+          .join('');
+        document.getElementById('miniTotalDrain').textContent = fmtDurationExact(totalSec);
+      }
+
+      function toggleGaugeActive(key) {
+        const enc = getCurrentEnclos();
+        const isRemoving = enc.active.includes(key);
+        let evicted = null;
+        if (!isRemoving) {
+          let next = [...enc.active];
+          if (key === 'serNeg') next = next.filter((k) => k !== 'serPos');
+          if (key === 'serPos') next = next.filter((k) => k !== 'serNeg');
+          if (next.length >= 2) evicted = next[0];
+        }
+        const msg = isRemoving
+          ? `${GAUGE_MAP[key].label} désactivée`
+          : evicted
+          ? `${GAUGE_MAP[evicted].label} remplacée par ${GAUGE_MAP[key].label}`
+          : `${GAUGE_MAP[key].label} activée`;
+
+        pushUndo(msg);
+        if (isRemoving) {
+          enc.active = enc.active.filter((k) => k !== key);
+        } else {
+          if (key === 'serNeg') enc.active = enc.active.filter((k) => k !== 'serPos');
+          if (key === 'serPos') enc.active = enc.active.filter((k) => k !== 'serNeg');
+          if (enc.active.length >= 2) enc.active.shift();
+          enc.active.push(key);
+        }
+        saveStateNow();
+        renderAll();
+        showFeedbackToast(msg, true);
+      }
+
+      function syncCardInputsAndView(key) {
+        const gs = getCurrentGaugeState(key);
+        const refs = cardRefs[key];
+        if (!refs) return;
+
+        if (document.activeElement !== refs.fuelInput) refs.fuelInput.value = gs.fuel;
+        if (document.activeElement !== refs.fuelSlider) refs.fuelSlider.value = gs.fuel;
+        setSliderTrack(refs.fuelSlider, gs.fuel, 0, MAX_FUEL);
+
+        const g = GAUGE_MAP[key];
+        if (g.type === 'stat') {
+          if (document.activeElement !== refs.statInput) refs.statInput.value = gs.statCur;
+          if (document.activeElement !== refs.statSlider) refs.statSlider.value = gs.statCur;
+          setSliderTrack(refs.statSlider, gs.statCur, 0, MAX_STAT);
+        } else if (g.type === 'ser') {
+          if (document.activeElement !== refs.serCurInput) refs.serCurInput.value = gs.serCur;
+          if (document.activeElement !== refs.serCurSlider) refs.serCurSlider.value = gs.serCur;
+          setSliderTrack(refs.serCurSlider, gs.serCur, -5000, 5000);
+          if (document.activeElement !== refs.serTgtInput) refs.serTgtInput.value = gs.serTarget;
+          if (document.activeElement !== refs.serTgtSlider) refs.serTgtSlider.value = gs.serTarget;
+          setSliderTrack(refs.serTgtSlider, gs.serTarget, -5000, 5000);
+        } else if (g.type === 'xp') {
+          if (document.activeElement !== refs.xpLvlInput) refs.xpLvlInput.value = gs.xpLevel;
+          if (document.activeElement !== refs.xpLvlSlider) refs.xpLvlSlider.value = gs.xpLevel;
+          setSliderTrack(refs.xpLvlSlider, gs.xpLevel, 1, 199);
+
+          if (document.activeElement !== refs.xpPctInput) refs.xpPctInput.value = Math.round(gs.xpPct);
+          if (document.activeElement !== refs.xpPctSlider) refs.xpPctSlider.value = Math.round(gs.xpPct);
+          setSliderTrack(refs.xpPctSlider, Math.round(gs.xpPct), 0, 99);
+
+          if (document.activeElement !== refs.xpTgtInput) refs.xpTgtInput.value = gs.xpTarget;
+          if (document.activeElement !== refs.xpTgtSlider) refs.xpTgtSlider.value = gs.xpTarget;
+          setSliderTrack(refs.xpTgtSlider, gs.xpTarget, 2, 200);
+        }
+
+        updateCardView(key);
+      }
+
+      function renderBreakdownHtml(breakdown) {
+        return breakdown
+          .map(
+            (b) => `
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] bg-panelBg border border-white/10 text-[11px]">
+            <span class="w-1.5 h-1.5 rounded-full" style="background:${b.tier.color};"></span>
+            <strong style="color:${b.tier.color};">${b.tier.code}</strong>
+            <span class="text-zinc-300">+${fmtNum(b.pts)}</span>
+            <strong class="text-zinc-100">${fmtDuration(b.sec)}</strong>
+          </span>`
+          )
+          .join('');
+      }
+
+      function updateCardView(key) {
+        const enc = getCurrentEnclos();
+        const gs = enc.gauges[key];
+        const g = GAUGE_MAP[key];
+        const refs = cardRefs[key];
+        if (!refs) return;
+
+        refs.machineSub.textContent = `${g.machine} · ${enc.name}`;
+
+        const drain = calcDrainMeta(gs.fuel);
+        if (drain.curTier) {
+          const t = drain.curTier;
+          const r10 = state.rates10s[t.idx];
+          refs.tierBadge.textContent = `${t.code} ${t.name} · +${r10}/10s`;
+          refs.tierBadge.style.color = t.color;
+          refs.tierBadge.style.borderColor = `${t.color}66`;
+          refs.tierBadge.style.background = `${t.color}14`;
+        } else {
+          refs.tierBadge.textContent = 'Jauge vide (0/10s)';
+          refs.tierBadge.style.color = '#fb7185';
+          refs.tierBadge.style.borderColor = 'rgba(244,63,94,0.45)';
+          refs.tierBadge.style.background = 'rgba(244,63,94,0.14)';
+        }
+
+        TIERS.forEach((t, i) => {
+          const filled = clamp(gs.fuel - t.min, 0, t.max - t.min);
+          refs.tierFills[i].style.width = `${(filled / (t.max - t.min)) * 100}%`;
+        });
+
+        refs.fuelSetBtns.forEach((btn) => {
+          const isMatch = Number(btn.dataset.fuelSet) === gs.fuel;
+          btn.className = isMatch
+            ? 'px-2 py-1 rounded-[4px] bg-dofusGold/15 border border-dofusGold text-dofusGold text-[11px] font-bold tabular transition'
+            : 'px-2 py-1 rounded-[4px] bg-cardBg hover:border-white/25 border border-white/10 text-zinc-200 text-[11px] font-bold tabular transition';
+        });
+
+        refs.modeBtns.forEach((btn) => {
+          const isMatch = btn.dataset.mode === gs.mode;
+          btn.className = isMatch
+            ? 'px-2 py-1 rounded-[4px] text-[11px] font-bold bg-dofusGold text-[#0c0d10] transition'
+            : 'px-2 py-1 rounded-[4px] text-[11px] font-semibold text-zinc-400 hover:text-white transition';
+        });
+
+        if (drain.curTier) {
+          refs.dropInfo.innerHTML = `Fin ${drain.curTier.code} (→ ${drain.nextTierCode}) dans <strong class="text-zinc-100">${fmtDuration(drain.dropSec)}</strong>`;
+          refs.emptyInfo.textContent = `Vide dans ${fmtDuration(drain.emptySec)}`;
+          refs.btnStartDrop.disabled = false;
+          refs.btnStartDrop.textContent = `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`;
+        } else {
+          refs.dropInfo.textContent = 'Jauge vide : ajoutez du carburant';
+          refs.emptyInfo.textContent = '0s';
+          refs.btnStartDrop.disabled = true;
+          refs.btnStartDrop.textContent = 'Fin palier';
+        }
+
+        const calc = computeGaugePointsNeeded(key, gs);
+
+        if (g.type === 'stat') {
+          refs.statMissing.textContent = calc.needed > 0 ? `Manque : ${fmtNum(calc.needed)} pts` : 'Au maximum';
+        } else if (g.type === 'ser') {
+          const sign = calc.diff > 0 ? '+' : '';
+          refs.serDelta.textContent = `Écart : ${sign}${fmtNum(calc.diff || 0)} pts`;
+          refs.serMarkerCur.style.left = `${((gs.serCur + 5000) / 10000) * 100}%`;
+          refs.serMarkerTgt.style.left = `${((gs.serTarget + 5000) / 10000) * 100}%`;
+
+          if (calc.wrongDir) {
+            refs.serDirWarn.classList.remove('hidden');
+            const needName = g.key === 'serPos' ? 'Baffeur (−)' : 'Caresseur (+)';
+            refs.serDirWarnTxt.textContent = `Pour aller de ${fmtNum(gs.serCur)} à ${fmtNum(gs.serTarget)}, utilisez le ${needName}.`;
+            refs.btnFlipSer.textContent = `Passer sur ${needName}`;
+          } else {
+            refs.serDirWarn.classList.add('hidden');
+          }
+        } else if (g.type === 'xp') {
+          refs.xpMissing.textContent = calc.needed > 0 ? `Manque : ${fmtNum(calc.needed)} XP` : 'Niveau atteint';
+
+          const cRaw = targetGenChance(gs.xpTarget, false);
+          const cOpti = targetGenChance(gs.xpTarget, true);
+          refs.xpChancePill.innerHTML =
+            `2 montures <strong class="text-zinc-100">Nv. ${gs.xpTarget}</strong> : <strong class="text-zinc-100">${fmtPct(cRaw)}</strong> gén. cible` +
+            ` · +Optimakina (20 %) : <strong style="color:${cOpti >= 100 ? '#34d399' : '#f5b82e'};">${fmtPct(cOpti)}</strong>`;
+
+          const adviceObj = drain.curTier ? XP_TIER_ADVICE[drain.curTier.idx] : XP_TIER_ADVICE.empty;
+          refs.xpTierAdvice.className = `px-2.5 py-1.5 rounded-[4px] border text-[11px] leading-relaxed ${adviceObj.border}`;
+          refs.xpTierAdvice.textContent = adviceObj.text;
+        }
+
+        const sim = simulatePoints(gs.fuel, calc.needed, gs.mode);
+
+        if (calc.wrongDir) {
+          refs.resTime.textContent = 'Mauvais sens';
+          refs.resTime.className = 'text-xl font-bold tracking-tight text-rose-400 tabular';
+          refs.resEta.textContent = 'Inversez de machine';
+          refs.m1Lbl.textContent = 'Conso : ';
+          refs.m1Val.textContent = ':';
+          refs.m2Lbl.textContent = 'Reste : ';
+          refs.m2Val.textContent = `${fmtNum(gs.fuel)} pts`;
+          refs.breakdown.innerHTML = '';
+          refs.btnStartGoal.disabled = true;
+        } else if (calc.needed === 0) {
+          refs.resTime.textContent = 'Objectif atteint';
+          refs.resTime.className = 'text-xl font-bold tracking-tight text-emerald-400 tabular';
+          refs.resEta.textContent = 'Prêt';
+          refs.m1Lbl.textContent = 'Conso : ';
+          refs.m1Val.textContent = '0 pts';
+          refs.m2Lbl.textContent = 'Reste : ';
+          refs.m2Val.textContent = `${fmtNum(gs.fuel)} pts`;
+          refs.breakdown.innerHTML = '';
+          refs.btnStartGoal.disabled = true;
+        } else if (!sim.ok) {
+          refs.resTime.textContent = 'Carburant insuffisant';
+          refs.resTime.className = 'text-xl font-bold tracking-tight text-rose-400 tabular';
+          refs.resEta.textContent = gs.fuel > 0 ? `Panne après ${fmtDuration(sim.totalSec)}` : 'Jauge vide';
+          refs.m1Lbl.textContent = 'Manque : ';
+          refs.m1Val.textContent = `${fmtNum(sim.shortage)} pts`;
+          refs.m2Lbl.textContent = 'Gain avant panne : ';
+          refs.m2Val.textContent = `+${fmtNum(sim.fuelUsed)} pts`;
+          refs.breakdown.innerHTML = renderBreakdownHtml(sim.breakdown);
+          refs.btnStartGoal.disabled = true;
+        } else {
+          refs.resTime.textContent = fmtDuration(sim.totalSec);
+          refs.resTime.className = 'text-xl font-bold tracking-tight text-zinc-100 tabular';
+          refs.resEta.textContent = fmtEta(sim.totalSec);
+          refs.m1Lbl.textContent = 'Conso : ';
+          refs.m1Val.textContent = `−${fmtNum(sim.fuelUsed)} pts`;
+          refs.m2Lbl.textContent = gs.mode === 'maintained' ? 'Mode : ' : 'Reste jauge : ';
+          refs.m2Val.textContent =
+            gs.mode === 'maintained' ? `${drain.curTier.code} maintenu` : `${fmtNum(sim.fuelLeft)} pts`;
+          refs.breakdown.innerHTML = renderBreakdownHtml(sim.breakdown);
+          refs.btnStartGoal.disabled = false;
+        }
+
+        if (g.type === 'xp') {
+          renderXpMilestonesTable(refs.xpTableBody, gs, calc.curTotalXp);
+        }
+      }
+
+      function renderXpMilestonesTable(tbody, gs, curTotalXp) {
+        const baseMilestones = [35, 50, 67, 100, 167, 200];
+        const set = new Set(baseMilestones.filter((l) => l > gs.xpLevel));
+        if (gs.xpTarget > gs.xpLevel) set.add(gs.xpTarget);
+        const list = [...set].sort((a, b) => a - b);
+
+        const curEffLvl = gs.xpLevel + gs.xpPct / 100;
+
+        tbody.innerHTML = list
+          .map((lvl) => {
+            const req = Math.max(0, xpForLevel(lvl) - curTotalXp);
+            const sim = simulatePoints(gs.fuel, req, gs.mode);
+            const isTgt = lvl === gs.xpTarget;
+
+            const cRaw = targetGenChance(lvl, false);
+            const cOpti = targetGenChance(lvl, true);
+
+            const deltaPct = Math.max(0.01, (lvl - curEffLvl) * 0.30);
+            const xpPerOnePct = req / deltaPct;
+
+            let costCls = 'text-emerald-400 font-semibold';
+            if (xpPerOnePct >= 12000) costCls = 'text-rose-400 font-bold';
+            else if (xpPerOnePct >= 8000) costCls = 'text-amber-300 font-bold';
+            else if (xpPerOnePct >= 4000) costCls = 'text-sky-300 font-semibold';
+
+            const meta = XP_MILESTONE_META[lvl];
+            const tagHtml = meta
+              ? `<span class="ml-1 px-1 py-0.5 rounded-[4px] text-[10px] font-bold border ${meta.cls}">${meta.tag}</span>`
+              : `<span class="ml-1 px-1 py-0.5 rounded-[4px] text-[10px] font-bold border bg-white/10 text-zinc-200 border-white/20">Cible</span>`;
+
+            const optiCls = cOpti >= 100 ? 'text-emerald-400 font-bold' : cOpti >= 80 ? 'text-dofusGold font-bold' : 'text-zinc-200';
+            const rawCls = cRaw >= 80 ? 'text-dofusGold font-bold' : 'text-zinc-200';
+
+            const durHtml = sim.ok
+              ? `<strong class="text-zinc-100">${fmtDurationCompact(sim.totalSec)}</strong>`
+              : `<span class="text-rose-400 font-bold">Panne</span>`;
+            const etaHtml = sim.ok
+              ? `<span class="text-dofusGold font-semibold">${fmtEta(sim.totalSec, true)}</span>`
+              : `<span class="text-rose-400">:</span>`;
+
+            return `
+              <tr data-row-lvl="${lvl}" class="xp-row-click ${isTgt ? 'xp-row-target' : ''}" title="Cliquer pour définir Nv. ${lvl} comme objectif">
+                <td class="py-1 px-1 whitespace-nowrap ${isTgt ? 'text-dofusGold font-bold' : 'text-zinc-100 font-semibold'}">
+                  ${lvl}${tagHtml}
+                </td>
+                <td class="py-1 px-1 text-right text-zinc-300 whitespace-nowrap">+${fmtCompactXp(req)}</td>
+                <td class="py-1 px-1 text-right whitespace-nowrap">${durHtml}</td>
+                <td class="py-1 px-1 text-right whitespace-nowrap">${etaHtml}</td>
+                <td class="py-1 px-1 text-right whitespace-nowrap ${rawCls}">${fmtPct(cRaw)}</td>
+                <td class="py-1 px-1 text-right whitespace-nowrap ${optiCls}">${fmtPct(cOpti)}</td>
+                <td class="py-1 px-1 text-right whitespace-nowrap ${costCls}">${fmtCompactXp(xpPerOnePct)}</td>
+              </tr>`;
+          })
+          .join('');
+      }
+
+      function renderVisibleCards() {
+        const enc = getCurrentEnclos();
+        document.getElementById('emptyCardsState').classList.toggle('hidden', enc.active.length !== 0);
+
+        GAUGE_DEFS.forEach((g) => {
+          const refs = cardRefs[g.key];
+          const isAct = enc.active.includes(g.key);
+          refs.card.classList.toggle('hidden', !isAct);
+          if (isAct) syncCardInputsAndView(g.key);
+        });
+      }
+
+      function createTimerForGauge(key, kind, now) {
+        const enc = getCurrentEnclos();
+        const gs = enc.gauges[key];
+        const g = GAUGE_MAP[key];
+
+        if (kind === 'drop') {
+          const drain = calcDrainMeta(gs.fuel);
+          if (!drain.curTier || drain.dropSec <= 0) return null;
+          return {
+            id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
+            enclosId: enc.id,
+            enclosName: enc.name,
+            gaugeKey: key,
+            kind: 'drop',
+            type: 'drop',
+            shortLabel: `Fin ${drain.curTier.code} (${g.shortLabel})`,
+            label: `Fin ${drain.curTier.code} (${g.label})`,
+            color: drain.curTier.color,
+            tierCode: drain.curTier.code,
+            startFuel: gs.fuel,
+            targetFuel: drain.curTier.min,
+            segments: [{ ratePerSec: drain.ratePerSec, pts: drain.ptsInCur, sec: drain.dropSec }],
+            startAt: now,
+            endAt: now + Math.round(drain.dropSec * 1000),
+            done: false,
+          };
+        }
+
+        const calc = computeGaugePointsNeeded(key, gs);
+        if (calc.wrongDir || calc.needed <= 0) return null;
+        const sim = simulatePoints(gs.fuel, calc.needed, gs.mode);
+        if (!sim.ok || sim.totalSec <= 0) return null;
+
+        const baseTimer = {
+          id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
+          enclosId: enc.id,
+          enclosName: enc.name,
+          gaugeKey: key,
+          kind: 'goal',
+          type: g.type,
+          shortLabel: g.shortLabel,
+          color: g.color,
+          startFuel: gs.fuel,
+          targetFuel: sim.fuelLeft,
+          segments: sim.segments,
+          startAt: now,
+          endAt: now + Math.round(sim.totalSec * 1000),
+          done: false,
+        };
+
+        if (g.type === 'stat') {
+          return { ...baseTimer, label: `${g.label} → 20 000`, startVal: gs.statCur, targetVal: MAX_STAT };
+        }
+        if (g.type === 'ser') {
+          return { ...baseTimer, label: `${g.label} → ${fmtNum(gs.serTarget)}`, startVal: gs.serCur, targetVal: gs.serTarget, dir: g.dir };
+        }
+        return {
+          ...baseTimer,
+          label: `XP → Nv. ${gs.xpTarget}`,
+          xpStartTotal: calc.curTotalXp,
+          xpTargetTotal: calc.tgtTotalXp,
+          xpTargetLvl: gs.xpTarget,
+        };
+      }
+
+      function startTimerForGauge(key, kind) {
+        ensureAudioCtx();
+        const enc = getCurrentEnclos();
+        const now = Date.now();
+        const timerObj = createTimerForGauge(key, kind, now);
+        if (!timerObj) return;
+
+        const replaced = state.timers.some((t) => t.enclosId === enc.id && t.gaugeKey === key && t.kind === kind);
+        const msg = replaced ? `Timer remplacé : ${timerObj.label}` : `Timer lancé : ${timerObj.label}`;
+        pushUndo(msg);
+
+        state.timers = state.timers.filter((t) => !(t.enclosId === enc.id && t.gaugeKey === key && t.kind === kind));
+        state.timers.push(timerObj);
+
+        saveStateNow();
+        renderEnclosTabs();
+        renderTimersGrid6();
+        showFeedbackToast(msg, true);
+      }
+
+      function renderTimersGrid6() {
+        const grid = document.getElementById('timersGrid6');
+        const now = Date.now();
+
+        const activeCount = state.timers.filter((t) => !t.done).length;
+        const doneCount = state.timers.filter((t) => t.done).length;
+        document.getElementById('timersCount').textContent =
+          doneCount > 0
+            ? `${activeCount} actif${activeCount > 1 ? 's' : ''} · ${doneCount} fini${doneCount > 1 ? 's' : ''}`
+            : `${activeCount} actif${activeCount > 1 ? 's' : ''}`;
+
+        grid.innerHTML = '';
+
+        for (let idx = 0; idx < 6; idx++) {
+          const enc = state.enclos[idx];
+          const isSelected = idx === state.selectedEnclos;
+          const shortName = getShortEnclosName(enc.name, idx);
+
+          const encTimers = state.timers
+            .filter((t) => t.enclosId === idx)
+            .sort((a, b) => a.endAt - b.endAt);
+
+          const col = document.createElement('div');
+          col.className = isSelected
+            ? 'min-w-0 rounded-[6px] bg-cardBg border border-dofusGold/70 p-2 flex flex-col gap-1.5 transition'
+            : 'min-w-0 rounded-[6px] bg-appBg border border-white/10 p-2 flex flex-col gap-1.5 transition';
+
+          const headBtn = document.createElement('button');
+          headBtn.type = 'button';
+          headBtn.className = 'w-full flex items-center justify-between gap-1.5 pb-1 border-b border-white/10 text-left group';
+          headBtn.title = `Sélectionner ${enc.name}`;
+          headBtn.innerHTML = `
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-4 h-4 rounded-[4px] flex items-center justify-center text-[10px] font-bold tabular shrink-0 ${isActiveStyle(isSelected)}">${idx + 1}</span>
+              <span class="text-xs font-bold truncate ${isSelected ? 'text-amber-300' : 'text-zinc-200 group-hover:text-amber-300'}">${escapeHtml(shortName)}</span>
+            </div>
+            <span class="text-[10px] tabular text-zinc-400 shrink-0">${encTimers.length > 0 ? encTimers.length : ':'}</span>
+          `;
+          headBtn.addEventListener('click', () => {
+            if (state.selectedEnclos !== idx) {
+              state.selectedEnclos = idx;
+              saveStateNow();
+              renderAll();
+            }
+          });
+          col.appendChild(headBtn);
+
+          if (encTimers.length === 0) {
+            const emptySlot = document.createElement('div');
+            emptySlot.className = 'py-1 px-2 rounded-[4px] border border-dashed border-white/10 text-center text-[11px] text-zinc-400 select-none';
+            emptySlot.textContent = 'Aucun timer';
+            col.appendChild(emptySlot);
+          } else {
+            encTimers.forEach((t) => {
+              const remSec = Math.max(0, (t.endAt - now) / 1000);
+              const totalMs = Math.max(1000, t.endAt - t.startAt);
+              const pct = clamp(((now - t.startAt) / totalMs) * 100, 0, 100);
+              const endDate = new Date(t.endAt);
+              const endStr = `${String(endDate.getHours()).padStart(2, '0')}:${String(endDate.getMinutes()).padStart(2, '0')}`;
+              const liveText = formatTimerLiveStatus(t, now);
+
+              const card = document.createElement('div');
+              card.className = t.done
+                ? 'p-1.5 rounded-[4px] bg-dofusGold/15 border border-dofusGold flex flex-col gap-1'
+                : 'p-1.5 rounded-[4px] bg-panelBg border border-white/10 flex flex-col gap-1';
+
+              card.innerHTML = `
+                <div class="flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background:${t.color};"></span>
+                    <span class="text-[11px] font-bold text-zinc-100 truncate">${escapeHtml(t.shortLabel || t.label)}</span>
+                  </div>
+                  <button type="button" data-del-timer="${t.id}" aria-label="Supprimer le timer ${escapeHtml(t.shortLabel || t.label)}" class="w-5 h-5 rounded-[4px] text-[10px] font-bold text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300 flex items-center justify-center shrink-0 transition">✕</button>
+                </div>
+
+                <div class="flex items-baseline justify-between gap-1.5 text-[11px] tabular">
+                  <span class="text-zinc-300 truncate" title="${escapeHtml(liveText)}">${escapeHtml(liveText)}</span>
+                  <strong class="whitespace-nowrap ${t.done ? 'text-amber-300' : 'text-zinc-100'}">${t.done ? 'TERMINÉ' : fmtDuration(remSec)}</strong>
+                </div>
+
+                <div class="h-1 rounded-full bg-zinc-800 overflow-hidden">
+                  <div class="h-full rounded-full transition-[width] duration-300" style="width:${pct.toFixed(1)}%; background:${t.done ? '#f5b82e' : t.color};"></div>
+                </div>
+
+                <div class="flex items-center justify-between text-[10px] text-zinc-400 tabular">
+                  <span>Fin ${endStr}</span>
+                  <span>${Math.round(pct)} %</span>
+                </div>
+              `;
+
+              card.querySelector('[data-del-timer]').addEventListener('click', (e) => {
+                e.stopPropagation();
+                pushUndo(`Timer supprimé (${t.shortLabel || t.label})`);
+                state.timers = state.timers.filter((x) => x.id !== t.id);
+                saveStateNow();
+                renderEnclosTabs();
+                renderTimersGrid6();
+                showFeedbackToast(`Timer supprimé (${t.shortLabel || t.label})`, true);
+              });
+
+              col.appendChild(card);
+            });
+          }
+
+          grid.appendChild(col);
+        }
+      }
+
+      function isActiveStyle(isSelected) {
+        return isSelected ? 'bg-dofusGold text-[#0c0d10]' : 'bg-zinc-800 text-dofusGold group-hover:bg-zinc-700';
+      }
+
+      function tickClockAndTimers() {
+        const now = new Date();
+        document.getElementById('liveClock').textContent =
+          `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+        const nowMs = now.getTime();
+        let fired = false;
+        state.timers.forEach((t) => {
+          if (!t.done && nowMs >= t.endAt) {
+            t.done = true;
+            fired = true;
+            triggerAlarm(`${t.enclosName} : ${t.label}`, `Votre objectif « ${t.label} » sur ${t.enclosName} est terminé.`);
+          }
+        });
+
+        if (fired) {
+          saveStateNow();
+          renderEnclosTabs();
+        }
+        if (state.timers.length > 0) {
+          renderTimersGrid6();
+        }
+      }
+
+      function syncTopControls() {
+        document.getElementById('alarmMode').value = state.alarmMode;
+        const volEl = document.getElementById('alarmVol');
+        if (document.activeElement !== volEl) volEl.value = state.alarmVol;
+        setSliderTrack(volEl, state.alarmVol, 0, 100);
+        document.getElementById('alarmVolLbl').textContent = `${state.alarmVol}%`;
+
+        document.querySelectorAll('#scopeToggle button').forEach((btn) => {
+          const isAct = btn.dataset.scope === state.massScope;
+          btn.className = isAct
+            ? 'px-2 py-1 rounded-[4px] text-xs font-bold bg-dofusGold text-[#0c0d10] transition'
+            : 'px-2 py-1 rounded-[4px] text-xs font-semibold text-zinc-400 hover:text-white transition';
+        });
+
+        document.getElementById('btnMassApply').textContent = state.massScope === 'all' ? 'Appliquer aux 36' : 'Appliquer';
+        document.getElementById('massConfirmWrap').classList.add('hidden');
+        document.getElementById('btnMassApply').classList.remove('hidden');
+
+        ['calT1', 'calT2', 'calT3', 'calT4'].forEach((id, idx) => {
+          const el = document.getElementById(id);
+          if (document.activeElement !== el) el.value = state.rates10s[idx];
+        });
+
+        updateUndoButton();
+      }
+
+      function renderAll() {
+        syncTopControls();
+        renderEnclosTabs();
+        renderTimersGrid6();
+        updateVerticalGauges();
+        renderVisibleCards();
+        updateNotifUI();
+      }
+
+      function applySelectedMassPreset() {
+        const raw = document.getElementById('massPresetSelect').value;
+        const [op, numStr] = raw.split(':');
+        const val = Number(numStr);
+        const label = `${op === 'add' ? '+' : ''}${fmtFuelK(val)} appliqué (${state.massScope === 'all' ? '36 jauges' : 'jauges actives'})`;
+        pushUndo(label);
+        state.enclos.forEach((enc) => {
+          const keys = state.massScope === 'active' ? enc.active : GAUGE_DEFS.map((g) => g.key);
+          keys.forEach((k) => {
+            enc.gauges[k].fuel = op === 'add' ? clamp(enc.gauges[k].fuel + val, 0, MAX_FUEL) : val;
+          });
+        });
+        saveStateNow();
+        renderAll();
+        showFeedbackToast(label, true);
+      }
+
+      function bindGlobalEvents() {
+        document.getElementById('btnUndo').addEventListener('click', performUndo);
+        document.getElementById('btnToastUndo').addEventListener('click', () => {
+          document.getElementById('undoToast').classList.add('hidden');
+          performUndo();
+        });
+        document.getElementById('btnToastDismiss').addEventListener('click', () => {
+          document.getElementById('undoToast').classList.add('hidden');
+        });
+
+        document.querySelectorAll('#scopeToggle button').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.massScope = btn.dataset.scope;
+            saveStateNow();
+            syncTopControls();
+          });
+        });
+
+        document.getElementById('btnMassApply').addEventListener('click', () => {
+          if (state.massScope === 'all') {
+            document.getElementById('btnMassApply').classList.add('hidden');
+            document.getElementById('massConfirmWrap').classList.remove('hidden');
+          } else {
+            applySelectedMassPreset();
+          }
+        });
+        document.getElementById('btnMassConfirmYes').addEventListener('click', applySelectedMassPreset);
+        document.getElementById('btnMassConfirmNo').addEventListener('click', () => {
+          document.getElementById('massConfirmWrap').classList.add('hidden');
+          document.getElementById('btnMassApply').classList.remove('hidden');
+        });
+
+        document.querySelectorAll('[data-combo]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const keys = btn.dataset.combo.split(',');
+            const lbl = keys.map((k) => GAUGE_MAP[k].shortLabel).join(' + ');
+            pushUndo(`Combo ${lbl}`);
+            getCurrentEnclos().active = keys;
+            saveStateNow();
+            renderAll();
+            showFeedbackToast(`Combo ${lbl} activé`, true);
+          });
+        });
+
+        document.getElementById('btnStartBothActive').addEventListener('click', () => {
+          ensureAudioCtx();
+          const enc = getCurrentEnclos();
+          const now = Date.now();
+          const created = enc.active.map((k) => createTimerForGauge(k, 'goal', now)).filter(Boolean);
+          if (created.length === 0) return;
+          const msg = `${created.length} timer${created.length > 1 ? 's' : ''} lancé${created.length > 1 ? 's' : ''} (${enc.name})`;
+          pushUndo(msg);
+          created.forEach((timerObj) => {
+            state.timers = state.timers.filter((t) => !(t.enclosId === enc.id && t.gaugeKey === timerObj.gaugeKey && t.kind === 'goal'));
+            state.timers.push(timerObj);
+          });
+          saveStateNow();
+          renderEnclosTabs();
+          renderTimersGrid6();
+          showFeedbackToast(msg, true);
+        });
+
+        document.getElementById('alarmMode').addEventListener('change', (e) => {
+          state.alarmMode = e.target.value;
+          saveStateNow();
+        });
+
+        document.getElementById('alarmVol').addEventListener('input', (e) => {
+          state.alarmVol = Number(e.target.value);
+          setSliderTrack(e.target, state.alarmVol, 0, 100);
+          document.getElementById('alarmVolLbl').textContent = `${state.alarmVol}%`;
+          scheduleSaveState();
+        });
+
+        document.getElementById('btnStopSoundTop').addEventListener('click', stopAlarmSound);
+        document.getElementById('btnStopSoundBottom').addEventListener('click', stopAlarmSound);
+
+        document.getElementById('btnTestAlarm').addEventListener('click', () => {
+          ensureAudioCtx();
+          triggerAlarm("Test d'alarme", "L'alarme sonore et l'alerte visuelle fonctionnent correctement.");
+        });
+
+        const dismissToast = () => {
+          stopAlarmSound();
+          document.getElementById('alertToast').classList.add('hidden');
+        };
+        document.getElementById('btnAckToast').addEventListener('click', dismissToast);
+        document.getElementById('btnCloseToast').addEventListener('click', dismissToast);
+
+        document.getElementById('btnReqNotif').addEventListener('click', async () => {
+          if (isInIframe() || !('Notification' in window) || Notification.permission === 'denied') {
+            openNotifModal();
+            return;
+          }
+          if (Notification.permission === 'granted') {
+            new Notification('Élevage.opti', { body: 'Les notifications système sont actives.' });
+            return;
+          }
+          try { await Notification.requestPermission(); } catch (_) {}
+          updateNotifUI();
+        });
+        document.getElementById('btnNotifStatus').addEventListener('click', openNotifModal);
+
+        document.getElementById('btnGuide').addEventListener('click', () => {
+          document.getElementById('guideModal').classList.remove('hidden');
+        });
+
+        const submitRename = () => {
+          if (renamingEnclosIdx === null) return;
+          const val = document.getElementById('renameInput').value.trim();
+          if (val) {
+            const newName = val.slice(0, 32);
+            pushUndo(`Enclos ${renamingEnclosIdx + 1} renommé`);
+            state.enclos[renamingEnclosIdx].name = newName;
+            state.timers.forEach((t) => {
+              if (t.enclosId === renamingEnclosIdx) t.enclosName = newName;
+            });
+            saveStateNow();
+            renderAll();
+            showFeedbackToast(`Enclos renommé : ${newName}`, true);
+          }
+          renamingEnclosIdx = null;
+          document.getElementById('renameModal').classList.add('hidden');
+        };
+        document.getElementById('btnConfirmRename').addEventListener('click', submitRename);
+        document.getElementById('renameInput').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') submitRename();
+        });
+
+        document.getElementById('btnResetAll').addEventListener('click', () => {
+          document.getElementById('resetModal').classList.remove('hidden');
+        });
+        document.getElementById('btnConfirmReset').addEventListener('click', () => {
+          pushUndo('Reset complet des enclos');
+          stopAlarmSound();
+          document.getElementById('alertToast').classList.add('hidden');
+          document.getElementById('resetModal').classList.add('hidden');
+          state = createDefaultState();
+          saveStateNow();
+          renderAll();
+          showFeedbackToast('Tous les enclos réinitialisés', true);
+        });
+
+        document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            document.getElementById(btn.dataset.closeModal).classList.add('hidden');
+          });
+        });
+
+        ['guideModal', 'notifModal', 'renameModal', 'resetModal'].forEach((id) => {
+          const el = document.getElementById(id);
+          el.addEventListener('click', (e) => {
+            if (e.target === el) el.classList.add('hidden');
+          });
+        });
+
+        document.addEventListener('keydown', (e) => {
+          const tag = (e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '');
+          const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+
+          if (e.key === 'Escape') {
+            ['guideModal', 'notifModal', 'renameModal', 'resetModal'].forEach((id) => {
+              document.getElementById(id).classList.add('hidden');
+            });
+            return;
+          }
+
+          if (!isTyping && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+            if (undoStack.length > 0) {
+              e.preventDefault();
+              performUndo();
+            }
+            return;
+          }
+
+          if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '6') {
+            const idx = Number(e.key) - 1;
+            if (state.selectedEnclos !== idx) {
+              state.selectedEnclos = idx;
+              saveStateNow();
+              renderAll();
+            }
+          }
+        });
+
+        document.getElementById('btnClearDoneTimers').addEventListener('click', () => {
+          if (!state.timers.some((t) => t.done)) return;
+          pushUndo('Timers terminés effacés');
+          state.timers = state.timers.filter((t) => !t.done);
+          saveStateNow();
+          renderEnclosTabs();
+          renderTimersGrid6();
+          showFeedbackToast('Timers terminés effacés', true);
+        });
+
+        ['calT1', 'calT2', 'calT3', 'calT4'].forEach((id, idx) => {
+          const inp = document.getElementById(id);
+          inp.addEventListener('input', () => {
+            if (inp.value === '') return;
+            state.rates10s[idx] = clamp(Math.round(Number(inp.value)), 1, 500);
+            scheduleSaveState();
+            updateVerticalGauges();
+            getCurrentEnclos().active.forEach((k) => updateCardView(k));
+          });
+          inp.addEventListener('blur', () => {
+            inp.value = state.rates10s[idx];
+          });
+        });
+
+        document.getElementById('btnResetCalib').addEventListener('click', () => {
+          pushUndo('Calibration remise à 10 / 20 / 30 / 40');
+          state.rates10s = [...DEFAULT_RATES_10S];
+          saveStateNow();
+          renderAll();
+          showFeedbackToast('Calibration remise à 10 / 20 / 30 / 40', true);
+        });
+      }
+
+      buildAllCardsOnce();
+      bindGlobalEvents();
+      renderAll();
+      tickClockAndTimers();
+      setInterval(tickClockAndTimers, 1000);
+    })();
+  </script>
+</body>
+</html>

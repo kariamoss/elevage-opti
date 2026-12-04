@@ -1,0 +1,972 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Sparkles,
+  Sliders,
+  ShieldAlert,
+  Download,
+  Upload,
+  HardDrive,
+  AlertTriangle,
+  HeartHandshake,
+  Clock,
+  Volume2,
+  VolumeX,
+  Bell,
+  Trash2,
+  Settings,
+} from 'lucide-react';
+import {
+  SPECIES_IDS,
+  computeSettingsScopeState,
+  useBreedingStore,
+} from '../../store/useBreedingStore';
+import { useEnclosTimers } from '../../store/useEnclosTimersStore';
+import { SPECIES_REGISTRY } from '../../data';
+import {
+  computeLevelFor100Percent,
+  computeTargetGenRate,
+} from '../../engine/probabilities';
+import { AlarmMode } from '../../engine/enclosTimers';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { SpeciesId } from '../../types/breeding';
+import { ConfirmActionButton } from './ConfirmActionButton';
+import { EnclosNotifModal } from '../enclos/EnclosModals';
+
+export type SettingsTab = 'elevage' | 'enclos' | 'backup';
+type SpeciesScope = 'all' | SpeciesId;
+
+const MixedFieldBadge: React.FC = () => (
+  <span className="shrink-0 rounded border border-white/15 bg-[#1a1d24] px-1.5 py-0.5 text-[0.6875rem] font-medium text-zinc-300">
+    Varié selon l&apos;espèce
+  </span>
+);
+
+interface PendingBackupPreview {
+  fileName: string;
+  rawJson: string;
+  speciesSummary: { id: SpeciesId; label: string; mounts: number; achievements: number }[];
+}
+
+const PARENT_LEVEL_PRESETS = [
+  { level: 1, rateLabel: '30%' },
+  { level: 40, rateLabel: '42%' },
+  { level: 100, rateLabel: '60%' },
+  { level: 167, rateLabel: '100% Opti' },
+  { level: 200, rateLabel: '90%' },
+] as const;
+
+interface SettingsModalProps {
+  open: boolean;
+  initialTab?: 'elevage' | 'enclos';
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  initialTab = 'elevage',
+  onClose,
+}) => {
+  const {
+    state,
+    updateSpeciesSettings,
+    updateMakinaPolicy,
+    setAlmanaxBonusActive,
+    applyScopeSettingsToAll,
+    exportFullBackupJson,
+    importFullBackupJson,
+    notifyToast,
+  } = useBreedingStore();
+
+  const enclos = useEnclosTimers();
+
+  const panelRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const salvageCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const oddG5CheckboxRef = useRef<HTMLInputElement | null>(null);
+  const animakinaCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const isDraggingLevelRef = useRef(false);
+  const draftLevelRef = useRef<number | null>(null);
+  const finishDragRef = useRef<(() => void) | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [speciesScope, setSpeciesScope] = useState<SpeciesScope>('all');
+  const [draftLevel, setDraftLevel] = useState<number | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<PendingBackupPreview | null>(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  useDialogFocus(open, panelRef, onClose);
+
+  useEffect(() => {
+    return () => {
+      if (finishDragRef.current) {
+        window.removeEventListener('pointerup', finishDragRef.current);
+        window.removeEventListener('pointercancel', finishDragRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      setActiveTab(initialTab);
+      setSpeciesScope('all');
+    } else {
+      setPendingBackup(null);
+      setNotifOpen(false);
+      isDraggingLevelRef.current = false;
+      draftLevelRef.current = null;
+      setDraftLevel(null);
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    draftLevelRef.current = null;
+    setDraftLevel(null);
+  }, [speciesScope]);
+
+  const {
+    parentLevelMixed,
+    targetGenMixed,
+    salvageMixed,
+    optimakinaMinGenMixed,
+    optimakinaMaxBaseRateMixed,
+    oddG5OptimakinaMixed,
+    animakinaOnBlockMixed,
+    isAllUnified,
+    overrides,
+  } = computeSettingsScopeState(state.settings, state.makinaPolicyBySpecies);
+
+  const showParentLevelMixed = speciesScope === 'all' && parentLevelMixed && draftLevel === null;
+  const showTargetGenMixed = speciesScope === 'all' && targetGenMixed;
+  const showSalvageMixed = speciesScope === 'all' && salvageMixed;
+  const showOptiMinGenMixed = speciesScope === 'all' && optimakinaMinGenMixed;
+  const showOptiMaxRateMixed = speciesScope === 'all' && optimakinaMaxBaseRateMixed;
+  const showOddG5Mixed = speciesScope === 'all' && oddG5OptimakinaMixed;
+  const showAnimakinaMixed = speciesScope === 'all' && animakinaOnBlockMixed;
+
+  useEffect(() => {
+    if (salvageCheckboxRef.current) {
+      salvageCheckboxRef.current.indeterminate = showSalvageMixed;
+    }
+    if (oddG5CheckboxRef.current) {
+      oddG5CheckboxRef.current.indeterminate = showOddG5Mixed;
+    }
+    if (animakinaCheckboxRef.current) {
+      animakinaCheckboxRef.current.indeterminate = showAnimakinaMixed;
+    }
+  }, [
+    open,
+    activeTab,
+    speciesScope,
+    showSalvageMixed,
+    showOddG5Mixed,
+    showAnimakinaMixed,
+  ]);
+
+  if (!open) return null;
+
+  const viewedSpecies = speciesScope === 'all' ? state.activeSpecies : speciesScope;
+  const settings = state.settings[viewedSpecies];
+  const policy = state.makinaPolicyBySpecies[viewedSpecies];
+  const displayedParentLevel = draftLevel ?? settings.parentLevel;
+
+  const currentBaseRate = computeTargetGenRate(
+    displayedParentLevel,
+    displayedParentLevel,
+    false,
+    state.almanaxBonusActive
+  );
+  const currentOptiRate = computeTargetGenRate(
+    displayedParentLevel,
+    displayedParentLevel,
+    true,
+    state.almanaxBonusActive
+  );
+  const lvl100WithOpti = computeLevelFor100Percent(true, state.almanaxBonusActive);
+  const levelPct = ((displayedParentLevel - 1) / 199) * 100;
+
+  const handleStartLevelDrag = () => {
+    if (isDraggingLevelRef.current) return;
+    isDraggingLevelRef.current = true;
+    const finish = () => {
+      isDraggingLevelRef.current = false;
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      finishDragRef.current = null;
+      const pending = draftLevelRef.current;
+      draftLevelRef.current = null;
+      setDraftLevel(null);
+      if (pending !== null) {
+        updateSpeciesSettings({ parentLevel: pending }, speciesScope);
+      }
+    };
+    finishDragRef.current = finish;
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
+
+  const handleApplyScopeToAll = () => {
+    if (speciesScope === 'all') return;
+    applyScopeSettingsToAll(speciesScope);
+  };
+
+  const notifLabel = enclos.inIframe
+    ? 'Bloquées (iframe)'
+    : enclos.notifPerm === 'granted'
+    ? 'Actives'
+    : enclos.notifPerm === 'denied'
+    ? 'Bloquées'
+    : 'À activer';
+
+  const handleDownloadBackup = () => {
+    const json = exportFullBackupJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const date = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `dofus-elevage-backup-${date}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notifyToast(`Sauvegarde exportée (dofus-elevage-backup-${date}.json)`, 'success');
+  };
+
+  const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawJson = String(reader.result ?? '');
+      try {
+        const parsed = JSON.parse(rawJson) as {
+          stocks?: Record<string, Record<string, Record<string, { M?: number; F?: number }>>>;
+          achievements?: Record<string, { captures?: Record<string, boolean>; births?: Record<string, boolean> }>;
+        };
+        if (!parsed || typeof parsed !== 'object' || !parsed.stocks) {
+          notifyToast('Ce fichier ne correspond pas à une sauvegarde complète.', 'error');
+          return;
+        }
+        const speciesSummary = (['dragodinde', 'muldo', 'volkorne'] as SpeciesId[]).map((id) => {
+          const spStocks = parsed.stocks?.[id] ?? {};
+          let mounts = 0;
+          for (const sc of Object.values(spStocks)) {
+            for (const st of ['fecond', 'fertile', 'sterile'] as const) {
+              mounts += Number(sc?.[st]?.M ?? 0) + Number(sc?.[st]?.F ?? 0);
+            }
+          }
+          const spAch = parsed.achievements?.[id];
+          const achievements =
+            Object.values(spAch?.captures ?? {}).filter(Boolean).length +
+            Object.values(spAch?.births ?? {}).filter(Boolean).length;
+          return {
+            id,
+            label: SPECIES_REGISTRY[id].labelPlural,
+            mounts,
+            achievements,
+          };
+        });
+        setPendingBackup({ fileName: file.name, rawJson, speciesSummary });
+      } catch {
+        notifyToast('JSON invalide.', 'error');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const confirmRestoreBackup = () => {
+    if (!pendingBackup) return;
+    const res = importFullBackupJson(pendingBackup.rawJson);
+    setPendingBackup(null);
+    if (!res.ok) {
+      notifyToast(res.error ?? 'Fichier de sauvegarde invalide.', 'error');
+    } else {
+      notifyToast('Sauvegarde complète restaurée avec succès.', 'success', true);
+    }
+  };
+
+  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'elevage', label: 'Élevage', icon: <HeartHandshake className="h-3.5 w-3.5" /> },
+    { id: 'enclos', label: 'Enclos & Timers', icon: <Clock className="h-3.5 w-3.5" /> },
+    { id: 'backup', label: 'Sauvegarde', icon: <HardDrive className="h-3.5 w-3.5" /> },
+  ];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+    >
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-white/15 bg-[#13151a] p-4 sm:p-5 text-[#f4f4f5] shadow-2xl focus:outline-none"
+      >
+        {/* Header */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+          <div className="flex items-center gap-2">
+            <Settings className="h-4 w-4 shrink-0 text-zinc-400" />
+            <h2 id="settings-modal-title" className="text-sm font-bold text-[#f4f4f5]">
+              Réglages
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Catégories de réglages"
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0c0d10] p-0.5 text-xs"
+            >
+              {tabs.map((tab) => {
+                const isSelected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`settings-tab-${tab.id}`}
+                    aria-selected={isSelected}
+                    aria-controls={`settings-panel-${tab.id}`}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 transition ${
+                      isSelected
+                        ? 'border-white/[0.28] bg-[#27272a] font-semibold text-[#f4f4f5]'
+                        : 'border-transparent font-medium text-[#a1a1aa] hover:bg-[#1a1d24] hover:text-[#f4f4f5]'
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer les réglages"
+              className="rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-[#f4f4f5]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="mt-3 flex-1 overflow-y-auto pr-1 space-y-3 text-xs">
+          {activeTab === 'elevage' && (
+            <div
+              role="tabpanel"
+              id="settings-panel-elevage"
+              aria-labelledby="settings-tab-elevage"
+              className="space-y-3"
+            >
+              {/* Portée des réglages */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  role="group"
+                  aria-label="Portée des réglages d'élevage"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#0c0d10] p-0.5 text-xs"
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'Toutes', hasOverride: false },
+                      ...SPECIES_IDS.map((id) => ({
+                        id,
+                        label: SPECIES_REGISTRY[id].labelPlural,
+                        hasOverride: overrides[id],
+                      })),
+                    ] as { id: SpeciesScope; label: string; hasOverride: boolean }[]
+                  ).map((item) => {
+                    const isSelected = speciesScope === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        title={
+                          item.hasOverride
+                            ? 'Réglages différents des autres espèces'
+                            : undefined
+                        }
+                        onClick={() => setSpeciesScope(item.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 transition ${
+                          isSelected
+                            ? 'border-white/[0.28] bg-[#27272a] font-semibold text-[#f4f4f5]'
+                            : 'border-transparent font-medium text-[#a1a1aa] hover:bg-[#1a1d24] hover:text-[#f4f4f5]'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        {item.hasOverride && (
+                          <>
+                            <span
+                              className="h-1 w-1 shrink-0 rounded-full bg-[#f5b82e]"
+                              aria-hidden="true"
+                            />
+                            <span className="sr-only"> (réglages spécifiques)</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {speciesScope !== 'all' && !isAllUnified && (
+                  <button
+                    type="button"
+                    onClick={handleApplyScopeToAll}
+                    className="rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-[#f4f4f5]"
+                  >
+                    Appliquer à toutes
+                  </button>
+                )}
+              </div>
+
+              {/* Niveau moyen & objectif */}
+              <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-3">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                  <Sliders className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <span>Niveau moyen &amp; objectif</span>
+                </h3>
+
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor="settings-parent-level"
+                        className="font-medium text-zinc-200"
+                      >
+                        Niveau moyen des parents à l&apos;accouplement
+                      </label>
+                      {showParentLevelMixed && <MixedFieldBadge />}
+                    </div>
+                    {!showParentLevelMixed && (
+                      <span className="rounded border border-white/15 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-[#f4f4f5] tabular-nums">
+                        Niv. {displayedParentLevel}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    id="settings-parent-level"
+                    type="range"
+                    min={1}
+                    max={200}
+                    value={displayedParentLevel}
+                    onPointerDown={handleStartLevelDrag}
+                    onChange={(e) => {
+                      const nextLevel = Number(e.target.value);
+                      if (isDraggingLevelRef.current) {
+                        draftLevelRef.current = nextLevel;
+                        setDraftLevel(nextLevel);
+                      } else {
+                        updateSpeciesSettings({ parentLevel: nextLevel }, speciesScope);
+                      }
+                    }}
+                    className="dofus-slider mt-3"
+                    style={
+                      {
+                        '--thumb-color': '#e4e4e7',
+                        '--pct': `${levelPct}%`,
+                      } as React.CSSProperties
+                    }
+                  />
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
+                    {PARENT_LEVEL_PRESETS.map((preset) => {
+                      const isActive =
+                        !showParentLevelMixed && displayedParentLevel === preset.level;
+                      return (
+                        <button
+                          key={preset.level}
+                          type="button"
+                          onClick={() =>
+                            updateSpeciesSettings({ parentLevel: preset.level }, speciesScope)
+                          }
+                          className={`flex-auto rounded-md border px-2.5 py-1 text-center whitespace-nowrap transition ${
+                            isActive
+                              ? 'border-white/[0.28] bg-[#27272a] font-semibold text-[#f4f4f5]'
+                              : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-[#f4f4f5]'
+                          }`}
+                        >
+                          Niv. {preset.level}{' '}
+                          <span className={isActive ? 'text-zinc-300' : 'text-[#a1a1aa]'}>
+                            ({preset.rateLabel})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {showParentLevelMixed ? (
+                    <p className="mt-2 text-xs text-[#a1a1aa] tabular-nums">
+                      Actuel :{' '}
+                      {SPECIES_IDS.map((id, idx) => (
+                        <React.Fragment key={id}>
+                          {idx > 0 && ' · '}
+                          <span>{SPECIES_REGISTRY[id].labelPlural}</span>{' '}
+                          <strong className="font-mono text-zinc-200">
+                            Niv. {state.settings[id].parentLevel}
+                          </strong>
+                        </React.Fragment>
+                      ))}
+                    </p>
+                  ) : (
+                    <p className="mt-2 text-xs text-[#a1a1aa] tabular-nums">
+                      Taux de génération cible :{' '}
+                      <strong className="font-mono text-[#f4f4f5]">{currentBaseRate}%</strong>{' '}
+                      sans Makina ·{' '}
+                      <strong className="font-mono text-emerald-300">{currentOptiRate}%</strong>{' '}
+                      avec Optimakina (+20%).
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="settings-target-generation"
+                      className="text-xs font-medium text-zinc-300"
+                    >
+                      Limiter l&apos;objectif à une génération max
+                    </label>
+                    {showTargetGenMixed && <MixedFieldBadge />}
+                  </div>
+                  <select
+                    id="settings-target-generation"
+                    value={showTargetGenMixed ? '' : (settings.targetGeneration ?? 10)}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (!raw) return;
+                      const v = Number(raw);
+                      updateSpeciesSettings(
+                        { targetGeneration: v === 10 ? null : v },
+                        speciesScope
+                      );
+                    }}
+                    className="mt-1 w-full rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs text-[#f4f4f5] focus:border-[#f5b82e] focus:outline-none"
+                  >
+                    {showTargetGenMixed && (
+                      <option value="" disabled>
+                        Varié selon l&apos;espèce — choisir pour unifier
+                      </option>
+                    )}
+                    {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((g) => (
+                      <option key={g} value={g}>
+                        Jusqu&apos;à G{g} {g === 10 ? '(Tous les succès)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </section>
+
+              {/* Politique Makinas */}
+              <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-2.5">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                  <Sparkles className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <span>Politique Makinas</span>
+                </h3>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col justify-between">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label
+                        htmlFor="settings-opti-min-gen"
+                        className="text-xs font-medium text-zinc-300"
+                      >
+                        Palier minimum pour l&apos;Optimakina (+20%)
+                      </label>
+                      {showOptiMinGenMixed && <MixedFieldBadge />}
+                    </div>
+                    <select
+                      id="settings-opti-min-gen"
+                      value={showOptiMinGenMixed ? '' : policy.optimakinaMinGen}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (!raw) return;
+                        updateMakinaPolicy(
+                          { optimakinaMinGen: Number(raw) },
+                          speciesScope
+                        );
+                      }}
+                      className="mt-1 w-full rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs text-[#f4f4f5] focus:border-[#f5b82e] focus:outline-none"
+                    >
+                      {showOptiMinGenMixed && (
+                        <option value="" disabled>
+                          Varié selon l&apos;espèce — choisir pour unifier
+                        </option>
+                      )}
+                      <option value={5}>Dès G5+ (approche sécurisée)</option>
+                      <option value={7}>Dès G7+ (recommandé)</option>
+                      <option value={8}>Dès G8+ (économe en pépites)</option>
+                      <option value={9}>Uniquement G9–G10 (endgame strict)</option>
+                      <option value={11}>Jamais d&apos;Optimakina</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col justify-between">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label
+                        htmlFor="settings-opti-max-rate"
+                        className="text-xs font-medium text-zinc-300"
+                      >
+                        Seuil max de taux nu sans Optimakina
+                      </label>
+                      {showOptiMaxRateMixed && <MixedFieldBadge />}
+                    </div>
+                    <select
+                      id="settings-opti-max-rate"
+                      value={showOptiMaxRateMixed ? '' : policy.optimakinaMaxBaseRate}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (!raw) return;
+                        updateMakinaPolicy(
+                          { optimakinaMaxBaseRate: Number(raw) },
+                          speciesScope
+                        );
+                      }}
+                      className="mt-1 w-full rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs text-[#f4f4f5] focus:border-[#f5b82e] focus:outline-none"
+                    >
+                      {showOptiMaxRateMixed && (
+                        <option value="" disabled>
+                          Varié selon l&apos;espèce — choisir pour unifier
+                        </option>
+                      )}
+                      <option value={75}>75%</option>
+                      <option value={85}>85% (recommandé)</option>
+                      <option value={90}>90% (parents niv. 200)</option>
+                      <option value={100}>Toujours viser 100% (niv. {lvl100WithOpti}+)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      ref={oddG5CheckboxRef}
+                      type="checkbox"
+                      checked={showOddG5Mixed ? false : policy.enableOddG5Optimakina}
+                      onChange={(e) =>
+                        updateMakinaPolicy(
+                          { enableOddG5Optimakina: e.target.checked },
+                          speciesScope
+                        )
+                      }
+                      className="mt-0.5 rounded accent-zinc-300"
+                    />
+                    <span className="flex-1 text-xs text-zinc-300">
+                      <strong className="font-semibold text-[#f4f4f5]">
+                        Exception G5 monocolore rare :
+                      </strong>{' '}
+                      suggérer une Optimakina G5 si ≤ 2 essais disponibles.
+                    </span>
+                    {showOddG5Mixed && <MixedFieldBadge />}
+                  </label>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      ref={animakinaCheckboxRef}
+                      type="checkbox"
+                      checked={showAnimakinaMixed ? false : policy.enableAnimakinaOnBlock}
+                      onChange={(e) =>
+                        updateMakinaPolicy(
+                          { enableAnimakinaOnBlock: e.target.checked },
+                          speciesScope
+                        )
+                      }
+                      className="mt-0.5 rounded accent-zinc-300"
+                    />
+                    <span className="flex-1 text-xs text-zinc-300">
+                      <strong className="font-semibold text-[#f4f4f5]">
+                        Animakina sur blocage absolu de sexe :
+                      </strong>{' '}
+                      forcer ♂ ou ♀ si 0 individu du sexe requis (jamais en G10).
+                    </span>
+                    {showAnimakinaMixed && <MixedFieldBadge />}
+                  </label>
+                </div>
+              </section>
+
+              {/* Stériles impaires */}
+              <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-zinc-400" />
+                    <span>Stériles impaires</span>
+                  </h3>
+                  {showSalvageMixed && <MixedFieldBadge />}
+                </div>
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    ref={salvageCheckboxRef}
+                    type="checkbox"
+                    checked={showSalvageMixed ? false : settings.salvageOddSterile5050}
+                    onChange={(e) =>
+                      updateSpeciesSettings(
+                        { salvageOddSterile5050: e.target.checked },
+                        speciesScope
+                      )
+                    }
+                    className="mt-0.5 rounded accent-zinc-300"
+                  />
+                  <span className="text-xs text-zinc-300">
+                    <strong className="font-semibold text-[#f4f4f5]">
+                      Tenter un sauvetage 50/50 avec une stérile destinée à la destruction
+                    </strong>{' '}
+                    (décoché par défaut : gardée de côté pour le prochain cycle).
+                  </span>
+                </label>
+              </section>
+
+              {/* Réglage serveur global : Bonus Almanax */}
+              <div className="border-t border-white/10 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2.5">
+                  <label className="flex items-center gap-2.5 cursor-pointer text-xs text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={state.almanaxBonusActive}
+                      onChange={(e) => setAlmanaxBonusActive(e.target.checked)}
+                      className="rounded accent-zinc-300"
+                    />
+                    <span>
+                      <strong className="font-semibold text-[#f4f4f5]">
+                        Bonus Almanax actif (+20% génération cible) :
+                      </strong>{' '}
+                      Takeza (12 oct.) ou Otoul (10 nov.).
+                    </span>
+                  </label>
+                  <span className="shrink-0 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-[0.6875rem] font-medium text-[#a1a1aa]">
+                    Global · Serveur
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'enclos' && (
+            <div
+              role="tabpanel"
+              id="settings-panel-enclos"
+              aria-labelledby="settings-tab-enclos"
+              className="space-y-3"
+            >
+              {/* Alarme & notifications */}
+              <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-3">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                  <Volume2 className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <span>Alarme &amp; notifications</span>
+                </h3>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="settings-alarm-mode"
+                      className="block text-xs font-medium text-zinc-300"
+                    >
+                      Mode d&apos;alarme
+                    </label>
+                    <select
+                      id="settings-alarm-mode"
+                      value={enclos.state.alarmMode}
+                      onChange={(e) => enclos.setAlarmMode(e.target.value as AlarmMode)}
+                      className="mt-1 w-full rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs text-[#f4f4f5] focus:border-[#f5b82e] focus:outline-none"
+                    >
+                      <option value="chime10">Carillon long (~10s)</option>
+                      <option value="insistent15">Alarme insistante (~15s)</option>
+                      <option value="loop">Boucle continue</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="settings-alarm-vol"
+                        className="text-xs font-medium text-zinc-300"
+                      >
+                        Volume sonore
+                      </label>
+                      <span className="font-mono text-xs font-bold text-[#f4f4f5] tabular-nums">
+                        {enclos.state.alarmVol}%
+                      </span>
+                    </div>
+                    <input
+                      id="settings-alarm-vol"
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={enclos.state.alarmVol}
+                      onChange={(e) => enclos.setAlarmVol(Number(e.target.value))}
+                      className="dofus-slider mt-3"
+                      style={
+                        {
+                          '--thumb-color': '#e4e4e7',
+                          '--pct': `${enclos.state.alarmVol}%`,
+                        } as React.CSSProperties
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={enclos.testAlarm}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
+                    >
+                      <Bell className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>Tester l&apos;alarme</span>
+                    </button>
+
+                    {enclos.isAlarmRinging && (
+                      <button
+                        type="button"
+                        onClick={enclos.stopAlarmSound}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/30"
+                      >
+                        <VolumeX className="h-3.5 w-3.5" />
+                        <span>Couper le son</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await enclos.requestNotifications();
+                        if (res === 'modal') setNotifOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
+                    >
+                      <Bell className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>Notifications :</span>
+                      <span className="font-mono text-[#a1a1aa]">{notifLabel}</span>
+                    </button>
+                  </div>
+
+                  <ConfirmActionButton
+                    label={
+                      <span className="inline-flex items-center gap-1.5">
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Reset enclos</span>
+                      </span>
+                    }
+                    confirmLabel={
+                      enclos.activeTimerCount > 0 || enclos.doneTimerCount > 0
+                        ? `Reset (${enclos.activeTimerCount + enclos.doneTimerCount} timer${
+                            enclos.activeTimerCount + enclos.doneTimerCount > 1 ? 's' : ''
+                          })`
+                        : 'Confirmer reset'
+                    }
+                    tone="danger"
+                    onConfirm={enclos.resetAll}
+                    className="rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20"
+                  />
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'backup' && (
+            <div
+              role="tabpanel"
+              id="settings-panel-backup"
+              aria-labelledby="settings-tab-backup"
+              className="space-y-3"
+            >
+              <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-3">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                  <HardDrive className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <span>Sauvegarde complète &amp; Restauration (.json)</span>
+                </h3>
+                <p className="text-xs text-[#a1a1aa] leading-relaxed">
+                  Sauvegarde intégrale de toutes les espèces (étable, succès et réglages),
+                  distincte de l&apos;import OCR par lots de l&apos;onglet Étable.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackup}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Exporter la sauvegarde (.json)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Restaurer une sauvegarde (.json)</span>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleUploadFile}
+                    className="hidden"
+                  />
+                </div>
+
+                {pendingBackup && (
+                  <div className="rounded-md border border-white/20 bg-[#13151a] p-3 space-y-2.5 text-xs">
+                    <div className="flex items-start gap-2 text-zinc-200">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-zinc-300 mt-0.5" />
+                      <div className="space-y-1.5">
+                        <p className="font-semibold text-[#f4f4f5]">
+                          Aperçu de <span className="font-mono">{pendingBackup.fileName}</span> —
+                          cet import remplace l&apos;étable, les succès et les réglages des 3
+                          espèces :
+                        </p>
+                        <ul className="flex flex-wrap gap-2 font-mono text-[0.7rem] text-zinc-300">
+                          {pendingBackup.speciesSummary.map((s) => (
+                            <li
+                              key={s.id}
+                              className="rounded border border-white/10 bg-[#0c0d10] px-2 py-0.5 tabular-nums"
+                            >
+                              {s.label} : {s.mounts} montures · {s.achievements} succès
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPendingBackup(null)}
+                        className="rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-semibold text-zinc-300 transition hover:border-white/25 hover:text-[#f4f4f5]"
+                      >
+                        Annuler
+                      </button>
+                      <button
+                        type="button"
+                        onClick={confirmRestoreBackup}
+                        className="rounded-md border border-white/[0.28] bg-[#27272a] px-3 py-1.5 font-semibold text-[#f4f4f5] transition hover:bg-zinc-700"
+                      >
+                        Confirmer la restauration
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="mt-3 flex shrink-0 items-center justify-between border-t border-white/10 pt-3">
+          <span className="text-[0.6875rem] text-zinc-500">Raccourci : Échap pour fermer</span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+          >
+            Fermer et appliquer
+          </button>
+        </div>
+      </div>
+
+      <EnclosNotifModal open={notifOpen} onClose={() => setNotifOpen(false)} />
+    </div>
+  );
+};

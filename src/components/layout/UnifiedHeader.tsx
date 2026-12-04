@@ -1,0 +1,521 @@
+import React, { useMemo } from 'react';
+import {
+  Undo2,
+  Settings,
+  BookOpen,
+  Sparkles,
+  Warehouse,
+  HeartHandshake,
+  Recycle,
+  Fence,
+  Trophy,
+  GitBranch,
+  Crosshair,
+  X,
+  Clock,
+  VolumeX,
+} from 'lucide-react';
+import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
+import { ActiveTab, useBreedingStore } from '../../store/useBreedingStore';
+import { useEnclosTimers } from '../../store/useEnclosTimersStore';
+import { SpeciesId } from '../../types/breeding';
+
+export type WorkspaceMode = 'elevage' | 'enclos';
+
+interface UnifiedHeaderProps {
+  workspaceMode: WorkspaceMode;
+  onChangeWorkspaceMode: (mode: WorkspaceMode) => void;
+  onOpenSettings: () => void;
+  onOpenHelp: () => void;
+}
+
+export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
+  workspaceMode,
+  onChangeWorkspaceMode,
+  onOpenSettings,
+  onOpenHelp,
+}) => {
+  const {
+    state,
+    activeMatingLines,
+    canUndo,
+    lastUndoLabel,
+    undo,
+    setActiveSpecies,
+    setActiveTab,
+    updateSpeciesSettings,
+  } = useBreedingStore();
+
+  const enclos = useEnclosTimers();
+
+  const sp = state.activeSpecies;
+  const meta = SPECIES_REGISTRY[sp];
+  const ach = state.achievements[sp];
+  const stock = state.stocks[sp];
+  const settings = state.settings[sp];
+
+  const getAchievementSummary = (speciesId: SpeciesId) => {
+    const m = SPECIES_REGISTRY[speciesId];
+    const a = state.achievements[speciesId];
+    let done = 0;
+    for (const node of m.nodes) {
+      if (node.generation === 1) {
+        if (a.captures[node.id]) done++;
+      } else {
+        if (a.births[node.id]) done++;
+      }
+    }
+    return { done, total: m.nodes.length };
+  };
+
+  const badges = useMemo(() => {
+    let fecondTotal = 0;
+    let fertileTotal = 0;
+    let sterileTotal = 0;
+    for (const sc of Object.values(stock)) {
+      fecondTotal += sc.fecond.M + sc.fecond.F;
+      fertileTotal += sc.fertile.M + sc.fertile.F;
+      sterileTotal += sc.sterile.M + sc.sterile.F;
+    }
+
+    const remainingMatings = activeMatingLines.reduce(
+      (acc, l) => acc + Math.max(0, l.plannedCount - l.completedCount),
+      0
+    );
+
+    return {
+      fecondTotal,
+      fertileTotal,
+      sterileTotal,
+      remainingMatings,
+    };
+  }, [stock, activeMatingLines]);
+
+  const generations = useMemo(() => {
+    return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((gen) => {
+      const genNodes = meta.nodes.filter((n) => n.generation === gen);
+      let done = 0;
+      let fecondCount = 0;
+      let sterileCount = 0;
+
+      for (const node of genNodes) {
+        if (gen === 1) {
+          if (ach.captures[node.id]) done++;
+        } else {
+          if (ach.births[node.id]) done++;
+        }
+        const sc = stock[node.id];
+        if (sc) {
+          fecondCount += sc.fecond.M + sc.fecond.F;
+          sterileCount += sc.sterile.M + sc.sterile.F;
+        }
+      }
+
+      return {
+        gen,
+        done,
+        total: genNodes.length,
+        complete: done === genNodes.length && genNodes.length > 0,
+        fecondCount,
+        sterileCount,
+      };
+    });
+  }, [meta.nodes, ach, stock]);
+
+  const activeSummary = getAchievementSummary(sp);
+
+  const activeCanUndo = workspaceMode === 'enclos' ? enclos.canUndo : canUndo;
+  const activeUndoLabel =
+    workspaceMode === 'enclos' ? enclos.lastUndoLabel : lastUndoLabel;
+  const activeUndo = workspaceMode === 'enclos' ? enclos.undo : undo;
+  const activeScopeName = workspaceMode === 'enclos' ? 'Enclos' : 'Élevage';
+
+  const navItems: {
+    id: ActiveTab;
+    stepNum?: string;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    badgeClass?: string;
+  }[] = [
+    {
+      id: 'stable',
+      stepNum: '1',
+      label: 'Étable',
+      icon: <Warehouse className="h-3.5 w-3.5 shrink-0" />,
+      badge: badges.fecondTotal,
+      badgeClass:
+        badges.fecondTotal > 0
+          ? 'border border-white/10 bg-[#1a1d24] text-zinc-300'
+          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+    },
+    {
+      id: 'mating',
+      stepNum: '2',
+      label: 'Accoupler',
+      icon: <HeartHandshake className="h-3.5 w-3.5 shrink-0" />,
+      badge: badges.remainingMatings,
+      badgeClass:
+        badges.remainingMatings > 0
+          ? 'border border-white/15 bg-[#1a1d24] text-zinc-100'
+          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+    },
+    {
+      id: 'cloning',
+      stepNum: '3',
+      label: 'Cloner',
+      icon: <Recycle className="h-3.5 w-3.5 shrink-0" />,
+      badge: badges.sterileTotal,
+      badgeClass:
+        badges.sterileTotal > 0
+          ? 'border border-rose-400/25 bg-[#1a1d24] text-rose-300'
+          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+    },
+    {
+      id: 'enclosure',
+      stepNum: '4',
+      label: 'Enclos',
+      icon: <Fence className="h-3.5 w-3.5 shrink-0" />,
+      badge: badges.fertileTotal,
+      badgeClass:
+        badges.fertileTotal > 0
+          ? 'border border-sky-400/25 bg-[#1a1d24] text-sky-300'
+          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+    },
+    {
+      id: 'achievements',
+      label: 'Succès',
+      icon: <Trophy className="h-3.5 w-3.5 shrink-0" />,
+    },
+    {
+      id: 'tree',
+      label: 'Arbre',
+      icon: <GitBranch className="h-3.5 w-3.5 shrink-0" />,
+    },
+  ];
+
+  const focusedNode = settings.targetNodeId ? meta.byId[settings.targetNodeId] : null;
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0c0d10]/95 backdrop-blur-md">
+      <div className="mx-auto max-w-[2080px] px-4 sm:px-6 lg:px-8">
+        {/* Row 1: Brand + Mode Toggle + Species Switcher + Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 py-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <img
+                src="/icon-256.png"
+                alt=""
+                width={32}
+                height={32}
+                className="h-8 w-8 shrink-0 rounded-md ring-1 ring-white/10 select-none"
+              />
+              <div className="flex items-center gap-2">
+                <span className="text-base font-bold tracking-tight text-zinc-100">
+                  Élevage<span className="text-amber-400">.opti</span>
+                </span>
+                <span className="hidden sm:inline-block rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs font-semibold text-zinc-300">
+                  3.7
+                </span>
+                {workspaceMode === 'elevage' && state.almanaxBonusActive && (
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-amber-400/40">
+                    <Sparkles className="h-3 w-3" />
+                    Almanax +20%
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Top-level Workspace Switcher: Élevage <-> Enclos & Timers */}
+            <div
+              role="group"
+              aria-label="Mode principal"
+              className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#13151a] p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={workspaceMode === 'elevage'}
+                onClick={() => onChangeWorkspaceMode('elevage')}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
+                  workspaceMode === 'elevage'
+                    ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
+                    : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
+                }`}
+              >
+                <HeartHandshake className="h-4 w-4" />
+                <span>Élevage</span>
+              </button>
+              <button
+                type="button"
+                data-tutorial="workspace-mode-enclos"
+                aria-pressed={workspaceMode === 'enclos'}
+                onClick={() => onChangeWorkspaceMode('enclos')}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
+                  workspaceMode === 'enclos'
+                    ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
+                    : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
+                }`}
+              >
+                <Clock className="h-4 w-4" />
+                <span>Enclos &amp; Timers</span>
+                {(enclos.activeTimerCount > 0 || enclos.doneTimerCount > 0) && (
+                  <span
+                    className={`rounded border px-1.5 py-0.5 font-mono text-xs font-semibold leading-none tabular-nums ${
+                      enclos.doneTimerCount > 0
+                        ? 'border-rose-400/35 bg-rose-500/20 text-rose-300'
+                        : 'border-emerald-400/25 bg-[#1a1d24] text-emerald-300'
+                    }`}
+                  >
+                    {enclos.doneTimerCount > 0
+                      ? `${enclos.doneTimerCount}!`
+                      : enclos.activeTimerCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {workspaceMode === 'elevage' && (
+              /* Species Switcher */
+              <div
+                data-tutorial="species-switcher"
+                className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#13151a] p-0.5"
+              >
+                {SPECIES_LIST.map((speciesId) => {
+                  const m = SPECIES_REGISTRY[speciesId];
+                  const isActive = state.activeSpecies === speciesId;
+                  const summary = getAchievementSummary(speciesId);
+                  return (
+                    <button
+                      key={speciesId}
+                      type="button"
+                      onClick={() => setActiveSpecies(speciesId)}
+                      className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
+                        isActive
+                          ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
+                          : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
+                      }`}
+                    >
+                      <span className="truncate">{m.labelPlural}</span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-mono text-xs font-semibold leading-none tabular-nums ${
+                          isActive
+                            ? 'border-white/10 bg-[#1a1d24] text-zinc-200'
+                            : 'border-transparent bg-[#1a1d24]/70 text-zinc-400'
+                        }`}
+                      >
+                        {summary.done}/{summary.total}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Shared Global Actions across both Élevage & Enclos & Timers */}
+            <div className="flex flex-wrap items-center gap-2">
+              {workspaceMode === 'enclos' && enclos.isAlarmRinging && (
+                <button
+                  type="button"
+                  onClick={enclos.stopAlarmSound}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-[0.8125rem] font-semibold text-rose-200 hover:bg-rose-500/30"
+                >
+                  <VolumeX className="h-4 w-4" />
+                  Couper le son
+                </button>
+              )}
+
+              {workspaceMode === 'enclos' && (
+                <div
+                  title="Heure locale"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-3 py-1.5 font-mono text-[0.8125rem] font-semibold text-zinc-200 tabular-nums"
+                >
+                  <Clock className="h-4 w-4 text-zinc-400" />
+                  <span>{enclos.liveClock}</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={!activeCanUndo}
+                onClick={activeUndo}
+                aria-label={
+                  activeCanUndo
+                    ? `Annuler (${activeScopeName}) : ${activeUndoLabel}`
+                    : `Annuler (${activeScopeName})`
+                }
+                title={
+                  activeCanUndo
+                    ? `Annuler (${activeScopeName} · Ctrl+Z) : ${activeUndoLabel}`
+                    : `Aucune action récente à annuler (${activeScopeName})`
+                }
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
+                  activeCanUndo
+                    ? 'border-white/20 bg-[#1a1d24] text-[#f4f4f5] hover:border-white/[0.28] hover:bg-[#27272a]'
+                    : 'cursor-not-allowed border-white/10 bg-[#13151a] text-zinc-500'
+                }`}
+              >
+                <Undo2 className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Annuler</span>
+              </button>
+
+              <button
+                type="button"
+                data-tutorial="header-help-btn"
+                onClick={onOpenHelp}
+                aria-label="Ouvrir le guide élevage et enclos 3.7"
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-3 py-1.5 text-[0.8125rem] font-semibold text-zinc-300 transition hover:border-white/25 hover:bg-[#1a1d24] hover:text-[#f4f4f5]"
+              >
+                <BookOpen className="h-4 w-4 text-zinc-400" />
+                <span>Aide</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label={
+                  workspaceMode === 'elevage'
+                    ? 'Ouvrir les réglages (Élevage et sauvegarde)'
+                    : 'Ouvrir les réglages (Enclos & Timers et sauvegarde)'
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-3 py-1.5 text-[0.8125rem] font-semibold text-zinc-300 transition hover:border-white/25 hover:bg-[#1a1d24] hover:text-[#f4f4f5]"
+              >
+                <Settings className="h-4 w-4 text-zinc-400" />
+                {workspaceMode === 'elevage' ? (
+                  <span>
+                    <span className="font-mono tabular-nums">
+                      Niv. {settings.parentLevel}
+                    </span>
+                    <span className="hidden sm:inline"> · Réglages</span>
+                  </span>
+                ) : (
+                  <span>Réglages</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2 (Élevage): Phases + Compact Read-Only G1..G10 Progress + Explicit Target Selector */}
+        {workspaceMode === 'elevage' && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/10 py-2">
+            <nav
+              aria-label="Phases du cycle d'élevage"
+              className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2"
+            >
+              {navItems.map((item) => {
+                const active = state.activeTab === item.id;
+                return (
+                  <React.Fragment key={item.id}>
+                    {item.id === 'achievements' && (
+                      <div
+                        aria-hidden="true"
+                        className="hidden sm:block h-5 w-px shrink-0 bg-white/10 mx-0.5"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      data-tutorial={`nav-${item.id}`}
+                      onClick={() => setActiveTab(item.id)}
+                      className={`inline-flex items-center justify-center sm:justify-start gap-1.5 rounded-md border px-2.5 py-1.5 text-[0.8125rem] font-semibold transition ${
+                        active
+                          ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
+                          : 'border-white/5 bg-[#13151a] text-zinc-400 hover:border-white/15 hover:bg-[#1a1d24] hover:text-[#f4f4f5]'
+                      }`}
+                    >
+                      {item.stepNum && (
+                        <span
+                          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded font-mono text-xs font-bold ${
+                            active
+                              ? 'border border-white/20 bg-[#1a1d24] text-[#f4f4f5]'
+                              : 'bg-[#1a1d24] text-zinc-400'
+                          }`}
+                        >
+                          {item.stepNum}
+                        </span>
+                      )}
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                      {item.badge !== undefined && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold leading-none tabular-nums ${item.badgeClass}`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </nav>
+
+            <div className="flex items-center gap-2.5 ml-auto">
+              {/* Compact G1..G10 Progress Summary (full grid in Succès) */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('achievements')}
+                title="Voir le détail des succès G1 à G10"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 font-mono text-xs text-zinc-300 tabular-nums transition hover:border-white/25 hover:text-[#f4f4f5]"
+              >
+                <Trophy className="h-3.5 w-3.5 text-emerald-400/80" />
+                <span>
+                  {activeSummary.done}/{activeSummary.total}
+                </span>
+                <span className="text-zinc-500">·</span>
+                <span className="text-zinc-400">
+                  {generations.filter((g) => g.complete).length}/10 G
+                </span>
+              </button>
+
+              {/* Explicit Global Target Control */}
+              <div className="flex items-center gap-1.5">
+                {focusedNode ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSpeciesSettings({ targetNodeId: null, targetGeneration: null })
+                    }
+                    title="Réinitialiser le ciblage de monture"
+                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.28] bg-[#27272a] px-2.5 py-1.5 text-xs font-semibold text-[#f4f4f5] hover:bg-zinc-700"
+                  >
+                    <Crosshair className="h-3.5 w-3.5 text-zinc-300" />
+                    <span>Cible : {focusedNode.name}</span>
+                    <X className="h-3.5 w-3.5 text-zinc-400" />
+                  </button>
+                ) : (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                    <span className="font-semibold">Objectif :</span>
+                    <select
+                      aria-label="Limiter l'objectif global à une génération"
+                      value={settings.targetGeneration ?? 10}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        updateSpeciesSettings({
+                          targetNodeId: null,
+                          targetGeneration: v === 10 ? null : v,
+                        });
+                      }}
+                      className={`rounded-md border px-2.5 py-1 font-mono text-xs font-semibold focus:border-amber-400 focus:outline-none ${
+                        settings.targetGeneration !== null
+                          ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
+                          : 'border-white/10 bg-[#13151a] text-zinc-200'
+                      }`}
+                    >
+                      <option value={10}>G10 (Tous)</option>
+                      {[2, 3, 4, 5, 6, 7, 8, 9].map((g) => (
+                        <option key={g} value={g}>
+                          ≤G{g}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+};
