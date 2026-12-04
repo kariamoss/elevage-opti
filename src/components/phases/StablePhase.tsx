@@ -9,7 +9,6 @@ import {
   ArrowRight,
   FileJson,
   AlertTriangle,
-  BookOpen,
   X,
 } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
@@ -27,7 +26,6 @@ import { createMountSearchMatcher } from '../../utils/search';
 import { NumericDraftInput } from '../common/NumericDraftInput';
 
 interface StablePhaseProps {
-  onOpenHelp?: () => void;
   onReplayTutorial?: () => void;
   suppressImportGlow?: boolean;
 }
@@ -35,7 +33,6 @@ interface StablePhaseProps {
 const ONBOARDING_DISMISS_KEY = 'dofus_elevage_onboarding_dismissed';
 
 export const StablePhase: React.FC<StablePhaseProps> = ({
-  onOpenHelp,
   onReplayTutorial,
   suppressImportGlow = false,
 }) => {
@@ -265,7 +262,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
           className="rounded-xl border border-white/10 bg-[#13151a] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
           aria-label="Démarrage rapide"
         >
-          <div className="space-y-1 min-w-0 flex-1">
+          <div className="space-y-1 min-w-0 w-full sm:w-auto sm:flex-1">
             <p className="text-sm font-bold text-zinc-100">
               Démarrage rapide — {meta.labelPlural}
             </p>
@@ -273,7 +270,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               Importe ton étable à partir de screenshots, ou saisis tes captures sauvages G1 ci-dessous puis clique sur <strong>Plan d’accouplement</strong>.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
             <button
               type="button"
               onClick={() => setImportOpen(true)}
@@ -292,21 +289,11 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                 Tutoriel guidé
               </button>
             )}
-            {onOpenHelp && (
-              <button
-                type="button"
-                onClick={onOpenHelp}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
-              >
-                <BookOpen className="h-4 w-4 text-zinc-400" />
-                Guide Élevage
-              </button>
-            )}
             <button
               type="button"
               onClick={dismissOnboarding}
               aria-label="Masquer l'aide de démarrage"
-              className="rounded-md p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
+              className="ml-auto sm:ml-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
             >
               <X className="h-4 w-4" />
             </button>

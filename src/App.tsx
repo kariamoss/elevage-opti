@@ -186,7 +186,6 @@ const MainShell: React.FC<{
           <>
             {state.activeTab === 'stable' && (
               <StablePhase
-                onOpenHelp={() => setElevageGuideOpen(true)}
                 onReplayTutorial={handleStartTutorial}
                 suppressImportGlow={tutorialPhase !== 'closed'}
               />
