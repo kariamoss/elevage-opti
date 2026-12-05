@@ -1,8 +1,7 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { CheckCircle2, AlertCircle, Info, Undo2, X, Bell } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, AlertCircle, Info, Undo2, X, Bell, RotateCcw, Play } from 'lucide-react';
 import { UnifiedHeader, WorkspaceMode } from './components/layout/UnifiedHeader';
 import { SettingsModal } from './components/common/SettingsModal';
-import { ElevageGuideModal } from './components/common/ElevageGuideModal';
 import { ConfettiOverlay } from './components/common/ConfettiOverlay';
 import {
   TutorialOverlay,
@@ -15,14 +14,13 @@ import { CloningPhase } from './components/phases/CloningPhase';
 import { EnclosurePhase } from './components/phases/EnclosurePhase';
 import { AchievementsView } from './components/achievements/AchievementsView';
 import { LineageExplorer } from './components/tree/LineageExplorer';
+import { GuideView } from './components/guide/GuideView';
 import { EnclosTimersView } from './components/enclos/EnclosTimersView';
 import {
   ActiveTab,
   BreedingProvider,
-  PersistedState,
   useBreedingStore,
 } from './store/useBreedingStore';
-import { markTutorialDone } from './store/demoTutorialState';
 import { SpeciesId } from './types/breeding';
 import {
   EnclosTimersProvider,
@@ -50,49 +48,71 @@ const MainShell: React.FC<{
     toast,
     dismissToast,
     undo,
-    notifyToast,
     celebrationEvent,
     dismissCelebration,
     initialFirstVisitTutorial,
-    hasAnyUserProgress,
+    hasDemoBackup,
+    tourLaunchNonce,
+    guideLaunchNonce,
+    demoFreeLaunchNonce,
     setActiveSpecies,
     setActiveTab,
-    resetAllData,
-    loadDemoData,
-    restoreStateSnapshot,
+    startToolTour,
+    startBeginnerGuide,
+    exploreDemoFree,
+    dismissOnboarding,
+    completeToolTour,
+    exitDemoMode,
+    restoreDemoBackup,
   } = useBreedingStore();
   const enclos = useEnclosTimers();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [elevageGuideOpen, setElevageGuideOpen] = useState(false);
   const [tutorialPhase, setTutorialPhase] = useState<TutorialPhase>(() =>
     initialFirstVisitTutorial ? 'tour' : 'closed'
   );
   const [tutorialStep, setTutorialStep] = useState(0);
-  const [tutorialSource, setTutorialSource] = useState<TutorialSessionSource>('first_visit');
-  const tutorialBackupRef = useRef<PersistedState | null>(null);
+  const prevTourNonceRef = useRef(tourLaunchNonce);
+  const prevGuideNonceRef = useRef(guideLaunchNonce);
+  const prevDemoNonceRef = useRef(demoFreeLaunchNonce);
+
+  useEffect(() => {
+    if (tourLaunchNonce !== prevTourNonceRef.current) {
+      prevTourNonceRef.current = tourLaunchNonce;
+      setSettingsOpen(false);
+      onChangeWorkspaceMode('elevage');
+      setTutorialStep(0);
+      setTutorialPhase('tour');
+    }
+  }, [tourLaunchNonce, onChangeWorkspaceMode]);
+
+  useEffect(() => {
+    if (guideLaunchNonce !== prevGuideNonceRef.current) {
+      prevGuideNonceRef.current = guideLaunchNonce;
+      setSettingsOpen(false);
+      onChangeWorkspaceMode('elevage');
+      setTutorialPhase('closed');
+    }
+  }, [guideLaunchNonce, onChangeWorkspaceMode]);
+
+  useEffect(() => {
+    if (demoFreeLaunchNonce !== prevDemoNonceRef.current) {
+      prevDemoNonceRef.current = demoFreeLaunchNonce;
+      setSettingsOpen(false);
+      onChangeWorkspaceMode('elevage');
+      setTutorialPhase('closed');
+    }
+  }, [demoFreeLaunchNonce, onChangeWorkspaceMode]);
+
+  const tutorialSource: TutorialSessionSource = hasDemoBackup
+    ? 'replay_with_backup'
+    : initialFirstVisitTutorial
+    ? 'first_visit'
+    : 'replay_empty';
 
   const handleStartTutorial = useCallback(() => {
-    setElevageGuideOpen(false);
     setSettingsOpen(false);
-    if (hasAnyUserProgress && tutorialPhase === 'closed') {
-      tutorialBackupRef.current = JSON.parse(JSON.stringify(state)) as PersistedState;
-      setTutorialSource('replay_with_backup');
-    } else {
-      tutorialBackupRef.current = null;
-      setTutorialSource(initialFirstVisitTutorial ? 'first_visit' : 'replay_empty');
-    }
-    loadDemoData();
-    onChangeWorkspaceMode('elevage');
-    setTutorialStep(0);
-    setTutorialPhase('tour');
-  }, [
-    hasAnyUserProgress,
-    tutorialPhase,
-    state,
-    initialFirstVisitTutorial,
-    loadDemoData,
-    onChangeWorkspaceMode,
-  ]);
+    startToolTour();
+  }, [startToolTour]);
 
   const handleSyncTutorialRoute = useCallback(
     (workspace: WorkspaceMode, tab: ActiveTab) => {
@@ -118,34 +138,22 @@ const MainShell: React.FC<{
 
   const handleTutorialReset = useCallback(
     (initialSpecies: SpeciesId = 'dragodinde') => {
-      markTutorialDone();
-      tutorialBackupRef.current = null;
-      resetAllData('Données démo réinitialisées — étable prête !', initialSpecies);
-      setActiveTab('stable');
+      completeToolTour('reset', initialSpecies);
       onChangeWorkspaceMode('elevage');
       setTutorialPhase('closed');
     },
-    [resetAllData, setActiveTab, onChangeWorkspaceMode]
+    [completeToolTour, onChangeWorkspaceMode]
   );
 
   const handleTutorialKeepDemo = useCallback(() => {
-    markTutorialDone();
-    tutorialBackupRef.current = null;
+    completeToolTour('keep_demo');
     setTutorialPhase('closed');
-    notifyToast('Données fictives conservées — explore librement !', 'info', false);
-  }, [notifyToast]);
+  }, [completeToolTour]);
 
   const handleTutorialRestoreBackup = useCallback(() => {
-    markTutorialDone();
-    if (tutorialBackupRef.current) {
-      restoreStateSnapshot(
-        tutorialBackupRef.current,
-        'Tes données personnelles ont été restaurées.'
-      );
-    }
-    tutorialBackupRef.current = null;
+    completeToolTour('restore_backup');
     setTutorialPhase('closed');
-  }, [restoreStateSnapshot]);
+  }, [completeToolTour]);
 
   const activeToast =
     workspaceMode === 'enclos'
@@ -176,10 +184,56 @@ const MainShell: React.FC<{
         workspaceMode={workspaceMode}
         onChangeWorkspaceMode={onChangeWorkspaceMode}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenHelp={() => setElevageGuideOpen(true)}
       />
 
       <main className="mx-auto w-full max-w-[2080px] flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-5">
+        {state.isDemo &&
+          tutorialPhase === 'closed' &&
+          state.onboarding.status !== 'pending' && (
+            <div
+              role="region"
+              aria-label="Mode démo"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#13151a] px-4 py-2.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-zinc-300">
+                <span className="rounded border border-white/15 bg-[#1a1d24] px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-[#f4f4f5]">
+                  Mode démo
+                </span>
+                <span>
+                  Élevage Muldo fictif chargé pour explorer l&apos;outil sans toucher à une vraie étable.
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {hasDemoBackup && (
+                  <button
+                    type="button"
+                    onClick={restoreDemoBackup}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Revenir à mes données</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleStartTutorial}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                >
+                  <Play className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>Lancer le tour</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exitDemoMode('dragodinde')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>Quitter la démo (étable vierge)</span>
+                </button>
+              </div>
+            </div>
+          )}
+
         {workspaceMode === 'enclos' ? (
           <EnclosTimersView />
         ) : (
@@ -187,7 +241,9 @@ const MainShell: React.FC<{
             {state.activeTab === 'stable' && (
               <StablePhase
                 onReplayTutorial={handleStartTutorial}
-                suppressImportGlow={tutorialPhase !== 'closed'}
+                suppressImportGlow={
+                  tutorialPhase !== 'closed' || state.onboarding.status === 'pending'
+                }
               />
             )}
             {state.activeTab === 'mating' && <MatingPhase />}
@@ -195,9 +251,14 @@ const MainShell: React.FC<{
             {state.activeTab === 'enclosure' && <EnclosurePhase />}
             {state.activeTab === 'achievements' && <AchievementsView />}
             {state.activeTab === 'tree' && <LineageExplorer />}
+            {state.activeTab === 'guide' && <GuideView />}
           </>
         )}
       </main>
+
+      <footer className="mt-auto border-t border-white/[0.06] px-4 py-2.5 text-center text-[11px] text-zinc-500">
+        Site non officiel. Certaines illustrations sont la propriété d&apos;Ankama Studio et de Dofus, tous droits réservés.
+      </footer>
 
       {/* Non-blocking Alarm Completion Alert (works across both Élevage & Enclos modes) */}
       {enclos.alarmBanner && (
@@ -295,12 +356,6 @@ const MainShell: React.FC<{
         initialTab={workspaceMode}
         onClose={() => setSettingsOpen(false)}
       />
-      <ElevageGuideModal
-        open={elevageGuideOpen}
-        initialTab={workspaceMode}
-        onClose={() => setElevageGuideOpen(false)}
-        onReplayTutorial={handleStartTutorial}
-      />
       <ConfettiOverlay
         celebration={celebrationEvent}
         onDismiss={dismissCelebration}
@@ -309,18 +364,17 @@ const MainShell: React.FC<{
         phase={tutorialPhase}
         stepIndex={tutorialStep}
         sessionSource={tutorialSource}
+        onboardingStatus={state.onboarding.status}
         workspaceMode={workspaceMode}
         activeTab={state.activeTab}
         onSyncRoute={handleSyncTutorialRoute}
         onStepChange={handleTutorialStepChange}
         onSkipToChoice={() => setTutorialPhase('choice')}
-        onRestartTour={() => {
-          loadDemoData();
-          onChangeWorkspaceMode('elevage');
-          setActiveTab('stable');
-          setTutorialStep(0);
-          setTutorialPhase('tour');
-        }}
+        onRestartTour={startToolTour}
+        onStartToolTour={startToolTour}
+        onStartBeginnerGuide={startBeginnerGuide}
+        onExploreDemoFree={exploreDemoFree}
+        onDismissOnboarding={dismissOnboarding}
         onChooseReset={handleTutorialReset}
         onChooseKeepDemo={handleTutorialKeepDemo}
         onChooseRestoreBackup={handleTutorialRestoreBackup}

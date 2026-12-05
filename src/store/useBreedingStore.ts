@@ -49,7 +49,17 @@ export type ActiveTab =
   | 'cloning'
   | 'enclosure'
   | 'achievements'
-  | 'tree';
+  | 'tree'
+  | 'guide';
+
+export type OnboardingStatus = 'pending' | 'in_progress' | 'completed' | 'dismissed';
+export type OnboardingMode = 'none' | 'tool_tour' | 'beginner_guide';
+
+export interface OnboardingState {
+  status: OnboardingStatus;
+  mode: OnboardingMode;
+  beginnerStep: number;
+}
 
 export interface ToastMessage {
   id: number;
@@ -62,6 +72,8 @@ export interface PersistedState {
   version: number;
   activeSpecies: SpeciesId;
   activeTab: ActiveTab;
+  isDemo?: boolean;
+  onboarding: OnboardingState;
   stocks: Record<SpeciesId, SpeciesStock>;
   achievements: Record<SpeciesId, SpeciesAchievements>;
   settings: Record<SpeciesId, SpeciesSettings>;
@@ -783,6 +795,79 @@ export function applyMatingAttemptToDraft(
   return { applied: true, reoptimized: false, closedActedLine: false, changedLineIds: [] };
 }
 
+const VALID_ACTIVE_TABS: ActiveTab[] = [
+  'stable',
+  'mating',
+  'cloning',
+  'enclosure',
+  'achievements',
+  'tree',
+  'guide',
+];
+
+const VALID_ONBOARDING_STATUSES: OnboardingStatus[] = [
+  'pending',
+  'in_progress',
+  'completed',
+  'dismissed',
+];
+
+const VALID_ONBOARDING_MODES: OnboardingMode[] = [
+  'none',
+  'tool_tour',
+  'beginner_guide',
+];
+
+export function createDefaultOnboarding(
+  status: OnboardingStatus = 'pending',
+  mode: OnboardingMode = 'none',
+  beginnerStep = 0
+): OnboardingState {
+  return { status, mode, beginnerStep };
+}
+
+export function hasAnyProgressInState(
+  state: Pick<PersistedState, 'stocks' | 'achievements'>
+): boolean {
+  return SPECIES_IDS.some((id) => {
+    const hasStock = Object.values(state.stocks?.[id] ?? {}).some(
+      (sc) =>
+        (sc.fecond?.M ?? 0) +
+          (sc.fecond?.F ?? 0) +
+          (sc.fertile?.M ?? 0) +
+          (sc.fertile?.F ?? 0) +
+          (sc.sterile?.M ?? 0) +
+          (sc.sterile?.F ?? 0) >
+        0
+    );
+    if (hasStock) return true;
+    const ach = state.achievements?.[id];
+    return (
+      Object.values(ach?.captures ?? {}).some(Boolean) ||
+      Object.values(ach?.births ?? {}).some(Boolean)
+    );
+  });
+}
+
+function normalizeOnboarding(
+  raw: Partial<OnboardingState> | undefined,
+  fallbackStatus: OnboardingStatus = 'pending'
+): OnboardingState {
+  const status =
+    raw?.status && VALID_ONBOARDING_STATUSES.includes(raw.status)
+      ? raw.status
+      : fallbackStatus;
+  const mode =
+    raw?.mode && VALID_ONBOARDING_MODES.includes(raw.mode) ? raw.mode : 'none';
+  const beginnerStep =
+    typeof raw?.beginnerStep === 'number' &&
+    Number.isFinite(raw.beginnerStep) &&
+    raw.beginnerStep >= 0
+      ? Math.floor(raw.beginnerStep)
+      : 0;
+  return { status, mode, beginnerStep };
+}
+
 function createInitialState(): PersistedState {
   const defaultSettings = (): SpeciesSettings => ({
     parentLevel: 40,
@@ -804,6 +889,8 @@ function createInitialState(): PersistedState {
     version: 1,
     activeSpecies: 'dragodinde',
     activeTab: 'stable',
+    isDemo: false,
+    onboarding: createDefaultOnboarding('pending', 'none', 0),
     stocks: {
       dragodinde: {},
       muldo: {},
@@ -850,11 +937,18 @@ export function hydratePersistedState(
   const base = createInitialState();
   const { makinaPolicyBySpecies, almanaxBonusActive } =
     migrateMakinaPolicyFields(parsed);
+  const activeTab =
+    parsed.activeTab && VALID_ACTIVE_TABS.includes(parsed.activeTab)
+      ? parsed.activeTab
+      : base.activeTab;
 
   return {
     ...base,
     ...parsed,
     version: 2,
+    activeTab,
+    isDemo: Boolean(parsed.isDemo),
+    onboarding: normalizeOnboarding(parsed.onboarding, 'pending'),
     stocks: { ...base.stocks, ...(parsed.stocks ?? {}) },
     achievements: { ...base.achievements, ...(parsed.achievements ?? {}) },
     settings: {
@@ -884,55 +978,111 @@ export function resolveInitialSession(
   rawSavedJson: string | null,
   tutorialStatus: { isDone: boolean; isPending: boolean }
 ): InitialSessionResult {
-  if (!tutorialStatus.isDone && tutorialStatus.isPending) {
-    if (rawSavedJson) {
-      try {
-        const parsed = JSON.parse(rawSavedJson) as Partial<PersistedState> &
-          LegacyPersistedFields;
-        const hydrated = hydratePersistedState(parsed);
-        delete (hydrated as PersistedState & LegacyPersistedFields).makinaPolicy;
-        return {
-          initialState: hydrated,
-          startTutorial: true,
-          shouldMarkDoneOnMount: false,
-        };
-      } catch {
-        // Fall back to fresh demo data if corrupted
-      }
-    }
-    return {
-      initialState: createDemoBreedingState(),
-      startTutorial: true,
-      shouldMarkDoneOnMount: false,
-    };
-  }
-
-  if (!tutorialStatus.isDone && !tutorialStatus.isPending && !rawSavedJson) {
-    return {
-      initialState: createDemoBreedingState(),
-      startTutorial: true,
-      shouldMarkDoneOnMount: false,
-    };
-  }
-
   if (rawSavedJson) {
     try {
       const parsed = JSON.parse(rawSavedJson) as Partial<PersistedState> &
         LegacyPersistedFields;
       const hydrated = hydratePersistedState(parsed);
       delete (hydrated as PersistedState & LegacyPersistedFields).makinaPolicy;
+
+      const hasExplicitOnboarding =
+        Boolean(parsed.onboarding) &&
+        typeof parsed.onboarding === 'object' &&
+        typeof parsed.onboarding.status === 'string' &&
+        VALID_ONBOARDING_STATUSES.includes(parsed.onboarding.status);
+      const hasProgress = hasAnyProgressInState(hydrated);
+
+      if (hasExplicitOnboarding) {
+        // Gentle safety migration: if an older snapshot serialized pending without demo mode
+        // while the user already has mounts/achievements or finished the legacy tutorial, mark completed.
+        if (
+          hydrated.onboarding.status === 'pending' &&
+          (tutorialStatus.isDone || (!hydrated.isDemo && hasProgress))
+        ) {
+          hydrated.onboarding = createDefaultOnboarding('completed', 'none', 0);
+          return {
+            initialState: hydrated,
+            startTutorial: false,
+            shouldMarkDoneOnMount: !tutorialStatus.isDone,
+          };
+        }
+
+        const shouldResumeTour =
+          (hydrated.onboarding.status === 'in_progress' &&
+            hydrated.onboarding.mode === 'tool_tour') ||
+          (!tutorialStatus.isDone && tutorialStatus.isPending);
+
+        if (shouldResumeTour && hydrated.onboarding.status !== 'in_progress') {
+          hydrated.onboarding = createDefaultOnboarding(
+            'in_progress',
+            'tool_tour',
+            hydrated.onboarding.beginnerStep
+          );
+        }
+
+        return {
+          initialState: hydrated,
+          startTutorial: shouldResumeTour,
+          shouldMarkDoneOnMount: false,
+        };
+      }
+
+      // Legacy migration (no onboarding field persisted yet)
+      if (tutorialStatus.isDone || hasProgress) {
+        hydrated.onboarding = createDefaultOnboarding('completed', 'none', 0);
+        return {
+          initialState: hydrated,
+          startTutorial: false,
+          shouldMarkDoneOnMount: !tutorialStatus.isDone,
+        };
+      }
+
+      if (!tutorialStatus.isDone && tutorialStatus.isPending) {
+        hydrated.onboarding = createDefaultOnboarding('in_progress', 'tool_tour', 0);
+        hydrated.isDemo = true;
+        return {
+          initialState: hydrated,
+          startTutorial: true,
+          shouldMarkDoneOnMount: false,
+        };
+      }
+
+      hydrated.onboarding = createDefaultOnboarding('pending', 'none', 0);
       return {
         initialState: hydrated,
         startTutorial: false,
-        shouldMarkDoneOnMount: !tutorialStatus.isDone,
+        shouldMarkDoneOnMount: false,
       };
     } catch {
-      // Fall back to clean initial state
+      // Fall back to clean initial/demo state below
     }
   }
 
+  if (tutorialStatus.isDone) {
+    const empty = createInitialState();
+    empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
+    return {
+      initialState: empty,
+      startTutorial: false,
+      shouldMarkDoneOnMount: false,
+    };
+  }
+
+  if (tutorialStatus.isPending) {
+    const demo = createDemoBreedingState();
+    demo.onboarding = createDefaultOnboarding('in_progress', 'tool_tour', 0);
+    return {
+      initialState: demo,
+      startTutorial: true,
+      shouldMarkDoneOnMount: false,
+    };
+  }
+
+  // Virgin session: open onboarding choice selector on clean empty state
+  const virgin = createInitialState();
+  virgin.onboarding = createDefaultOnboarding('pending', 'none', 0);
   return {
-    initialState: createInitialState(),
+    initialState: virgin,
     startTutorial: false,
     shouldMarkDoneOnMount: false,
   };
@@ -1052,6 +1202,21 @@ export interface BreedingStoreValue {
   resetCurrentSpecies: () => void;
   initialFirstVisitTutorial: boolean;
   hasAnyUserProgress: boolean;
+  hasDemoBackup: boolean;
+  tourLaunchNonce: number;
+  guideLaunchNonce: number;
+  demoFreeLaunchNonce: number;
+  openOnboardingSelector: () => void;
+  startToolTour: () => void;
+  startBeginnerGuide: () => void;
+  exploreDemoFree: () => void;
+  dismissOnboarding: () => void;
+  completeToolTour: (
+    action: 'reset' | 'keep_demo' | 'restore_backup',
+    initialSpecies?: SpeciesId
+  ) => void;
+  exitDemoMode: (initialSpecies?: SpeciesId) => void;
+  restoreDemoBackup: () => void;
   resetAllData: (toastText?: string, initialSpecies?: SpeciesId) => void;
   loadDemoData: () => void;
   restoreStateSnapshot: (snapshot: PersistedState, toastText?: string) => void;
@@ -1078,6 +1243,11 @@ export const BreedingProvider: React.FC<{
     null
   );
   const [celebrationEvent, setCelebrationEvent] = useState<CelebrationEvent | null>(null);
+  const [hasDemoBackup, setHasDemoBackup] = useState(false);
+  const [tourLaunchNonce, setTourLaunchNonce] = useState(0);
+  const [guideLaunchNonce, setGuideLaunchNonce] = useState(0);
+  const [demoFreeLaunchNonce, setDemoFreeLaunchNonce] = useState(0);
+  const demoBackupRef = useRef<PersistedState | null>(null);
   const pendingReoptEventRef = useRef<ReoptimizeEvent | null>(null);
   const pendingCelebrationRef = useRef<Omit<CelebrationEvent, 'id'> | null>(null);
   const nextCelebrationIdRef = useRef(1);
@@ -1704,9 +1874,13 @@ export const BreedingProvider: React.FC<{
           if (typeof parsed.autoReoptimizeMating === 'boolean') {
             draft.autoReoptimizeMating = parsed.autoReoptimizeMating;
           }
+          draft.isDemo = false;
+          draft.onboarding = createDefaultOnboarding('completed', 'none', 0);
           draft.sessionLines = { dragodinde: null, muldo: null, volkorne: null };
           draft.captureSessions = { dragodinde: null, muldo: null, volkorne: null };
         });
+        demoBackupRef.current = null;
+        setHasDemoBackup(false);
         return { ok: true };
       } catch {
         return { ok: false, error: 'JSON invalide.' };
@@ -1724,32 +1898,195 @@ export const BreedingProvider: React.FC<{
 
     initialFirstVisitTutorial: initialSession.startTutorial,
 
-    hasAnyUserProgress: SPECIES_IDS.some((id) => {
-      const hasStock = Object.values(state.stocks[id] ?? {}).some(
-        (sc) =>
-          sc.fecond.M +
-            sc.fecond.F +
-            sc.fertile.M +
-            sc.fertile.F +
-            sc.sterile.M +
-            sc.sterile.F >
-          0
-      );
-      if (hasStock) return true;
-      const ach = state.achievements[id];
-      return (
-        Object.values(ach?.captures ?? {}).some(Boolean) ||
-        Object.values(ach?.births ?? {}).some(Boolean)
-      );
-    }),
+    hasAnyUserProgress: hasAnyProgressInState(state),
 
-    resetAllData: (toastText, initialSpecies = 'dragodinde') => {
+    hasDemoBackup,
+    tourLaunchNonce,
+    guideLaunchNonce,
+    demoFreeLaunchNonce,
+
+    openOnboardingSelector: () => {
+      setState((prev) => ({
+        ...prev,
+        onboarding: createDefaultOnboarding('pending', 'none', prev.onboarding.beginnerStep),
+      }));
+    },
+
+    startToolTour: () => {
+      const hasProgress = hasAnyProgressInState(state);
+      if (!state.isDemo && hasProgress && !demoBackupRef.current) {
+        demoBackupRef.current = JSON.parse(JSON.stringify(state)) as PersistedState;
+        setHasDemoBackup(true);
+      }
       pendingReoptEventRef.current = null;
       pendingCelebrationRef.current = null;
       setLastReoptimizeEvent(null);
       setCelebrationEvent(null);
       setUndoStack([]);
-      setState(createEmptyBreedingState(initialSpecies));
+      markTutorialPending();
+      const demo = createDemoBreedingState();
+      demo.onboarding = createDefaultOnboarding(
+        'in_progress',
+        'tool_tour',
+        state.onboarding.beginnerStep
+      );
+      setState(demo);
+      setTourLaunchNonce((n) => n + 1);
+    },
+
+    startBeginnerGuide: () => {
+      markTutorialDone();
+      setState((prev) => ({
+        ...prev,
+        activeTab: 'guide',
+        onboarding: createDefaultOnboarding('in_progress', 'beginner_guide', 0),
+      }));
+      setGuideLaunchNonce((n) => n + 1);
+    },
+
+    exploreDemoFree: () => {
+      const hasProgress = hasAnyProgressInState(state);
+      if (!state.isDemo && hasProgress && !demoBackupRef.current) {
+        demoBackupRef.current = JSON.parse(JSON.stringify(state)) as PersistedState;
+        setHasDemoBackup(true);
+      }
+      pendingReoptEventRef.current = null;
+      pendingCelebrationRef.current = null;
+      setLastReoptimizeEvent(null);
+      setCelebrationEvent(null);
+      setUndoStack([]);
+      markTutorialDone();
+      const demo = createDemoBreedingState();
+      demo.onboarding = createDefaultOnboarding('completed', 'none', 0);
+      setState(demo);
+      setDemoFreeLaunchNonce((n) => n + 1);
+      notifyToast('Mode démo actif — explore librement l’élevage fictif.', 'info', false);
+    },
+
+    dismissOnboarding: () => {
+      markTutorialDone();
+      if (state.isDemo) {
+        demoBackupRef.current = null;
+        setHasDemoBackup(false);
+        pendingReoptEventRef.current = null;
+        pendingCelebrationRef.current = null;
+        setLastReoptimizeEvent(null);
+        setCelebrationEvent(null);
+        setUndoStack([]);
+        const empty = createEmptyBreedingState('dragodinde');
+        empty.onboarding = createDefaultOnboarding('dismissed', 'none', 0);
+        setState(empty);
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        activeTab: 'stable',
+        onboarding: createDefaultOnboarding(
+          'dismissed',
+          'none',
+          prev.onboarding.beginnerStep
+        ),
+      }));
+    },
+
+    completeToolTour: (action, initialSpecies = 'dragodinde') => {
+      markTutorialDone();
+      pendingReoptEventRef.current = null;
+      pendingCelebrationRef.current = null;
+      setLastReoptimizeEvent(null);
+      setCelebrationEvent(null);
+      setUndoStack([]);
+
+      if (action === 'restore_backup' && demoBackupRef.current) {
+        const restored = JSON.parse(
+          JSON.stringify(demoBackupRef.current)
+        ) as PersistedState;
+        restored.isDemo = false;
+        restored.onboarding = createDefaultOnboarding(
+          'completed',
+          'none',
+          state.onboarding.beginnerStep
+        );
+        demoBackupRef.current = null;
+        setHasDemoBackup(false);
+        setState(restored);
+        notifyToast('Tes données personnelles ont été restaurées.', 'info', false);
+        return;
+      }
+
+      demoBackupRef.current = null;
+      setHasDemoBackup(false);
+
+      if (action === 'keep_demo') {
+        setState((prev) => ({
+          ...prev,
+          isDemo: true,
+          onboarding: createDefaultOnboarding(
+            'completed',
+            'none',
+            prev.onboarding.beginnerStep
+          ),
+        }));
+        notifyToast('Données fictives conservées — explore librement !', 'info', false);
+        return;
+      }
+
+      const empty = createEmptyBreedingState(initialSpecies);
+      empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
+      setState(empty);
+      notifyToast('Données démo réinitialisées — étable prête !', 'success', false);
+    },
+
+    exitDemoMode: (initialSpecies = 'dragodinde') => {
+      markTutorialDone();
+      demoBackupRef.current = null;
+      setHasDemoBackup(false);
+      pendingReoptEventRef.current = null;
+      pendingCelebrationRef.current = null;
+      setLastReoptimizeEvent(null);
+      setCelebrationEvent(null);
+      setUndoStack([]);
+      const empty = createEmptyBreedingState(initialSpecies);
+      empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
+      setState(empty);
+      notifyToast('Mode démo quitté — étable vierge prête !', 'success', false);
+    },
+
+    restoreDemoBackup: () => {
+      if (!demoBackupRef.current) return;
+      markTutorialDone();
+      pendingReoptEventRef.current = null;
+      pendingCelebrationRef.current = null;
+      setLastReoptimizeEvent(null);
+      setCelebrationEvent(null);
+      setUndoStack([]);
+      const restored = JSON.parse(
+        JSON.stringify(demoBackupRef.current)
+      ) as PersistedState;
+      restored.isDemo = false;
+      restored.onboarding = createDefaultOnboarding(
+        'completed',
+        'none',
+        state.onboarding.beginnerStep
+      );
+      demoBackupRef.current = null;
+      setHasDemoBackup(false);
+      setState(restored);
+      notifyToast('Tes données personnelles ont été restaurées.', 'info', false);
+    },
+
+    resetAllData: (toastText, initialSpecies = 'dragodinde') => {
+      markTutorialDone();
+      demoBackupRef.current = null;
+      setHasDemoBackup(false);
+      pendingReoptEventRef.current = null;
+      pendingCelebrationRef.current = null;
+      setLastReoptimizeEvent(null);
+      setCelebrationEvent(null);
+      setUndoStack([]);
+      const empty = createEmptyBreedingState(initialSpecies);
+      empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
+      setState(empty);
       if (toastText) {
         notifyToast(toastText, 'success', false);
       }
@@ -1761,16 +2098,25 @@ export const BreedingProvider: React.FC<{
       setLastReoptimizeEvent(null);
       setCelebrationEvent(null);
       setUndoStack([]);
-      setState(createDemoBreedingState());
+      setState((prev) => {
+        const demo = createDemoBreedingState();
+        demo.onboarding = prev.onboarding;
+        return demo;
+      });
     },
 
     restoreStateSnapshot: (snapshot, toastText) => {
+      markTutorialDone();
+      demoBackupRef.current = null;
+      setHasDemoBackup(false);
       pendingReoptEventRef.current = null;
       pendingCelebrationRef.current = null;
       setLastReoptimizeEvent(null);
       setCelebrationEvent(null);
       setUndoStack([]);
-      setState(JSON.parse(JSON.stringify(snapshot)) as PersistedState);
+      const restored = JSON.parse(JSON.stringify(snapshot)) as PersistedState;
+      restored.isDemo = false;
+      setState(restored);
       if (toastText) {
         notifyToast(toastText, 'info', false);
       }

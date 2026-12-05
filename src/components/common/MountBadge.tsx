@@ -1,5 +1,41 @@
-import React from 'react';
-import { MountNode, Sex } from '../../types/breeding';
+﻿import React from 'react';
+import { MountNode, Sex, SpeciesId } from '../../types/breeding';
+import { DofusAssetIcon } from './DofusAssetIcon';
+
+export function getMountAssetUrl(species: SpeciesId, nodeId: string): string {
+  return `/assets/dofus/mounts/${species}/${nodeId}.png`;
+}
+
+export const MountIcon: React.FC<{
+  node: MountNode;
+  sizeClass?: string;
+  px?: number;
+}> = ({ node, sizeClass = 'h-5 w-5', px = 20 }) => {
+  const isBicolor = node.colors.length === 2;
+  const swatchStyle: React.CSSProperties = isBicolor
+    ? {
+        background: `linear-gradient(135deg, ${node.colors[0]} 0%, ${node.colors[0]} 49%, ${node.colors[1]} 51%, ${node.colors[1]} 100%)`,
+      }
+    : {
+        backgroundColor: node.colors[0],
+      };
+
+  return (
+    <DofusAssetIcon
+      src={getMountAssetUrl(node.species, node.id)}
+      alt=""
+      size={px}
+      className={sizeClass}
+      fallback={
+        <span
+          className={`${sizeClass} inline-block shrink-0 rounded-full ring-1 ring-white/25 shadow-inner`}
+          style={swatchStyle}
+          aria-hidden="true"
+        />
+      }
+    />
+  );
+};
 
 interface MountBadgeProps {
   node: MountNode;
@@ -20,15 +56,6 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
   starred = false,
   onClick,
 }) => {
-  const isBicolor = node.colors.length === 2;
-  const swatchStyle: React.CSSProperties = isBicolor
-    ? {
-        background: `linear-gradient(135deg, ${node.colors[0]} 0%, ${node.colors[0]} 49%, ${node.colors[1]} 51%, ${node.colors[1]} 100%)`,
-      }
-    : {
-        backgroundColor: node.colors[0],
-      };
-
   const Wrapper = onClick ? 'button' : 'span';
 
   const variantClasses =
@@ -47,9 +74,10 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
       title={`${node.name} (G${node.generation}) — ${node.stats.join(' · ')}`}
       className={variantClasses}
     >
-      <span
-        className={`${compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} shrink-0 rounded-full ring-1 ring-white/25 shadow-inner`}
-        style={swatchStyle}
+      <MountIcon
+        node={node}
+        sizeClass={compact ? 'h-7 w-7' : 'h-9 w-9'}
+        px={compact ? 28 : 36}
       />
       {showGen && (
         <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-xs font-bold text-zinc-300">
@@ -76,3 +104,4 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
     </Wrapper>
   );
 };
+

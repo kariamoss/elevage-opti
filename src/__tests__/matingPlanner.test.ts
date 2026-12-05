@@ -418,6 +418,7 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
       version: 2,
       activeSpecies: 'dragodinde',
       activeTab: 'enclosure',
+      onboarding: { status: 'completed', mode: 'none', beginnerStep: 0 },
       stocks: {
         dragodinde: {
           doree: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },

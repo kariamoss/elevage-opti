@@ -3,6 +3,10 @@ import { useEffect, useRef, RefObject } from 'react';
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+export interface UseDialogFocusOptions {
+  initialFocus?: 'first' | 'container';
+}
+
 /**
  * Traps keyboard focus inside an open dialog, handles Escape dismissal,
  * and restores focus to the triggering element when the dialog closes.
@@ -10,10 +14,12 @@ const FOCUSABLE_SELECTOR =
 export function useDialogFocus(
   open: boolean,
   containerRef: RefObject<HTMLElement | null>,
-  onClose: () => void
+  onClose: () => void,
+  options?: UseDialogFocusOptions
 ) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const initialFocus = options?.initialFocus ?? 'first';
 
   useEffect(() => {
     if (!open) return;
@@ -23,6 +29,10 @@ export function useDialogFocus(
 
     const focusFirst = () => {
       if (!container) return;
+      if (initialFocus === 'container') {
+        container.focus();
+        return;
+      }
       const focusables = Array.from(
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
       ).filter((el) => el.offsetParent !== null || el === document.activeElement);
@@ -76,5 +86,5 @@ export function useDialogFocus(
         previouslyFocused.focus();
       }
     };
-  }, [open, containerRef]);
+  }, [open, containerRef, initialFocus]);
 }

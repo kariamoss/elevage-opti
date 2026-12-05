@@ -3,13 +3,15 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Compass,
   MousePointerClick,
   Play,
   RotateCcw,
   Sparkles,
+  Warehouse,
   X,
 } from 'lucide-react';
-import { ActiveTab } from '../../store/useBreedingStore';
+import { ActiveTab, OnboardingStatus } from '../../store/useBreedingStore';
 import { WorkspaceMode } from '../layout/UnifiedHeader';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
@@ -143,8 +145,8 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   },
   {
     id: 'enclos-timers',
-    title: 'Enclos & Timers + Aide',
-    body: 'Bascule ici pour suivre tes 6 enclos en direct avec calculateur d’objets d’élevage et alarmes sonores. Le bouton « Aide » en haut à droite ouvre le guide complet et permet de relancer ce tutoriel à tout moment.',
+    title: 'Enclos & Timers + Guide',
+    body: 'Bascule ici pour suivre tes 6 enclos en direct avec calculateur d’objets d’élevage et alarmes sonores. L’onglet « Guide » dans la navigation ouvre l’aide-mémoire complet et permet de relancer ce tutoriel à tout moment.',
     targetSelector: '[data-tutorial="workspace-mode-enclos"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'enclosure',
@@ -162,12 +164,17 @@ interface TutorialOverlayProps {
   phase: TutorialPhase;
   stepIndex: number;
   sessionSource: TutorialSessionSource;
+  onboardingStatus: OnboardingStatus;
   workspaceMode: WorkspaceMode;
   activeTab: ActiveTab;
   onSyncRoute: (workspace: WorkspaceMode, tab: ActiveTab) => void;
   onStepChange: (nextIndex: number) => void;
   onSkipToChoice: () => void;
   onRestartTour: () => void;
+  onStartToolTour: () => void;
+  onStartBeginnerGuide: () => void;
+  onExploreDemoFree: () => void;
+  onDismissOnboarding: () => void;
   onChooseReset: (initialSpecies?: SpeciesId) => void;
   onChooseKeepDemo: () => void;
   onChooseRestoreBackup: () => void;
@@ -182,12 +189,17 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   phase,
   stepIndex,
   sessionSource,
+  onboardingStatus,
   workspaceMode,
   activeTab,
   onSyncRoute,
   onStepChange,
   onSkipToChoice,
   onRestartTour,
+  onStartToolTour,
+  onStartBeginnerGuide,
+  onExploreDemoFree,
+  onDismissOnboarding,
   onChooseReset,
   onChooseKeepDemo,
   onChooseRestoreBackup,
@@ -203,7 +215,14 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   });
   const boxRef = useRef<HTMLDivElement>(null);
   const choicePanelRef = useRef<HTMLDivElement>(null);
+  const welcomePanelRef = useRef<HTMLDivElement>(null);
   const lastScrolledStepRef = useRef<number | null>(null);
+
+  const showWelcomeSelector = phase === 'closed' && onboardingStatus === 'pending';
+
+  useDialogFocus(showWelcomeSelector, welcomePanelRef, onDismissOnboarding, {
+    initialFocus: 'container',
+  });
 
   useDialogFocus(phase === 'choice', choicePanelRef, () => {
     // Keep choice explicit: if replay with backup, Escape can safely restore user data
@@ -439,6 +458,129 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     onStepChange,
     onSkipToChoice,
   ]);
+
+  if (showWelcomeSelector) {
+    const welcomeChoices = [
+      {
+        id: 'beginner',
+        title: "Débuter l'élevage 3.7",
+        meta: '~3 min · pas-à-pas',
+        description:
+          'Je découvre la refonte ou je pars de zéro : guide interactif en parallèle du jeu.',
+        icon: <Compass className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />,
+        onSelect: onStartBeginnerGuide,
+      },
+      {
+        id: 'tour',
+        title: "Découvrir l'outil",
+        meta: '~1 min · élevage démo',
+        description:
+          "Je connais l'élevage 3.7, fais-moi le tour rapide sur un élevage pré-rempli.",
+        icon: <Play className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />,
+        onSelect: onStartToolTour,
+      },
+      {
+        id: 'direct',
+        title: "Accéder directement à l'outil",
+        meta: 'immédiat',
+        description:
+          "J'ai déjà mes montures, j'ouvre une étable vierge pour importer ou saisir mon stock.",
+        icon: <Warehouse className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />,
+        onSelect: onDismissOnboarding,
+      },
+    ] as const;
+
+    return (
+      <div
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-welcome-title"
+      >
+        <div
+          ref={welcomePanelRef}
+          tabIndex={-1}
+          className="animate-toast-in w-full max-w-xl rounded-xl border border-white/15 bg-[#0c0d10] p-5 sm:p-6 text-[#f4f4f5] shadow-[0_20px_50px_rgba(0,0,0,0.85)] focus:outline-none space-y-5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <img
+                src="/icon-256.png"
+                alt=""
+                width={32}
+                height={32}
+                className="h-8 w-8 shrink-0 rounded-md ring-1 ring-white/10 select-none"
+              />
+              <div>
+                <h2
+                  id="onboarding-welcome-title"
+                  className="text-base font-bold leading-snug text-[#f4f4f5]"
+                >
+                  Bienvenue sur Élevage.opti
+                </h2>
+                <p className="mt-0.5 text-xs text-[#a1a1aa]">
+                  Choisis ton point de départ pour l&apos;élevage Dofus 3.7.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onDismissOnboarding}
+              aria-label="Fermer et accéder directement à l'outil"
+              className="rounded-md border border-white/10 bg-[#13151a] p-1.5 text-zinc-400 transition hover:border-white/25 hover:bg-[#27272a] hover:text-[#f4f4f5]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {welcomeChoices.map((choice) => (
+              <button
+                key={choice.id}
+                type="button"
+                onClick={choice.onSelect}
+                className="group flex w-full items-start justify-between gap-3 rounded-lg border border-white/10 bg-[#13151a] p-3.5 text-left transition hover:border-white/[0.28] hover:bg-[#27272a]"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#0c0d10]">
+                    {choice.icon}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-[#f4f4f5]">
+                        {choice.title}
+                      </span>
+                      <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-[0.6875rem] font-semibold text-zinc-300 tabular-nums">
+                        {choice.meta}
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-[#a1a1aa]">
+                      {choice.description}
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight
+                  className="mt-1 h-4 w-4 shrink-0 text-zinc-500 transition group-hover:translate-x-0.5 group-hover:text-[#f4f4f5]"
+                  aria-hidden="true"
+                />
+              </button>
+            ))}
+          </div>
+
+          <div className="border-t border-white/10 pt-3 text-center">
+            <button
+              type="button"
+              onClick={onExploreDemoFree}
+              className="text-xs text-[#a1a1aa] underline decoration-white/25 underline-offset-4 transition hover:text-[#f4f4f5]"
+            >
+              Ou explorer librement l&apos;élevage démo sans tutoriel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (phase === 'closed') return null;
 

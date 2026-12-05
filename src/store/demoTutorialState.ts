@@ -38,6 +38,12 @@ export function createEmptyBreedingState(
     version: 2,
     activeSpecies: initialSpecies,
     activeTab: 'stable',
+    isDemo: false,
+    onboarding: {
+      status: 'pending',
+      mode: 'none',
+      beginnerStep: 0,
+    },
     stocks: {
       dragodinde: {},
       muldo: {},
@@ -85,6 +91,7 @@ export function createEmptyBreedingState(
  */
 export function createDemoBreedingState(): PersistedState {
   const state = createEmptyBreedingState('muldo');
+  state.isDemo = true;
 
   state.achievements.muldo = {
     captures: {

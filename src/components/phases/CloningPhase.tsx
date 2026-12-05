@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Flame,
@@ -17,7 +17,7 @@ import {
   MountNode,
   Sex,
 } from '../../types/breeding';
-import { MountBadge } from '../common/MountBadge';
+import { MountBadge, MountIcon } from '../common/MountBadge';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
 import { stabilizeOrderByKey } from '../../utils/stabilizeOrder';
 
@@ -53,15 +53,6 @@ const MountChoiceButton: React.FC<MountChoiceButtonProps> = ({
   onClick,
   title,
 }) => {
-  const isBicolor = node.colors.length === 2;
-  const swatchStyle: React.CSSProperties = isBicolor
-    ? {
-        background: `linear-gradient(135deg, ${node.colors[0]} 0%, ${node.colors[0]} 49%, ${node.colors[1]} 51%, ${node.colors[1]} 100%)`,
-      }
-    : {
-        backgroundColor: node.colors[0],
-      };
-
   return (
     <button
       type="button"
@@ -70,10 +61,7 @@ const MountChoiceButton: React.FC<MountChoiceButtonProps> = ({
       className="inline-flex min-h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-emerald-400/35 bg-[#1a1d24] px-2.5 py-1 text-sm font-semibold text-zinc-100 transition hover:border-emerald-400/60 hover:bg-emerald-500/15 hover:text-emerald-200"
     >
       <Check className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-      <span
-        className="h-3.5 w-3.5 shrink-0 rounded-full ring-1 ring-white/25"
-        style={swatchStyle}
-      />
+      <MountIcon node={node} sizeClass="h-7 w-7" px={28} />
       <span className="truncate">{node.name}</span>
       <span
         className={`shrink-0 rounded px-1.5 font-mono text-xs font-bold ${
@@ -959,3 +947,4 @@ export const CloningPhase: React.FC = () => {
     </div>
   );
 };
+

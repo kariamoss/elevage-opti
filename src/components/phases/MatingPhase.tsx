@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   Sparkles,
@@ -64,7 +64,7 @@ export const MatingPhase: React.FC = () => {
   const ach = state.achievements[sp];
   const autoReoptimize = state.autoReoptimizeMating;
 
-  const [openFailLineId, setOpenFailLineId] = useState<string | null>(null);
+  const [failDrawerPinned, setFailDrawerPinned] = useState(false);
   const [failSearch, setFailSearch] = useState('');
   const [failShowAllAncestors, setFailShowAllAncestors] = useState(false);
   const [failReproMode, setFailReproMode] = useState(false);
@@ -77,19 +77,26 @@ export const MatingPhase: React.FC = () => {
   const [highlightedLineIds, setHighlightedLineIds] = useState<Set<string>>(() => new Set());
   const prevPlannedReadyIdsRef = useRef<Set<string>>(new Set());
 
-  const closeFailDrawer = () => {
-    setOpenFailLineId(null);
+  const resetFailDrawerState = () => {
     setFailSearch('');
     setFailShowAllAncestors(false);
     setFailReproMode(false);
     setPendingFailBabies([]);
   };
 
-  const toggleFailDrawer = (lineId: string) => {
-    if (openFailLineId === lineId) {
+  const closeFailDrawer = () => {
+    setFailDrawerPinned(false);
+    setFailSearch('');
+    setFailShowAllAncestors(false);
+    setFailReproMode(false);
+    setPendingFailBabies([]);
+  };
+
+  const toggleFailDrawer = () => {
+    if (failDrawerPinned) {
       closeFailDrawer();
     } else {
-      setOpenFailLineId(lineId);
+      setFailDrawerPinned(true);
       setFailSearch('');
       setFailShowAllAncestors(false);
       setFailReproMode(false);
@@ -226,13 +233,13 @@ export const MatingPhase: React.FC = () => {
 
   // Close failure drawer on Escape
   useEffect(() => {
-    if (!openFailLineId) return;
+    if (!failDrawerPinned) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeFailDrawer();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [openFailLineId]);
+  }, [failDrawerPinned]);
 
   // Fast keyboard shortcuts (1 = Cible M, 2 = Cible F, 3 = Echec, Up/Down = switch target row, R = Reoptimize)
   useEffect(() => {
@@ -402,7 +409,7 @@ export const MatingPhase: React.FC = () => {
     const canTargetKeyboard = canMateNow && (!isCompletedByCount || completedOpen);
     const isKeyboardTarget = activeKeyboardLine?.id === line.id;
     const isRecentlyChanged = highlightedLineIds.has(line.id);
-    const isFailOpen = openFailLineId === line.id && canMateNow;
+    const isFailOpen = failDrawerPinned && canMateNow;
     const failureOutcomes = isFailOpen
       ? getPossibleFailureOutcomes(
           sp,
@@ -430,13 +437,13 @@ export const MatingPhase: React.FC = () => {
           fallbackBaby: { nodeId, sex },
           anchor,
         });
-        closeFailDrawer();
+        resetFailDrawerState();
         return;
       }
       const next = [...pendingFailBabies, { nodeId, sex }];
       if (next.length >= 2) {
         recordMatingAttempt(line.id, 'fail', { fallbackBabies: next, anchor });
-        closeFailDrawer();
+        resetFailDrawerState();
       } else {
         setPendingFailBabies(next);
       }
@@ -662,7 +669,7 @@ export const MatingPhase: React.FC = () => {
                   aria-expanded={isFailOpen}
                   aria-label="Options avancées : bonus Reproducteur ou bébé né lors de l'échec"
                   title="Options avancées : bonus Reproducteur (+2e bébé) ou préciser le bébé né lors de l'échec"
-                  onClick={() => toggleFailDrawer(line.id)}
+                  onClick={() => toggleFailDrawer()}
                   className={`inline-flex min-h-9 sm:min-h-8 items-center gap-1 rounded-r-md border-y border-r px-2 sm:px-2.5 py-1.5 text-sm font-semibold transition ${
                     !canMateNow
                       ? 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
@@ -775,7 +782,7 @@ export const MatingPhase: React.FC = () => {
                         fallbackBabies: pendingFailBabies,
                         anchor: getMatingAnchor(line.id, e.currentTarget),
                       });
-                      closeFailDrawer();
+                      resetFailDrawerState();
                     }}
                     className="rounded border border-emerald-400/35 bg-[#1a1d24] px-3 py-1 text-xs font-bold text-emerald-200 hover:border-emerald-400/60 hover:bg-emerald-500/15"
                   >
@@ -786,7 +793,7 @@ export const MatingPhase: React.FC = () => {
                   type="button"
                   onClick={() => {
                     recordMatingAttempt(line.id, 'fail');
-                    closeFailDrawer();
+                    resetFailDrawerState();
                   }}
                   className="rounded border border-white/10 bg-[#1a1d24] px-3 py-1 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
                 >
@@ -1180,3 +1187,5 @@ export const MatingPhase: React.FC = () => {
     </div>
   );
 };
+
+

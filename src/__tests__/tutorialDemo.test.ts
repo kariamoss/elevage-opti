@@ -7,6 +7,7 @@ import {
 } from '../store/demoTutorialState';
 import {
   getEffectiveMakinaPolicy,
+  hydratePersistedState,
   resolveInitialSession,
 } from '../store/useBreedingStore';
 
@@ -52,25 +53,34 @@ describe('demoTutorialState & first-visit session resolution', () => {
     expect(usefulFertileCount).toBeGreaterThanOrEqual(2);
   });
 
-  it('starts first-visit tutorial with demo data when storage is empty and tutorial not done', () => {
+  it('starts virgin session with onboarding pending on empty storage when tutorial not done', () => {
     const res = resolveInitialSession(null, { isDone: false, isPending: false });
-    expect(res.startTutorial).toBe(true);
+    expect(res.startTutorial).toBe(false);
     expect(res.shouldMarkDoneOnMount).toBe(false);
-    expect(Object.keys(res.initialState.stocks.muldo).length).toBeGreaterThan(0);
+    expect(res.initialState.onboarding).toEqual({
+      status: 'pending',
+      mode: 'none',
+      beginnerStep: 0,
+    });
+    expect(res.initialState.isDemo).toBe(false);
+    expect(Object.keys(res.initialState.stocks.muldo)).toHaveLength(0);
   });
 
-  it('resumes pending tutorial on page refresh without resetting edits', () => {
+  it('resumes pending tool tour on page refresh without resetting edits', () => {
     const edited = createDemoBreedingState();
     edited.activeTab = 'mating';
+    edited.onboarding = { status: 'in_progress', mode: 'tool_tour', beginnerStep: 0 };
     const res = resolveInitialSession(JSON.stringify(edited), {
       isDone: false,
       isPending: true,
     });
     expect(res.startTutorial).toBe(true);
     expect(res.initialState.activeTab).toBe('mating');
+    expect(res.initialState.onboarding.status).toBe('in_progress');
+    expect(res.initialState.onboarding.mode).toBe('tool_tour');
   });
 
-  it('never overwrites existing pre-tutorial user data and marks tutorial done silently', () => {
+  it('never overwrites existing pre-tutorial user data and migrates onboarding to completed silently', () => {
     const existing = createEmptyBreedingState();
     existing.activeSpecies = 'dragodinde';
     existing.stocks.dragodinde = {
@@ -80,21 +90,62 @@ describe('demoTutorialState & first-visit session resolution', () => {
         sterile: { M: 0, F: 0 },
       },
     };
-    const res = resolveInitialSession(JSON.stringify(existing), {
+    const legacyRaw = JSON.parse(JSON.stringify(existing)) as Record<string, unknown>;
+    delete legacyRaw.onboarding;
+
+    const res = resolveInitialSession(JSON.stringify(legacyRaw), {
       isDone: false,
       isPending: false,
     });
     expect(res.startTutorial).toBe(false);
     expect(res.shouldMarkDoneOnMount).toBe(true);
+    expect(res.initialState.onboarding.status).toBe('completed');
     expect(res.initialState.activeSpecies).toBe('dragodinde');
     expect(res.initialState.stocks.dragodinde.amande.fecond.M).toBe(3);
+  });
+
+  it('migrates legacy user with at least 1 achievement and no mounts to completed onboarding', () => {
+    const existing = createEmptyBreedingState();
+    existing.achievements.muldo.captures.dore = true;
+    const legacyRaw = JSON.parse(JSON.stringify(existing)) as Record<string, unknown>;
+    delete legacyRaw.onboarding;
+
+    const res = resolveInitialSession(JSON.stringify(legacyRaw), {
+      isDone: false,
+      isPending: false,
+    });
+    expect(res.startTutorial).toBe(false);
+    expect(res.shouldMarkDoneOnMount).toBe(true);
+    expect(res.initialState.onboarding.status).toBe('completed');
   });
 
   it('respects completed tutorial flag even when storage is empty', () => {
     const res = resolveInitialSession(null, { isDone: true, isPending: false });
     expect(res.startTutorial).toBe(false);
     expect(res.shouldMarkDoneOnMount).toBe(false);
+    expect(res.initialState.onboarding.status).toBe('completed');
     expect(res.initialState.activeSpecies).toBe('dragodinde');
     expect(Object.keys(res.initialState.stocks.muldo)).toHaveLength(0);
+  });
+
+  it('preserves persisted beginner_guide onboarding and guide activeTab across refreshes', () => {
+    const saved = createEmptyBreedingState('dragodinde');
+    saved.activeTab = 'guide';
+    saved.onboarding = { status: 'in_progress', mode: 'beginner_guide', beginnerStep: 2 };
+
+    const res = resolveInitialSession(JSON.stringify(saved), {
+      isDone: true,
+      isPending: false,
+    });
+    expect(res.startTutorial).toBe(false);
+    expect(res.initialState.activeTab).toBe('guide');
+    expect(res.initialState.onboarding).toEqual({
+      status: 'in_progress',
+      mode: 'beginner_guide',
+      beginnerStep: 2,
+    });
+
+    const hydrated = hydratePersistedState({ version: 1, activeTab: 'guide' });
+    expect(hydrated.activeTab).toBe('guide');
   });
 });
