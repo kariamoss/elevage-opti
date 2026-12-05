@@ -1,0 +1,176 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, Dices, Recycle } from 'lucide-react';
+import { SPECIES_REGISTRY } from '../../../data';
+import { SpeciesId } from '../../../types/breeding';
+import { MountBadge } from '../../common/MountBadge';
+
+interface CloningSimulatorProps {
+  species: SpeciesId;
+}
+
+type Sex = 'M' | 'F';
+
+interface Outcome {
+  nodeId: string;
+  sex: Sex;
+  probability: number;
+}
+
+export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) => {
+  const g1Nodes = useMemo(
+    () => SPECIES_REGISTRY[species].nodes.filter((n) => n.generation === 1).slice(0, 3),
+    [species]
+  );
+
+  const [parentAId, setParentAId] = useState<string>(() => g1Nodes[0]?.id ?? '');
+  const [parentASex, setParentASex] = useState<Sex>('M');
+  const [parentBId, setParentBId] = useState<string>(() => g1Nodes[0]?.id ?? '');
+  const [parentBSex, setParentBSex] = useState<Sex>('M');
+  const [lastRoll, setLastRoll] = useState<{ nodeId: string; sex: Sex; count: number } | null>(null);
+
+  const nodeA = SPECIES_REGISTRY[species].byId[parentAId] ?? g1Nodes[0];
+  const nodeB = SPECIES_REGISTRY[species].byId[parentBId] ?? g1Nodes[0];
+
+  const outcomes = useMemo<Outcome[]>(() => {
+    if (!nodeA || !nodeB) return [];
+    const colors = nodeA.id === nodeB.id ? [nodeA.id] : [nodeA.id, nodeB.id];
+    const sexes: Sex[] = parentASex === parentBSex ? [parentASex] : ['M', 'F'];
+    const prob = 100 / (colors.length * sexes.length);
+    const list: Outcome[] = [];
+    for (const nodeId of colors) {
+      for (const sex of sexes) {
+        list.push({ nodeId, sex, probability: prob });
+      }
+    }
+    return list;
+  }, [nodeA, nodeB, parentASex, parentBSex]);
+
+  const rollClone = () => {
+    if (outcomes.length === 0) return;
+    const picked = outcomes[Math.floor(Math.random() * outcomes.length)];
+    setLastRoll((prev) => ({
+      nodeId: picked.nodeId,
+      sex: picked.sex,
+      count: (prev?.count ?? 0) + 1,
+    }));
+  };
+
+  if (!nodeA || !nodeB) return null;
+
+  return (
+    <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
+      <div className="space-y-1">
+        <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
+          <Recycle className="h-4 w-4 text-zinc-400" aria-hidden="true" />
+          <span>Labo de clonage 2 → 1</span>
+        </h2>
+        <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
+          Teste différentes paires de montures <strong className="text-[#f4f4f5]">Stériles</strong> de
+          même génération : plus elles se ressemblent, moins le hasard a son mot à dire.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.1fr_auto_1fr] lg:items-center">
+        {/* Sélecteurs des 2 parents */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {[
+            { label: 'Parent stérile 1', id: nodeA.id, setId: setParentAId, sex: parentASex, setSex: setParentASex },
+            { label: 'Parent stérile 2', id: nodeB.id, setId: setParentBId, sex: parentBSex, setSex: setParentBSex },
+          ].map((p) => (
+            <div key={p.label} className="space-y-2 rounded-lg border border-white/10 bg-[#0c0d10] p-3">
+              <span className="block text-[0.6875rem] font-semibold text-[#a1a1aa]">{p.label}</span>
+              <div className="flex flex-wrap gap-1">
+                {g1Nodes.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => p.setId(n.id)}
+                    className={`rounded border px-2 py-0.5 text-xs transition ${
+                      p.id === n.id
+                        ? 'border-white/35 bg-[#27272a] font-semibold text-[#f4f4f5]'
+                        : 'border-white/10 bg-[#13151a] text-zinc-400 hover:text-[#f4f4f5]'
+                    }`}
+                  >
+                    {n.name}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1.5">
+                {(['M', 'F'] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => p.setSex(s)}
+                    className={`flex-1 rounded border py-1 font-mono text-xs font-bold transition ${
+                      p.sex === s
+                        ? s === 'M'
+                          ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
+                          : 'border-pink-400/50 bg-pink-500/15 text-pink-300'
+                        : 'border-white/10 bg-[#13151a] text-zinc-400'
+                    }`}
+                  >
+                    {s === 'M' ? '♂ Mâle' : '♀ Femelle'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden justify-center lg:flex" aria-hidden="true">
+          <ArrowRight className="h-5 w-5 text-zinc-500" />
+        </div>
+
+        {/* Résultats possibles + tirage */}
+        <div className="space-y-3 rounded-lg border border-white/10 bg-[#0c0d10] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-zinc-300">
+              Issu du clonage (Non féconde)
+            </span>
+            <button
+              type="button"
+              onClick={rollClone}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-2.5 py-1 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+            >
+              <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tester</span>
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            {outcomes.map((o) => {
+              const node = SPECIES_REGISTRY[species].byId[o.nodeId];
+              if (!node) return null;
+              return (
+                <div
+                  key={`${o.nodeId}-${o.sex}`}
+                  className="flex items-center justify-between rounded border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs"
+                >
+                  <MountBadge node={node} sex={o.sex} compact />
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      o.probability === 100 ? 'text-emerald-300' : 'text-zinc-200'
+                    }`}
+                  >
+                    {o.probability}%
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {lastRoll && SPECIES_REGISTRY[species].byId[lastRoll.nodeId] && (
+            <div className="flex items-center justify-between rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs">
+              <span className="text-emerald-200">Tirage #{lastRoll.count} :</span>
+              <MountBadge
+                node={SPECIES_REGISTRY[species].byId[lastRoll.nodeId]}
+                sex={lastRoll.sex}
+                compact
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+};

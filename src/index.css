@@ -248,3 +248,86 @@ input[type='range'].dofus-slider::-moz-range-thumb {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
   cursor: grab;
 }
+
+/* === Guide interactif : micro-animations === */
+@keyframes guide-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+@keyframes guide-pop-in {
+  0% { opacity: 0; transform: scale(0.72) translateY(8px); }
+  65% { opacity: 1; transform: scale(1.06) translateY(-2px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes guide-net-throw {
+  0% { opacity: 0; transform: translate(-90px, 24px) scale(0.6) rotate(-25deg); }
+  55% { opacity: 1; transform: translate(0px, -10px) scale(1.15) rotate(8deg); }
+  100% { opacity: 1; transform: translate(0px, 0px) scale(1) rotate(0deg); }
+}
+
+@keyframes guide-flash-ring {
+  0% { opacity: 0.9; transform: scale(0.5); }
+  100% { opacity: 0; transform: scale(1.9); }
+}
+
+@keyframes guide-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+
+@keyframes guide-rise-fade {
+  0% { opacity: 0; transform: translateY(6px) scale(0.9); }
+  25% { opacity: 1; transform: translateY(-4px) scale(1); }
+  100% { opacity: 0; transform: translateY(-22px) scale(0.95); }
+}
+
+@keyframes guide-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.animate-guide-float {
+  animation: guide-float 2.8s ease-in-out infinite;
+}
+.animate-guide-pop {
+  animation: guide-pop-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-guide-net {
+  animation: guide-net-throw 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-guide-ring {
+  animation: guide-flash-ring 0.65s ease-out forwards;
+}
+.animate-guide-shake {
+  animation: guide-shake 0.38s ease-in-out;
+}
+.animate-guide-rise {
+  animation: guide-rise-fade 0.95s ease-out forwards;
+}
+.guide-liquid-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.16) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: guide-shimmer 2.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-guide-float,
+  .animate-guide-pop,
+  .animate-guide-net,
+  .animate-guide-ring,
+  .animate-guide-shake,
+  .animate-guide-rise,
+  .guide-liquid-shimmer {
+    animation: none !important;
+  }
+}
