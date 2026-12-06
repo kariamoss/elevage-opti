@@ -41,7 +41,6 @@ export interface GaugeDef {
   key: GaugeKey;
   label: string;
   shortLabel: string;
-  machine: string;
   short: string;
   color: string;
   type: GaugeType;
@@ -54,7 +53,6 @@ export const GAUGE_DEFS: GaugeDef[] = [
     key: 'serNeg',
     label: 'Sérénité −',
     shortLabel: 'Sér. −',
-    machine: 'Baffeur',
     short: 'Sér−',
     color: '#d946ef',
     type: 'ser',
@@ -64,7 +62,6 @@ export const GAUGE_DEFS: GaugeDef[] = [
     key: 'serPos',
     label: 'Sérénité +',
     shortLabel: 'Sér. +',
-    machine: 'Caresseur',
     short: 'Sér+',
     color: '#e879f9',
     type: 'ser',
@@ -74,7 +71,6 @@ export const GAUGE_DEFS: GaugeDef[] = [
     key: 'endu',
     label: 'Endurance',
     shortLabel: 'Endurance',
-    machine: 'Foudroyeur',
     short: 'Endu',
     color: '#fde047',
     type: 'stat',
@@ -84,7 +80,6 @@ export const GAUGE_DEFS: GaugeDef[] = [
     key: 'matu',
     label: 'Maturité',
     shortLabel: 'Maturité',
-    machine: 'Abreuvoir',
     short: 'Matu',
     color: '#38bdf8',
     type: 'stat',
@@ -94,7 +89,6 @@ export const GAUGE_DEFS: GaugeDef[] = [
     key: 'amour',
     label: 'Amour',
     shortLabel: 'Amour',
-    machine: 'Dragofesse',
     short: 'Amour',
     color: '#fb7185',
     type: 'stat',
@@ -104,7 +98,6 @@ export const GAUGE_DEFS: GaugeDef[] = [
     key: 'xp',
     label: 'Expérience',
     shortLabel: 'XP',
-    machine: 'Mangeoire',
     short: 'XP',
     color: '#4ade80',
     type: 'xp',

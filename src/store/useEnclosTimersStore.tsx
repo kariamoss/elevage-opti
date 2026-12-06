@@ -667,7 +667,7 @@ export const EnclosTimersProvider: React.FC<{
     },
     flipSerenityGauge: (fromKey) => {
       const other: GaugeKey = fromKey === 'serPos' ? 'serNeg' : 'serPos';
-      mutateWithUndo(`Basculé sur ${GAUGE_MAP[other].machine}`, (draft) => {
+      mutateWithUndo(`Basculé sur ${GAUGE_MAP[other].label}`, (draft) => {
         const enc = draft.enclos[draft.selectedEnclos];
         const curGs = enc.gauges[fromKey];
         enc.gauges[other].serCur = curGs.serCur;

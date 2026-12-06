@@ -263,7 +263,6 @@ export const EnclosTimersView: React.FC = () => {
             const encTimers = state.timers
               .filter((t) => t.enclosId === idx)
               .sort((a, b) => a.endAt - b.endAt);
-            const hasRunning = encTimers.some((t) => !t.done);
 
             return (
               <div
@@ -315,14 +314,6 @@ export const EnclosTimersView: React.FC = () => {
                             <span className="sr-only">{GAUGE_MAP[k].label}</span>
                           </span>
                         ))}
-                        {hasRunning && (
-                          <span
-                            className="h-2 w-2 rounded-full bg-emerald-400"
-                            title="Timer actif"
-                          >
-                            <span className="sr-only">Timer actif</span>
-                          </span>
-                        )}
                       </span>
                       {encTimers.length > 0 && (
                         <span className="font-mono text-xs text-zinc-300 tabular-nums">
@@ -484,7 +475,7 @@ export const EnclosTimersView: React.FC = () => {
                     key={g.key}
                     type="button"
                     aria-pressed={isAct}
-                    title={`${g.label} (${g.machine}) — Cliquer pour activer/désactiver`}
+                    title={`${g.label} — Cliquer pour activer/désactiver`}
                     onClick={() => toggleGauge(g.key)}
                     className={`flex flex-col items-center gap-1 rounded-md border py-2 px-1 transition ${
                       isAct
@@ -541,14 +532,22 @@ export const EnclosTimersView: React.FC = () => {
             </div>
           </div>
 
-          {/* Bouton secondaire neutre (Ambre réservé à EnclosGaugeCard) */}
+          {/* CTA principal ambre quand >= 2 jauges actives, sinon neutre (Single-CTA Amber Rule) */}
           <button
             type="button"
             disabled={currentEnclos.active.length === 0}
             onClick={startBothActiveGoalTimers}
-            className="flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-bold text-zinc-100 transition hover:border-white/30 hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-40"
+            className={`flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              currentEnclos.active.length >= 2
+                ? 'bg-[#f5b82e] text-[#0c0d10] hover:bg-[#fbbf24]'
+                : 'border border-white/15 bg-[#1a1d24] text-zinc-100 hover:border-white/30 hover:bg-[#27272a]'
+            }`}
           >
-            <Play className="h-4 w-4 fill-current text-zinc-300" />
+            <Play
+              className={`h-4 w-4 fill-current ${
+                currentEnclos.active.length >= 2 ? '' : 'text-zinc-300'
+              }`}
+            />
             Lancer les {currentEnclos.active.length} timer
             {currentEnclos.active.length > 1 ? 's' : ''} actif
             {currentEnclos.active.length > 1 ? 's' : ''}
@@ -566,7 +565,11 @@ export const EnclosTimersView: React.FC = () => {
             </div>
           ) : (
             sortGaugeKeys(currentEnclos.active).map((key) => (
-              <EnclosGaugeCard key={key} gauge={GAUGE_MAP[key]} />
+              <EnclosGaugeCard
+                key={key}
+                gauge={GAUGE_MAP[key]}
+                isPrimaryCta={currentEnclos.active.length === 1}
+              />
             ))
           )}
         </section>

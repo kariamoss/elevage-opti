@@ -31,6 +31,7 @@ import { AlarmMode } from '../../engine/enclosTimers';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { SpeciesId } from '../../types/breeding';
 import { ConfirmActionButton } from './ConfirmActionButton';
+import { DofusAssetIcon } from './DofusAssetIcon';
 import { EnclosNotifModal } from '../enclos/EnclosModals';
 
 export type SettingsTab = 'elevage' | 'enclos' | 'backup';
@@ -306,19 +307,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-white/15 bg-[#13151a] p-4 sm:p-5 text-[#f4f4f5] shadow-2xl focus:outline-none"
       >
         {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-          <div className="flex items-center gap-2">
-            <Settings className="h-4 w-4 shrink-0 text-zinc-400" />
-            <h2 id="settings-modal-title" className="text-sm font-bold text-[#f4f4f5]">
-              Réglages
-            </h2>
+        <div className="flex shrink-0 flex-col gap-2.5 border-b border-white/10 pb-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Settings className="h-4 w-4 shrink-0 text-zinc-400" />
+              <h2 id="settings-modal-title" className="text-sm font-bold text-[#f4f4f5]">
+                Réglages
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer les réglages"
+              className="rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-[#f4f4f5] sm:hidden"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
             <div
               role="tablist"
               aria-label="Catégories de réglages"
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0c0d10] p-0.5 text-xs"
+              className="grid w-full grid-cols-3 items-center gap-1 rounded-lg border border-white/10 bg-[#0c0d10] p-0.5 text-xs sm:inline-flex sm:w-auto"
             >
               {tabs.map((tab) => {
                 const isSelected = activeTab === tab.id;
@@ -331,7 +343,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     aria-selected={isSelected}
                     aria-controls={`settings-panel-${tab.id}`}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 transition ${
+                    className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1.5 transition sm:px-2.5 sm:py-1 ${
                       isSelected
                         ? 'border-white/[0.28] bg-[#27272a] font-semibold text-[#f4f4f5]'
                         : 'border-transparent font-medium text-[#a1a1aa] hover:bg-[#1a1d24] hover:text-[#f4f4f5]'
@@ -348,7 +360,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Fermer les réglages"
-              className="rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-[#f4f4f5]"
+              className="hidden rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-[#f4f4f5] sm:inline-flex"
             >
               <X className="h-4 w-4" />
             </button>
@@ -356,7 +368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="mt-3 flex-1 overflow-y-auto pr-1 space-y-3 text-xs">
+        <div className="mt-3 flex-1 overflow-y-auto pr-1 pb-3 space-y-3 text-xs">
           {activeTab === 'elevage' && (
             <div
               role="tabpanel"
@@ -563,7 +575,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* Politique Makinas */}
               <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-2.5">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
-                  <Sparkles className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <DofusAssetIcon
+                    src="/assets/dofus/optimakina.png"
+                    alt=""
+                    size={18}
+                    className="h-4.5 w-4.5"
+                    fallback={<Sparkles className="h-4 w-4 shrink-0 text-zinc-400" />}
+                  />
                   <span>Politique Makinas</span>
                 </h3>
 
@@ -727,6 +745,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       checked={state.almanaxBonusActive}
                       onChange={(e) => setAlmanaxBonusActive(e.target.checked)}
                       className="rounded accent-zinc-300"
+                    />
+                    <DofusAssetIcon
+                      src="/assets/dofus/almanax.png"
+                      alt=""
+                      size={18}
+                      className="h-4.5 w-4.5"
                     />
                     <span>
                       <strong className="font-semibold text-[#f4f4f5]">
@@ -954,7 +978,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="mt-3 flex shrink-0 items-center justify-between border-t border-white/10 pt-3">
+        <div className="flex shrink-0 items-center justify-between border-t border-white/15 pt-3">
           <span className="text-[0.6875rem] text-zinc-500">Raccourci : Échap pour fermer</span>
           <button
             type="button"

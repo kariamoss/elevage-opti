@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RATES_10S,
+  GAUGE_DEFS,
   GAUGE_MAP,
   MAX_FUEL,
   calcDrainMeta,
@@ -113,5 +114,18 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
     expect(GAUGE_MAP.endu.color).toBe('#fde047');
     expect(GAUGE_MAP.xp.color).toBe('#4ade80');
     expect(GAUGE_MAP.endu.color).not.toBe('#f5b82e');
+  });
+
+  it('uses Dofus 3.7 gauge labels without legacy pre-3.7 breeding object names', () => {
+    const legacyNames = ['Baffeur', 'Caresseur', 'Foudroyeur', 'Abreuvoir', 'Dragofesse', 'Mangeoire'];
+    for (const def of GAUGE_DEFS) {
+      expect('machine' in def).toBe(false);
+      for (const legacy of legacyNames) {
+        expect(def.label).not.toContain(legacy);
+        expect(def.shortLabel).not.toContain(legacy);
+      }
+    }
+    expect(GAUGE_MAP.serNeg.label).toBe('Sérénité −');
+    expect(GAUGE_MAP.serPos.label).toBe('Sérénité +');
   });
 });

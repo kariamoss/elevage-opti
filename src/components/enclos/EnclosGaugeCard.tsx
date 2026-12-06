@@ -2,6 +2,7 @@ import React, { useId } from 'react';
 import {
   AlertTriangle,
   Bell,
+  ChevronDown,
   Droplets,
   Heart,
   Minus,
@@ -30,7 +31,17 @@ import {
   xpForLevel,
 } from '../../engine/enclosTimers';
 import { useEnclosTimers } from '../../store/useEnclosTimersStore';
+import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { NumericDraftInput } from '../common/NumericDraftInput';
+
+export const GAUGE_UI_ASSET_BY_KEY: Record<GaugeKey, string> = {
+  serNeg: '/assets/dofus/ui-gauge-ser-neg.png',
+  serPos: '/assets/dofus/ui-gauge-ser-pos.png',
+  endu: '/assets/dofus/ui-gauge-endu.png',
+  matu: '/assets/dofus/ui-gauge-matu.png',
+  amour: '/assets/dofus/ui-gauge-amour.png',
+  xp: '/assets/dofus/ui-gauge-xp.png',
+};
 
 const FUEL_SNAPS: {
   value: number;
@@ -73,10 +84,7 @@ function sliderStyle(val: number, min: number, max: number, color: string): Reac
   } as React.CSSProperties;
 }
 
-export const GaugeIcon: React.FC<{ gaugeKey: GaugeKey; className?: string }> = ({
-  gaugeKey,
-  className = 'h-4 w-4',
-}) => {
+function renderGaugeFallbackIcon(gaugeKey: GaugeKey, className: string) {
   switch (gaugeKey) {
     case 'serNeg':
       return <Minus className={className} />;
@@ -91,9 +99,25 @@ export const GaugeIcon: React.FC<{ gaugeKey: GaugeKey; className?: string }> = (
     case 'xp':
       return <Star className={className} />;
   }
-};
+}
 
-export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
+export const GaugeIcon: React.FC<{ gaugeKey: GaugeKey; className?: string }> = ({
+  gaugeKey,
+  className = 'h-4 w-4',
+}) => (
+  <DofusAssetIcon
+    src={GAUGE_UI_ASSET_BY_KEY[gaugeKey]}
+    alt=""
+    size={18}
+    className={className}
+    fallback={renderGaugeFallbackIcon(gaugeKey, className)}
+  />
+);
+
+export const EnclosGaugeCard: React.FC<{
+  gauge: GaugeDef;
+  isPrimaryCta?: boolean;
+}> = ({ gauge, isPrimaryCta = true }) => {
   const {
     state,
     currentEnclos,
@@ -140,14 +164,21 @@ export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
           =================================================================== */}
       <div className="px-4 py-3 flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#1a1d24]">
-            <span style={{ color: textAccentColor }}>
-              <GaugeIcon gaugeKey={gauge.key} className="h-4 w-4" />
-            </span>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#1a1d24] p-1">
+            <DofusAssetIcon
+              src={GAUGE_UI_ASSET_BY_KEY[gauge.key]}
+              alt={gauge.label}
+              size={26}
+              className="h-6.5 w-6.5"
+              fallback={
+                <span style={{ color: textAccentColor }}>
+                  {renderGaugeFallbackIcon(gauge.key, 'h-4 w-4')}
+                </span>
+              }
+            />
           </div>
           <div className="min-w-0">
             <h3 className="text-base font-bold text-zinc-100 truncate">{gauge.label}</h3>
-            <div className="text-xs text-zinc-400 truncate">{gauge.machine}</div>
           </div>
         </div>
 
@@ -196,7 +227,7 @@ export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
             }`}
           >
             {calc.wrongDir
-              ? 'Inversez de machine'
+              ? 'Inversez de jauge'
               : calc.needed === 0
               ? 'Prêt'
               : !sim.ok
@@ -244,15 +275,15 @@ export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
             <span className="flex items-center gap-1.5">
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-              Pour {fmtNum(serCur)} → {fmtNum(serTarget)}, utilisez le{' '}
-              {gauge.key === 'serPos' ? 'Baffeur (−)' : 'Caresseur (+)'}.
+              Pour {fmtNum(serCur)} → {fmtNum(serTarget)}, utilisez la jauge{' '}
+              {gauge.key === 'serPos' ? 'Perte de sérénité (−)' : 'Gain de sérénité (+)'}.
             </span>
             <button
               type="button"
               onClick={() => flipSerenityGauge(gauge.key)}
-              className="rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 transition hover:bg-rose-500/20"
+              className="rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
             >
-              Passer sur {gauge.key === 'serPos' ? 'Baffeur (−)' : 'Caresseur (+)'}
+              Passer sur {gauge.key === 'serPos' ? 'Sérénité −' : 'Sérénité +'}
             </button>
           </div>
         )}
@@ -262,9 +293,13 @@ export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
             type="button"
             disabled={calc.wrongDir || calc.needed === 0 || !sim.ok}
             onClick={() => startTimer(gauge.key, 'goal')}
-            className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40"
+            className={`flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40 ${
+              isPrimaryCta
+                ? 'bg-[#f5b82e] text-[#0c0d10] hover:bg-[#fbbf24]'
+                : 'border border-white/15 bg-[#1a1d24] text-zinc-100 hover:border-white/30 hover:bg-[#27272a]'
+            }`}
           >
-            <Play className="h-4 w-4 fill-current" />
+            <Play className={`h-4 w-4 fill-current ${isPrimaryCta ? '' : 'text-zinc-300'}`} />
             Lancer timer (Objectif)
           </button>
 
@@ -302,7 +337,7 @@ export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
                     max={MAX_FUEL}
                     step={100}
                     liveCommit
-                    ariaLabel={`Carburant (${gauge.machine})`}
+                    ariaLabel={`Carburant (${gauge.label})`}
                     value={gs.fuel}
                     onCommit={(val) => updateGaugeFuel(gauge.key, val)}
                     className="w-24 rounded border border-white/10 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
@@ -693,121 +728,126 @@ export const EnclosGaugeCard: React.FC<{ gauge: GaugeDef }> = ({ gauge }) => {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded border border-white/10 bg-[#0c0d10] p-2">
-                  <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
-                    <span className="text-xs font-bold text-zinc-300">
+                <details className="group rounded border border-white/10 bg-[#0c0d10] p-2">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-1 py-0.5 text-xs select-none">
+                    <span className="font-bold text-zinc-300 group-open:text-zinc-100">
                       Paliers XP &amp; rentabilité (cliquer = cible)
                     </span>
-                    <span className="text-xs text-zinc-400">
-                      XP req. · coût / +1 %
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-400 tabular-nums">
+                      <span>Cible {xpTarget}</span>
+                      <ChevronDown className="h-3.5 w-3.5 transition-transform duration-150 group-open:rotate-180" />
                     </span>
-                  </div>
-                  <table className="w-full border-collapse text-xs tabular-nums">
-                    <thead>
-                      <tr className="border-b border-white/10 text-zinc-400">
-                        <th className="py-1 px-1 text-left font-semibold">Palier</th>
-                        <th className="py-1 px-1 text-right font-semibold">Durée / Heure</th>
-                        <th className="py-1 px-1 text-right font-semibold">Gén. ×2 / +Opti</th>
-                        <th className="py-1 px-1 text-right font-semibold">Coût (+1 %)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.06]">
-                      {xpRows.map((lvl) => {
-                        const req = Math.max(0, xpForLevel(lvl) - (calc.curTotalXp ?? 0));
-                        const rowSim = simulatePoints(gs.fuel, req, gs.mode, state.rates10s);
-                        const isTgt = lvl === xpTarget;
-                        const cRaw = targetGenChance(lvl, false);
-                        const cOpti = targetGenChance(lvl, true);
-                        const deltaPct = Math.max(0.01, (lvl - curEffLvl) * 0.3);
-                        const xpPerOnePct = req / deltaPct;
+                  </summary>
+                  <div className="mt-2 overflow-x-auto border-t border-white/10 pt-2">
+                    <table className="w-full border-collapse text-xs tabular-nums">
+                      <thead>
+                        <tr className="border-b border-white/10 text-zinc-400">
+                          <th className="py-1 px-1 text-left font-semibold">Palier</th>
+                          <th className="py-1 px-1 text-right font-semibold">Durée / Heure</th>
+                          <th className="py-1 px-1 text-right font-semibold">Gén. ×2 / +Opti</th>
+                          <th className="hidden sm:table-cell py-1 px-1 text-right font-semibold">
+                            Coût (+1 %)
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.06]">
+                        {xpRows.map((lvl) => {
+                          const req = Math.max(0, xpForLevel(lvl) - (calc.curTotalXp ?? 0));
+                          const rowSim = simulatePoints(gs.fuel, req, gs.mode, state.rates10s);
+                          const isTgt = lvl === xpTarget;
+                          const cRaw = targetGenChance(lvl, false);
+                          const cOpti = targetGenChance(lvl, true);
+                          const deltaPct = Math.max(0.01, (lvl - curEffLvl) * 0.3);
+                          const xpPerOnePct = req / deltaPct;
 
-                        const costCls =
-                          xpPerOnePct >= 12000
-                            ? 'text-rose-400 font-bold'
-                            : xpPerOnePct >= 8000
-                            ? 'text-amber-300 font-bold'
-                            : xpPerOnePct >= 4000
-                            ? 'text-sky-300 font-semibold'
-                            : 'text-emerald-400 font-semibold';
+                          const costCls =
+                            xpPerOnePct >= 12000
+                              ? 'text-rose-400 font-bold'
+                              : xpPerOnePct >= 8000
+                              ? 'text-amber-300 font-bold'
+                              : xpPerOnePct >= 4000
+                              ? 'text-sky-300 font-semibold'
+                              : 'text-emerald-400 font-semibold';
 
-                        const meta = XP_MILESTONE_META[lvl];
+                          const meta = XP_MILESTONE_META[lvl];
 
-                        return (
-                          <tr
-                            key={lvl}
-                            className={`transition ${
-                              isTgt ? 'bg-[#27272a]' : 'hover:bg-white/[0.04]'
-                            }`}
-                          >
-                            <td className="py-1 px-1 whitespace-nowrap font-mono">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (lvl > xpLevel && lvl <= 200) updateXp('xpTarget', lvl);
-                                }}
-                                disabled={lvl <= xpLevel || lvl > 200}
-                                aria-label={`Définir le palier cible niveau ${lvl}`}
-                                className={`inline-flex items-center text-left hover:underline focus:underline focus:outline-none disabled:cursor-default disabled:no-underline ${
-                                  isTgt ? 'font-bold text-white' : 'font-semibold text-zinc-200'
-                                }`}
-                              >
-                                {lvl}
-                                {meta && (
-                                  <span
-                                    className={`ml-1 rounded border px-1 py-0.5 text-[0.6875rem] leading-none font-bold ${meta.cls}`}
-                                  >
-                                    {meta.tag}
+                          return (
+                            <tr
+                              key={lvl}
+                              className={`transition ${
+                                isTgt ? 'bg-[#27272a]' : 'hover:bg-white/[0.04]'
+                              }`}
+                            >
+                              <td className="py-1 px-1 whitespace-nowrap font-mono">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (lvl > xpLevel && lvl <= 200) updateXp('xpTarget', lvl);
+                                  }}
+                                  disabled={lvl <= xpLevel || lvl > 200}
+                                  aria-label={`Définir le palier cible niveau ${lvl}`}
+                                  className={`inline-flex items-center text-left hover:underline focus:underline focus:outline-none disabled:cursor-default disabled:no-underline ${
+                                    isTgt ? 'font-bold text-white' : 'font-semibold text-zinc-200'
+                                  }`}
+                                >
+                                  {lvl}
+                                  {meta && (
+                                    <span
+                                      className={`ml-1 rounded border px-1 py-0.5 text-[0.6875rem] leading-none font-bold ${meta.cls}`}
+                                    >
+                                      {meta.tag}
+                                    </span>
+                                  )}
+                                </button>
+                              </td>
+                              <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                                {rowSim.ok ? (
+                                  <span>
+                                    <strong className="text-zinc-100">
+                                      {fmtDurationCompact(rowSim.totalSec)}
+                                    </strong>
+                                    <span className="text-zinc-400"> · </span>
+                                    <span className="font-semibold text-zinc-300">
+                                      {fmtEta(rowSim.totalSec, true)}
+                                    </span>
                                   </span>
+                                ) : (
+                                  <span className="font-bold text-rose-400">Panne</span>
                                 )}
-                              </button>
-                            </td>
-                            <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
-                              {rowSim.ok ? (
-                                <span>
-                                  <strong className="text-zinc-100">
-                                    {fmtDurationCompact(rowSim.totalSec)}
-                                  </strong>
-                                  <span className="text-zinc-400"> · </span>
-                                  <span className="font-semibold text-zinc-300">
-                                    {fmtEta(rowSim.totalSec, true)}
-                                  </span>
+                              </td>
+                              <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                                <span
+                                  className={
+                                    cRaw >= 80 ? 'font-bold text-zinc-100' : 'text-zinc-300'
+                                  }
+                                >
+                                  {fmtPct(cRaw)}
                                 </span>
-                              ) : (
-                                <span className="font-bold text-rose-400">Panne</span>
-                              )}
-                            </td>
-                            <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
-                              <span
-                                className={
-                                  cRaw >= 80 ? 'font-bold text-zinc-100' : 'text-zinc-300'
-                                }
-                              >
-                                {fmtPct(cRaw)}
-                              </span>
-                              <span className="text-zinc-400"> / </span>
-                              <span
-                                className={
-                                  cOpti >= 100
-                                    ? 'font-bold text-emerald-400'
-                                    : cOpti >= 80
-                                    ? 'font-bold text-zinc-100'
-                                    : 'text-zinc-300'
-                                }
-                              >
-                                {fmtPct(cOpti)}
-                              </span>
-                            </td>
-                            <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
-                              <span className="text-zinc-400">+{fmtCompactXp(req)}</span>
-                              <span className="text-zinc-400"> · </span>
-                              <span className={costCls}>{fmtCompactXp(xpPerOnePct)}</span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                                <span className="text-zinc-400"> / </span>
+                                <span
+                                  className={
+                                    cOpti >= 100
+                                      ? 'font-bold text-emerald-400'
+                                      : cOpti >= 80
+                                      ? 'font-bold text-zinc-100'
+                                      : 'text-zinc-300'
+                                  }
+                                >
+                                  {fmtPct(cOpti)}
+                                </span>
+                              </td>
+                              <td className="hidden sm:table-cell py-1 px-1 text-right font-mono whitespace-nowrap">
+                                <span className="text-zinc-400">+{fmtCompactXp(req)}</span>
+                                <span className="text-zinc-400"> · </span>
+                                <span className={costCls}>{fmtCompactXp(xpPerOnePct)}</span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
               </div>
             )}
           </div>
