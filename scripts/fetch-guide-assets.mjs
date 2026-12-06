@@ -152,6 +152,46 @@ const ITEM_TASKS = [
     file: 'geneton.png',
     queries: ['Généton'],
   },
+  {
+    file: 'ressource-dragodinde.png',
+    queries: ['Neurone de dragodinde'],
+  },
+  {
+    file: 'ressource-muldo.png',
+    queries: ['Ambre de muldo'],
+  },
+  {
+    file: 'ressource-volkorne.png',
+    queries: ['Corne de volkorne'],
+  },
+  {
+    file: 'almanax.png',
+    queries: ['Dolmanax'],
+  },
+  {
+    file: 'gauge-ser-neg.png',
+    queries: ['Extrait de perte de Sérénité'],
+  },
+  {
+    file: 'gauge-ser-pos.png',
+    queries: ['Extrait de gain de Sérénité'],
+  },
+  {
+    file: 'gauge-endu.png',
+    queries: ["Extrait d'Endurance"],
+  },
+  {
+    file: 'gauge-matu.png',
+    queries: ['Extrait de Maturité'],
+  },
+  {
+    file: 'gauge-amour.png',
+    queries: ["Extrait d'Amour"],
+  },
+  {
+    file: 'gauge-xp.png',
+    queries: ["Extrait d'Expérience de monture"],
+  },
 ];
 
 const MOUNT_TASKS = [

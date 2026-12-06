@@ -1,6 +1,7 @@
 ﻿import React from 'react';
 import { MountNode, Sex, SpeciesId } from '../../types/breeding';
 import { DofusAssetIcon } from './DofusAssetIcon';
+import { SexIcon } from './SexIcon';
 
 export function getMountAssetUrl(species: SpeciesId, nodeId: string): string {
   return `/assets/dofus/mounts/${species}/${nodeId}.png`;
@@ -87,13 +88,14 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
       <span className="truncate">{node.name}</span>
       {sex && (
         <span
-          className={`ml-0.5 rounded px-1.5 py-0.5 text-xs font-bold leading-none ${
+          aria-label={sex === 'M' ? 'Mâle' : 'Femelle'}
+          className={`ml-0.5 inline-flex items-center justify-center rounded px-1.5 py-0.5 leading-none ${
             sex === 'M'
               ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/40'
               : 'bg-pink-500/20 text-pink-300 ring-1 ring-pink-400/40'
           }`}
         >
-          {sex === 'M' ? '♂' : '♀'}
+          <SexIcon sex={sex} className="h-3.5 w-3.5" />
         </span>
       )}
       {starred && (
