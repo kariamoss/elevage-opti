@@ -11,7 +11,7 @@ import {
   Warehouse,
   X,
 } from 'lucide-react';
-import { ActiveTab, OnboardingStatus } from '../../store/useBreedingStore';
+import { ActiveTab, OnboardingStatus, StableSubTab } from '../../store/useBreedingStore';
 import { WorkspaceMode } from '../layout/UnifiedHeader';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
@@ -30,6 +30,7 @@ interface TutorialStepDef {
   mobileTargetSelector?: string;
   requiredWorkspace: WorkspaceMode;
   requiredTab: ActiveTab;
+  requiredStableSubTab?: StableSubTab;
   advanceOnClickTarget?: boolean;
 }
 
@@ -41,37 +42,69 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     targetSelector: '[data-tutorial="species-switcher"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
+    requiredStableSubTab: 'fecond',
   },
   {
     id: 'stable-inventory',
     title: '1. Étable — Statuts & ajout des montures',
-    body: 'Ces onglets reprennent les statuts de ton étable en jeu : Fécondes (prêtes), Non fécondes (enclos) et Stériles (à trier). Ajuste ensuite tes montures ♂ et ♀ sur chaque carte avec − / + ou en tapant le nombre.',
+    body: 'Ces sous-onglets reprennent les statuts de ton étable en jeu : Fécondes (prêtes), Non fécondes (enclos) et Stériles (à trier). Ajuste ensuite tes montures ♂ et ♀ sur chaque carte avec − / + ou en tapant le nombre.',
     targetSelector: '[data-tutorial="stable-inventory-section"]',
     mobileTargetSelector: '[data-tutorial="stable-status-tabs"], [data-tutorial="stable-first-card"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
+    requiredStableSubTab: 'fecond',
   },
   {
     id: 'stable-import',
-    title: 'Importer via screenshot',
+    title: '1. Étable — Importer via screenshot',
     body: 'Pour éviter de tout saisir à la main, « Importer » donne un prompt à copier : envoie-le avec des screenshots de ton étable à une IA (ChatGPT, Gemini…), puis colle sa réponse ici pour charger toutes tes montures d’un coup.',
     targetSelector: '[data-tutorial="stable-import-btn"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
+    requiredStableSubTab: 'fecond',
+  },
+  {
+    id: 'stable-captures',
+    title: '1. Étable — Captures G1 conseillées',
+    body: 'Le 1er sous-onglet « Captures G1 » liste les montures sauvages G1 qui te manquent selon ton stock. Les badges « Urgent », « Relais G2+ » et « À terme » t’indiquent lesquelles capturer en priorité.',
+    targetSelector: '[data-tutorial="stable-captures-tab"], [data-tutorial="stable-captures-first"]',
+    mobileTargetSelector: '[data-tutorial="stable-captures-tab"], [data-tutorial="stable-captures-first"]',
+    requiredWorkspace: 'elevage',
+    requiredTab: 'stable',
+    requiredStableSubTab: 'captures',
   },
   {
     id: 'stable-plan',
-    title: 'Calculer les croisements',
-    body: 'Clique sur « Plan d’accouplement » pour obtenir la liste des couples à accoupler selon ton stock.',
-    actionHint: 'Clique sur « Plan d’accouplement » pour continuer',
+    title: '1. Étable — Lancer la suite du cycle',
+    body: 'Quand tu as des Non fécondes en attente, ce bouton t’envoie directement vers « 2. Enclos ». Dès qu’un couple Fécond est prêt, il devient « Plan d’accouplement » vers « 3. Accoupler ».',
     targetSelector: '[data-tutorial="stable-go-mating"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
+    requiredStableSubTab: 'fecond',
+  },
+  {
+    id: 'enclosure-promote',
+    title: '2. Enclos — Relancer tes Non fécondes',
+    body: 'Cet onglet liste uniquement les montures Non fécondes encore utiles pour la suite de ton élevage. Dès qu’elles deviennent fécondes en jeu, passe-les en Fécondes d’un clic.',
+    optimizationNote: 'Les montures non fécondes dont tu n’as plus besoin sont envoyées dans « À détruire / extraire » en phase 4 : tu ne gaspilles aucune place d’enclos.',
+    targetSelector: '[data-tutorial="enclosure-promote-section"]',
+    mobileTargetSelector: '[data-tutorial="enclosure-promote-header"], [data-tutorial="enclosure-promote-first-card"]',
+    requiredWorkspace: 'elevage',
+    requiredTab: 'enclosure',
+  },
+  {
+    id: 'enclosure-mating',
+    title: 'Passer aux accouplements',
+    body: 'Clique sur « Passer en Fécondes » pour valider tes montures montées en enclos et ouvrir automatiquement « 3. Accoupler ».',
+    actionHint: 'Clique sur « Passer en Fécondes » pour continuer',
+    targetSelector: '[data-tutorial="enclosure-promote-btn"]',
+    requiredWorkspace: 'elevage',
+    requiredTab: 'enclosure',
     advanceOnClickTarget: true,
   },
   {
     id: 'mating-group',
-    title: '2. Accoupler — Les meilleurs couples',
+    title: '3. Accoupler — Les meilleurs couples',
     body: 'Les croisements sont classés par génération visée (ici Cible G3). Indique le résultat obtenu en jeu (+1 ♂, +1 ♀ ou +1 Échec) pour garder ton stock et tes succès à jour automatiquement.',
     optimizationNote: 'L’appli choisit automatiquement les paires qui débloquent un maximum de succès manquants en un minimum de cycles.',
     targetSelector: '[data-tutorial="mating-first-group"]',
@@ -82,7 +115,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'mating-cloning',
     title: 'Passer au tri des stériles',
-    body: 'Clique sur « Trier & Cloner » pour voir quelles montures stériles détruire et lesquelles cloner.',
+    body: 'Clique sur « Trier & Cloner » pour ouvrir « 4. Cloner » et voir quelles montures stériles détruire et lesquelles cloner.',
     actionHint: 'Clique sur « Trier & Cloner » pour continuer',
     targetSelector: '[data-tutorial="mating-go-cloning"]',
     requiredWorkspace: 'elevage',
@@ -91,7 +124,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   },
   {
     id: 'cloning-destroy',
-    title: '3. Cloner — À détruire / extraire (rouge)',
+    title: '4. Cloner — À détruire / extraire (rouge)',
     body: 'Une fois accouplées, tes montures deviennent stériles. Retire d’abord celles en rouge qui ne servent plus à aucun croisement pour récupérer leurs ressources.',
     targetSelector: '[data-tutorial="cloning-first-gen-destroy"]',
     mobileTargetSelector: '[data-tutorial="cloning-first-gen-header"], [data-tutorial="cloning-first-gen-destroy"]',
@@ -100,40 +133,12 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   },
   {
     id: 'cloning-pairs',
-    title: '3. Cloner — Paires à cloner (vert)',
-    body: 'Ensuite, clone deux stériles utiles en jeu pour obtenir une monture non féconde, puis clique sur celle obtenue.',
+    title: '4. Cloner — Paires à cloner (vert)',
+    body: 'Ensuite, clone deux stériles utiles en jeu pour obtenir une monture Non féconde, puis clique sur celle obtenue. Elle repartira ensuite en « 2. Enclos ».',
     optimizationNote: 'L’appli repère quelles montures détruire sans risque, lesquelles cloner et lesquelles garder de côté pour le prochain cycle.',
     targetSelector: '[data-tutorial="cloning-first-gen-pairs"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'cloning',
-  },
-  {
-    id: 'cloning-enclosure',
-    title: 'Passer aux enclos & captures',
-    body: 'Clique sur « Enclos & Captures » pour passer tes montures non fécondes utiles en fécondes et voir les G1 à capturer.',
-    actionHint: 'Clique sur « Enclos & Captures » pour continuer',
-    targetSelector: '[data-tutorial="cloning-go-enclosure"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'cloning',
-    advanceOnClickTarget: true,
-  },
-  {
-    id: 'enclosure-promote',
-    title: '4. Enclos — Relancer tes Non fécondes',
-    body: 'Cette zone liste uniquement les montures Non fécondes encore utiles pour la suite de ton élevage. Dès qu’elles deviennent fécondes en jeu, passe-les en Fécondes d’un clic pour lancer le cycle suivant.',
-    optimizationNote: 'Les montures non fécondes dont tu n’as plus besoin sont envoyées dans « À détruire / extraire » sur l’écran précédent : tu ne gaspilles aucune place d’enclos.',
-    targetSelector: '[data-tutorial="enclosure-promote-section"]',
-    mobileTargetSelector: '[data-tutorial="enclosure-promote-header"], [data-tutorial="enclosure-promote-first-card"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'enclosure',
-  },
-  {
-    id: 'enclosure-captures',
-    title: 'Captures G1 conseillées',
-    body: 'Juste dessous, l’appli indique les montures sauvages G1 qui te manquent selon ton stock. Les niveaux « Urgent », « Relais G2+ » et « À terme » te montrent lesquelles capturer en priorité pour ne pas bloquer tes prochains couples.',
-    targetSelector: '[data-tutorial="enclosure-captures-first"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'enclosure',
   },
   {
     id: 'achievements-tree',
@@ -141,7 +146,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     body: 'Dans « Succès », suis ta progression G1–G10 et cible une monture précise pour orienter tout le plan vers elle. Dans « Arbre », consulte les recettes parents et les descendants de n’importe quelle lignée.',
     targetSelector: '[data-tutorial="nav-achievements"], [data-tutorial="nav-tree"]',
     requiredWorkspace: 'elevage',
-    requiredTab: 'enclosure',
+    requiredTab: 'cloning',
   },
   {
     id: 'enclos-timers',
@@ -149,7 +154,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     body: 'Bascule ici pour suivre tes 6 enclos en direct avec calculateur d’objets d’élevage et alarmes sonores. L’onglet « Guide » dans la navigation ouvre l’aide-mémoire complet et permet de relancer ce tutoriel à tout moment.',
     targetSelector: '[data-tutorial="workspace-mode-enclos"]',
     requiredWorkspace: 'elevage',
-    requiredTab: 'enclosure',
+    requiredTab: 'cloning',
   },
 ];
 
@@ -167,7 +172,8 @@ interface TutorialOverlayProps {
   onboardingStatus: OnboardingStatus;
   workspaceMode: WorkspaceMode;
   activeTab: ActiveTab;
-  onSyncRoute: (workspace: WorkspaceMode, tab: ActiveTab) => void;
+  stableSubTab?: StableSubTab;
+  onSyncRoute: (workspace: WorkspaceMode, tab: ActiveTab, stableSubTab?: StableSubTab) => void;
   onStepChange: (nextIndex: number) => void;
   onSkipToChoice: () => void;
   onRestartTour: () => void;
@@ -192,6 +198,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   onboardingStatus,
   workspaceMode,
   activeTab,
+  stableSubTab,
   onSyncRoute,
   onStepChange,
   onSkipToChoice,
@@ -207,6 +214,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   const step = TUTORIAL_STEPS[stepIndex] ?? TUTORIAL_STEPS[0];
   const maskId = useId();
   const [targetRect, setTargetRect] = useState<SpotlightRect | null>(null);
+  const [targetInteractive, setTargetInteractive] = useState(false);
   const [navTabRect, setNavTabRect] = useState<SpotlightRect | null>(null);
   const [resetSpecies, setResetSpecies] = useState<SpeciesId>('dragodinde');
   const [boxSize, setBoxSize] = useState<{ width: number; height: number }>({
@@ -231,24 +239,33 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     }
   });
 
-  // Ensure the active step's workspace & tab are shown
+  // Ensure the active step's workspace, tab & stable sub-tab are shown
   useEffect(() => {
     if (phase !== 'tour') return;
-    if (workspaceMode !== step.requiredWorkspace || activeTab !== step.requiredTab) {
-      onSyncRoute(step.requiredWorkspace, step.requiredTab);
+    const expectedSubTab =
+      step.requiredTab === 'stable' ? step.requiredStableSubTab ?? 'fecond' : undefined;
+    if (
+      workspaceMode !== step.requiredWorkspace ||
+      activeTab !== step.requiredTab ||
+      (expectedSubTab && stableSubTab !== expectedSubTab)
+    ) {
+      onSyncRoute(step.requiredWorkspace, step.requiredTab, expectedSubTab);
     }
   }, [
     phase,
     step.requiredWorkspace,
     step.requiredTab,
+    step.requiredStableSubTab,
     workspaceMode,
     activeTab,
+    stableSubTab,
     onSyncRoute,
   ]);
 
   const measureTarget = useCallback(() => {
     if (phase !== 'tour') {
       setTargetRect(null);
+      setTargetInteractive(false);
       setNavTabRect(null);
       return;
     }
@@ -298,8 +315,14 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
 
     if (visibleRects.length === 0) {
       setTargetRect(null);
+      setTargetInteractive(false);
       return;
     }
+
+    const hasEnabledTarget = visibleRects.some(
+      ({ el }) => !el.matches(':disabled') && el.getAttribute('aria-disabled') !== 'true'
+    );
+    setTargetInteractive(hasEnabledTarget);
 
     const unionLeft = Math.min(...visibleRects.map(({ rect }) => rect.left));
     const unionTop = Math.min(...visibleRects.map(({ rect }) => rect.top));
@@ -357,7 +380,12 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
 
     const observer = new MutationObserver(() => measureTarget());
     const rootEl = document.getElementById('root') ?? document.body;
-    observer.observe(rootEl, { childList: true, subtree: true, attributes: false });
+    observer.observe(rootEl, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled', 'aria-disabled'],
+    });
 
     return () => {
       window.cancelAnimationFrame(raf1);
@@ -424,7 +452,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   // Keyboard navigation during the tour: Escape exits to choice, Left/Right moves between steps
   useEffect(() => {
     if (phase !== 'tour') return;
-    const isNextLocked = Boolean(step.advanceOnClickTarget && targetRect);
+    const isNextLocked = Boolean(step.advanceOnClickTarget && targetRect && targetInteractive);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -454,6 +482,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     phase,
     step.advanceOnClickTarget,
     targetRect,
+    targetInteractive,
     stepIndex,
     onStepChange,
     onSkipToChoice,
@@ -464,18 +493,18 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
       {
         id: 'beginner',
         title: "Débuter l'élevage 3.7",
-        meta: '~3 min · pas-à-pas',
+        meta: 'Guide + checklist',
         description:
-          'Je découvre la refonte ou je pars de zéro : guide interactif en parallèle du jeu.',
+          'Je découvre la refonte ou je pars de zéro : bases interactives en 3 chapitres, puis visite guidée ou checklist en parallèle du jeu.',
         icon: <Compass className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />,
         onSelect: onStartBeginnerGuide,
       },
       {
         id: 'tour',
         title: "Découvrir l'outil",
-        meta: '~1 min · élevage démo',
+        meta: '~1 min · visite guidée',
         description:
-          "Je connais l'élevage 3.7, fais-moi le tour rapide sur un élevage pré-rempli.",
+          "Je connais l'élevage 3.7, guide-moi clic par clic sur un élevage démo pré-rempli.",
         icon: <Play className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />,
         onSelect: onStartToolTour,
       },
@@ -736,6 +765,8 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     const targetBottom = targetRect.top + targetRect.height;
     const spaceBelow = vh - targetBottom - VIEWPORT_MARGIN;
     const spaceAbove = targetRect.top - VIEWPORT_MARGIN;
+    const spaceRight = vw - targetRight - VIEWPORT_MARGIN;
+    const spaceLeft = targetRect.left - VIEWPORT_MARGIN;
 
     // Align horizontally near the highlighted button/zone while keeping within viewport
     const idealLeft = Math.min(
@@ -743,38 +774,39 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
       vw - cardW - VIEWPORT_MARGIN
     );
 
-    if (spaceBelow >= cardH + gap) {
+    if (vw >= 640 && targetRect.left > vw * 0.55 && spaceLeft >= cardW + gap) {
+      boxLeft = targetRect.left - cardW - gap;
+      boxTop = Math.min(
+        Math.max(VIEWPORT_MARGIN, targetRect.top),
+        vh - cardH - VIEWPORT_MARGIN
+      );
+    } else if (spaceBelow >= cardH + gap) {
       boxTop = targetBottom + gap;
       boxLeft = idealLeft;
     } else if (spaceAbove >= cardH + gap) {
       boxTop = targetRect.top - cardH - gap;
       boxLeft = idealLeft;
+    } else if (spaceRight >= cardW + gap) {
+      boxLeft = targetRight + gap;
+      boxTop = Math.min(
+        Math.max(VIEWPORT_MARGIN, targetRect.top),
+        vh - cardH - VIEWPORT_MARGIN
+      );
+    } else if (spaceLeft >= cardW + gap) {
+      boxLeft = targetRect.left - cardW - gap;
+      boxTop = Math.min(
+        Math.max(VIEWPORT_MARGIN, targetRect.top),
+        vh - cardH - VIEWPORT_MARGIN
+      );
     } else {
-      // Fallback: place cleanly without overlapping horizontal center if tall section
-      const spaceRight = vw - targetRight - VIEWPORT_MARGIN;
-      const spaceLeft = targetRect.left - VIEWPORT_MARGIN;
-      if (spaceRight >= cardW + gap) {
-        boxLeft = targetRight + gap;
-        boxTop = Math.min(
-          Math.max(VIEWPORT_MARGIN, targetRect.top),
-          vh - cardH - VIEWPORT_MARGIN
-        );
-      } else if (spaceLeft >= cardW + gap) {
-        boxLeft = targetRect.left - cardW - gap;
-        boxTop = Math.min(
-          Math.max(VIEWPORT_MARGIN, targetRect.top),
-          vh - cardH - VIEWPORT_MARGIN
-        );
-      } else {
-        boxTop = Math.max(VIEWPORT_MARGIN, vh - cardH - VIEWPORT_MARGIN);
-        boxLeft = idealLeft;
-      }
+      boxTop = Math.max(VIEWPORT_MARGIN, vh - cardH - VIEWPORT_MARGIN);
+      boxLeft = idealLeft;
     }
   }
 
   const isFirstStep = stepIndex === 0;
   const isLastStep = stepIndex === TUTORIAL_STEPS.length - 1;
-  const isNextLocked = Boolean(step.advanceOnClickTarget && targetRect);
+  const isNextLocked = Boolean(step.advanceOnClickTarget && targetRect && targetInteractive);
 
   return (
     <>

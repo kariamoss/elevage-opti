@@ -3,7 +3,9 @@ import { CheckCircle2, AlertCircle, Info, Undo2, X, Bell, RotateCcw, Play } from
 import { UnifiedHeader, WorkspaceMode } from './components/layout/UnifiedHeader';
 import { SettingsModal } from './components/common/SettingsModal';
 import { ConfettiOverlay } from './components/common/ConfettiOverlay';
+import { BeginnerCompanionBar } from './components/common/BeginnerCompanionBar';
 import {
+  TUTORIAL_STEPS,
   TutorialOverlay,
   TutorialPhase,
   TutorialSessionSource,
@@ -19,6 +21,7 @@ import { EnclosTimersView } from './components/enclos/EnclosTimersView';
 import {
   ActiveTab,
   BreedingProvider,
+  StableSubTab,
   useBreedingStore,
 } from './store/useBreedingStore';
 import { SpeciesId } from './types/breeding';
@@ -57,6 +60,8 @@ const MainShell: React.FC<{
     demoFreeLaunchNonce,
     setActiveSpecies,
     setActiveTab,
+    stableSubTab,
+    setStableSubTab,
     startToolTour,
     startBeginnerGuide,
     exploreDemoFree,
@@ -115,15 +120,25 @@ const MainShell: React.FC<{
   }, [startToolTour]);
 
   const handleSyncTutorialRoute = useCallback(
-    (workspace: WorkspaceMode, tab: ActiveTab) => {
+    (workspace: WorkspaceMode, tab: ActiveTab, nextStableSubTab?: StableSubTab) => {
       if (workspaceMode !== workspace) {
         onChangeWorkspaceMode(workspace);
       }
       if (state.activeTab !== tab) {
         setActiveTab(tab);
       }
+      if (tab === 'stable' && nextStableSubTab && stableSubTab !== nextStableSubTab) {
+        setStableSubTab(nextStableSubTab);
+      }
     },
-    [workspaceMode, onChangeWorkspaceMode, state.activeTab, setActiveTab]
+    [
+      workspaceMode,
+      onChangeWorkspaceMode,
+      state.activeTab,
+      setActiveTab,
+      stableSubTab,
+      setStableSubTab,
+    ]
   );
 
   const handleTutorialStepChange = useCallback(
@@ -178,6 +193,12 @@ const MainShell: React.FC<{
         }
       : null;
 
+  const isBeginnerChecklistActive =
+    state.onboarding.mode === 'beginner_guide' &&
+    state.onboarding.status === 'in_progress' &&
+    !state.isDemo &&
+    tutorialPhase === 'closed';
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0c0d10] text-zinc-100">
       <UnifiedHeader
@@ -187,6 +208,14 @@ const MainShell: React.FC<{
       />
 
       <main className="mx-auto w-full max-w-[2080px] flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-5">
+        {isBeginnerChecklistActive &&
+          !(workspaceMode === 'elevage' && state.activeTab === 'guide') && (
+            <BeginnerCompanionBar
+              workspaceMode={workspaceMode}
+              onChangeWorkspaceMode={onChangeWorkspaceMode}
+            />
+          )}
+
         {state.isDemo &&
           tutorialPhase === 'closed' &&
           state.onboarding.status !== 'pending' && (
@@ -242,13 +271,24 @@ const MainShell: React.FC<{
               <StablePhase
                 onReplayTutorial={handleStartTutorial}
                 suppressImportGlow={
-                  tutorialPhase !== 'closed' || state.onboarding.status === 'pending'
+                  tutorialPhase !== 'closed' ||
+                  state.onboarding.status === 'pending' ||
+                  isBeginnerChecklistActive
+                }
+                suppressQuickStart={isBeginnerChecklistActive}
+                glowCapturesInTour={
+                  tutorialPhase === 'tour' &&
+                  TUTORIAL_STEPS[tutorialStep]?.id === 'stable-captures'
                 }
               />
             )}
             {state.activeTab === 'mating' && <MatingPhase />}
             {state.activeTab === 'cloning' && <CloningPhase />}
-            {state.activeTab === 'enclosure' && <EnclosurePhase />}
+            {state.activeTab === 'enclosure' && (
+              <EnclosurePhase
+                onOpenEnclosTimers={() => onChangeWorkspaceMode('enclos')}
+              />
+            )}
             {state.activeTab === 'achievements' && <AchievementsView />}
             {state.activeTab === 'tree' && <LineageExplorer />}
             {state.activeTab === 'guide' && <GuideView />}
@@ -311,7 +351,7 @@ const MainShell: React.FC<{
           key={activeToast.id}
           role="status"
           aria-live="polite"
-          className={`animate-toast-in fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 flex max-w-[calc(100vw-1.5rem)] sm:max-w-md flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 rounded-lg border px-3.5 py-2.5 text-xs shadow-2xl ${
+          className={`animate-toast-in fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 flex max-w-[calc(100vw-1.5rem)] sm:max-w-md items-center gap-2 sm:gap-3 rounded-lg border px-3.5 py-2.5 text-xs shadow-2xl ${
             activeToast.tone === 'error'
               ? 'border-rose-500/50 bg-[#1f1216] text-rose-100'
               : activeToast.tone === 'success'
@@ -319,32 +359,34 @@ const MainShell: React.FC<{
               : 'border-white/15 bg-[#1a1d24] text-zinc-100'
           }`}
         >
-          {activeToast.tone === 'error' ? (
-            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-          ) : activeToast.tone === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-          ) : (
-            <Info className="h-4 w-4 shrink-0 text-amber-400" />
-          )}
+          <div className="flex min-w-0 flex-1 flex-wrap sm:flex-nowrap items-center gap-2">
+            {activeToast.tone === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            ) : activeToast.tone === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            ) : (
+              <Info className="h-4 w-4 shrink-0 text-amber-400" />
+            )}
 
-          <span className="font-medium">{activeToast.text}</span>
+            <span className="min-w-0 flex-1 font-medium">{activeToast.text}</span>
 
-          {activeToast.canUndo && (
-            <button
-              type="button"
-              onClick={activeToast.onUndo}
-              className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[0.7rem] font-bold text-amber-200 transition hover:bg-amber-400/25"
-            >
-              <Undo2 className="h-3 w-3" />
-              Annuler (Ctrl+Z)
-            </button>
-          )}
+            {activeToast.canUndo && (
+              <button
+                type="button"
+                onClick={activeToast.onUndo}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[0.7rem] font-bold text-amber-200 transition hover:bg-amber-400/25"
+              >
+                <Undo2 className="h-3 w-3" />
+                Annuler (Ctrl+Z)
+              </button>
+            )}
+          </div>
 
           <button
             type="button"
             onClick={activeToast.onDismiss}
             aria-label="Fermer la notification"
-            className="rounded p-0.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
+            className="shrink-0 rounded p-0.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -367,6 +409,7 @@ const MainShell: React.FC<{
         onboardingStatus={state.onboarding.status}
         workspaceMode={workspaceMode}
         activeTab={state.activeTab}
+        stableSubTab={stableSubTab}
         onSyncRoute={handleSyncTutorialRoute}
         onStepChange={handleTutorialStepChange}
         onSkipToChoice={() => setTutorialPhase('choice')}

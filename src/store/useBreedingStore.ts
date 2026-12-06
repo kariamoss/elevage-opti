@@ -52,6 +52,8 @@ export type ActiveTab =
   | 'tree'
   | 'guide';
 
+export type StableSubTab = FertilityStatus | 'captures';
+
 export type OnboardingStatus = 'pending' | 'in_progress' | 'completed' | 'dismissed';
 export type OnboardingMode = 'none' | 'tool_tour' | 'beginner_guide';
 
@@ -59,6 +61,7 @@ export interface OnboardingState {
   status: OnboardingStatus;
   mode: OnboardingMode;
   beginnerStep: number;
+  beginnerCollapsed?: boolean;
 }
 
 export interface ToastMessage {
@@ -821,9 +824,12 @@ const VALID_ONBOARDING_MODES: OnboardingMode[] = [
 export function createDefaultOnboarding(
   status: OnboardingStatus = 'pending',
   mode: OnboardingMode = 'none',
-  beginnerStep = 0
+  beginnerStep = 0,
+  beginnerCollapsed = false
 ): OnboardingState {
-  return { status, mode, beginnerStep };
+  return beginnerCollapsed
+    ? { status, mode, beginnerStep, beginnerCollapsed: true }
+    : { status, mode, beginnerStep };
 }
 
 export function hasAnyProgressInState(
@@ -863,9 +869,10 @@ function normalizeOnboarding(
     typeof raw?.beginnerStep === 'number' &&
     Number.isFinite(raw.beginnerStep) &&
     raw.beginnerStep >= 0
-      ? Math.floor(raw.beginnerStep)
+      ? Math.min(4, Math.floor(raw.beginnerStep))
       : 0;
-  return { status, mode, beginnerStep };
+  const beginnerCollapsed = raw?.beginnerCollapsed === true;
+  return createDefaultOnboarding(status, mode, beginnerStep, beginnerCollapsed);
 }
 
 function createInitialState(): PersistedState {
@@ -950,7 +957,20 @@ export function hydratePersistedState(
     isDemo: Boolean(parsed.isDemo),
     onboarding: normalizeOnboarding(parsed.onboarding, 'pending'),
     stocks: { ...base.stocks, ...(parsed.stocks ?? {}) },
-    achievements: { ...base.achievements, ...(parsed.achievements ?? {}) },
+    achievements: {
+      dragodinde: {
+        captures: { ...(parsed.achievements?.dragodinde?.captures ?? {}) },
+        births: { ...(parsed.achievements?.dragodinde?.births ?? {}) },
+      },
+      muldo: {
+        captures: { ...(parsed.achievements?.muldo?.captures ?? {}) },
+        births: { ...(parsed.achievements?.muldo?.births ?? {}) },
+      },
+      volkorne: {
+        captures: { ...(parsed.achievements?.volkorne?.captures ?? {}) },
+        births: { ...(parsed.achievements?.volkorne?.births ?? {}) },
+      },
+    },
     settings: {
       dragodinde: { ...base.settings.dragodinde, ...(parsed.settings?.dragodinde ?? {}) },
       muldo: { ...base.settings.muldo, ...(parsed.settings?.muldo ?? {}) },
@@ -964,7 +984,73 @@ export function hydratePersistedState(
         : true,
     sessionLines: { ...base.sessionLines, ...(parsed.sessionLines ?? {}) },
     captureSessions: { ...base.captureSessions, ...(parsed.captureSessions ?? {}) },
-    stats: { ...base.stats, ...(parsed.stats ?? {}) },
+    stats: {
+      dragodinde: { ...base.stats.dragodinde, ...(parsed.stats?.dragodinde ?? {}) },
+      muldo: { ...base.stats.muldo, ...(parsed.stats?.muldo ?? {}) },
+      volkorne: { ...base.stats.volkorne, ...(parsed.stats?.volkorne ?? {}) },
+    },
+  };
+}
+
+export function shouldPersistBreedingState(
+  state: Pick<PersistedState, 'isDemo'>
+): boolean {
+  return !state.isDemo;
+}
+
+export function buildBeginnerTransitionState(
+  prev: PersistedState,
+  backup: PersistedState | null,
+  target: 'guide' | 'checklist'
+): { nextState: PersistedState; resolvedStep: number; consumedBackup: boolean } {
+  let baseState = prev;
+  let consumedBackup = false;
+
+  if (prev.isDemo) {
+    if (backup) {
+      baseState = JSON.parse(JSON.stringify(backup)) as PersistedState;
+      consumedBackup = true;
+    } else {
+      baseState = createEmptyBreedingState('dragodinde');
+    }
+    baseState.isDemo = false;
+  }
+
+  if (target === 'guide') {
+    return {
+      nextState: {
+        ...baseState,
+        isDemo: false,
+        activeTab: 'guide',
+        onboarding: createDefaultOnboarding('in_progress', 'beginner_guide', 0, false),
+      },
+      resolvedStep: 0,
+      consumedBackup,
+    };
+  }
+
+  const resolvedStep =
+    baseState.onboarding.mode === 'beginner_guide'
+      ? Math.min(4, Math.max(0, baseState.onboarding.beginnerStep))
+      : 0;
+
+  const stepToTab = (step: number, fallbackTab: ActiveTab): ActiveTab => {
+    if (step === 0) return 'stable';
+    if (step === 1) return 'enclosure';
+    if (step === 2) return 'mating';
+    if (step === 3) return 'cloning';
+    return fallbackTab === 'guide' ? 'stable' : fallbackTab;
+  };
+
+  return {
+    nextState: {
+      ...baseState,
+      isDemo: false,
+      activeTab: stepToTab(resolvedStep, baseState.activeTab),
+      onboarding: createDefaultOnboarding('in_progress', 'beginner_guide', resolvedStep, false),
+    },
+    resolvedStep,
+    consumedBackup,
   };
 }
 
@@ -1007,22 +1093,62 @@ export function resolveInitialSession(
           };
         }
 
-        const shouldResumeTour =
-          (hydrated.onboarding.status === 'in_progress' &&
-            hydrated.onboarding.mode === 'tool_tour') ||
-          (!tutorialStatus.isDone && tutorialStatus.isPending);
+        if (
+          hydrated.onboarding.status === 'completed' ||
+          hydrated.onboarding.status === 'dismissed'
+        ) {
+          return {
+            initialState: hydrated,
+            startTutorial: false,
+            shouldMarkDoneOnMount: !tutorialStatus.isDone,
+          };
+        }
 
-        if (shouldResumeTour && hydrated.onboarding.status !== 'in_progress') {
-          hydrated.onboarding = createDefaultOnboarding(
+        if (
+          hydrated.onboarding.status === 'in_progress' &&
+          hydrated.onboarding.mode === 'beginner_guide' &&
+          !hydrated.isDemo
+        ) {
+          return {
+            initialState: hydrated,
+            startTutorial: false,
+            shouldMarkDoneOnMount: !tutorialStatus.isDone,
+          };
+        }
+
+        if (
+          hydrated.onboarding.status === 'in_progress' &&
+          hydrated.onboarding.mode === 'tool_tour'
+        ) {
+          return {
+            initialState: hydrated,
+            startTutorial: true,
+            shouldMarkDoneOnMount: false,
+          };
+        }
+
+        if (
+          hydrated.onboarding.status === 'pending' &&
+          !hasProgress &&
+          !tutorialStatus.isDone &&
+          tutorialStatus.isPending
+        ) {
+          const demo = hydrated.isDemo ? hydrated : createDemoBreedingState();
+          demo.onboarding = createDefaultOnboarding(
             'in_progress',
             'tool_tour',
             hydrated.onboarding.beginnerStep
           );
+          return {
+            initialState: demo,
+            startTutorial: true,
+            shouldMarkDoneOnMount: false,
+          };
         }
 
         return {
           initialState: hydrated,
-          startTutorial: shouldResumeTour,
+          startTutorial: false,
           shouldMarkDoneOnMount: false,
         };
       }
@@ -1038,10 +1164,10 @@ export function resolveInitialSession(
       }
 
       if (!tutorialStatus.isDone && tutorialStatus.isPending) {
-        hydrated.onboarding = createDefaultOnboarding('in_progress', 'tool_tour', 0);
-        hydrated.isDemo = true;
+        const demo = createDemoBreedingState();
+        demo.onboarding = createDefaultOnboarding('in_progress', 'tool_tour', 0);
         return {
-          initialState: hydrated,
+          initialState: demo,
           startTutorial: true,
           shouldMarkDoneOnMount: false,
         };
@@ -1144,6 +1270,9 @@ export interface BreedingStoreValue {
   undo: () => void;
   setActiveSpecies: (species: SpeciesId) => void;
   setActiveTab: (tab: ActiveTab) => void;
+  stableSubTab: StableSubTab;
+  setStableSubTab: (subTab: StableSubTab) => void;
+  openStableCaptures: () => void;
   setAutoReoptimizeMating: (enabled: boolean) => void;
   updateStockCount: (
     nodeId: string,
@@ -1209,6 +1338,11 @@ export interface BreedingStoreValue {
   openOnboardingSelector: () => void;
   startToolTour: () => void;
   startBeginnerGuide: () => void;
+  launchBeginnerChecklist: () => void;
+  setBeginnerStep: (step: number) => void;
+  setBeginnerCollapsed: (collapsed: boolean) => void;
+  completeBeginnerGuide: () => void;
+  dismissBeginnerGuide: () => void;
   exploreDemoFree: () => void;
   dismissOnboarding: () => void;
   completeToolTour: (
@@ -1237,6 +1371,7 @@ export const BreedingProvider: React.FC<{
 }> = ({ isWorkspaceActive = true, children }) => {
   const [initialSession] = useState<InitialSessionResult>(() => loadInitialSession());
   const [state, setState] = useState<PersistedState>(() => initialSession.initialState);
+  const [stableSubTab, setStableSubTab] = useState<StableSubTab>('captures');
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [lastReoptimizeEvent, setLastReoptimizeEvent] = useState<ReoptimizeEvent | null>(
@@ -1262,6 +1397,9 @@ export const BreedingProvider: React.FC<{
   }, [initialSession.startTutorial, initialSession.shouldMarkDoneOnMount]);
 
   useEffect(() => {
+    if (!shouldPersistBreedingState(state)) {
+      return;
+    }
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       storageErrorShownRef.current = false;
@@ -1456,6 +1594,12 @@ export const BreedingProvider: React.FC<{
     setActiveSpecies: (species) =>
       setState((prev) => ({ ...prev, activeSpecies: species })),
     setActiveTab: (tab) => setState((prev) => ({ ...prev, activeTab: tab })),
+    stableSubTab,
+    setStableSubTab,
+    openStableCaptures: () => {
+      setStableSubTab('captures');
+      setState((prev) => ({ ...prev, activeTab: 'stable' }));
+    },
     setAutoReoptimizeMating: (enabled) =>
       setState((prev) => ({ ...prev, autoReoptimizeMating: enabled })),
 
@@ -1856,6 +2000,7 @@ export const BreedingProvider: React.FC<{
         if (!parsed || typeof parsed !== 'object' || !parsed.stocks) {
           return { ok: false, error: 'Ce fichier ne correspond pas à une sauvegarde complète.' };
         }
+        markTutorialDone();
         mutateWithUndo('Restauration sauvegarde complète', (draft) => {
           if (parsed.stocks) draft.stocks = { ...draft.stocks, ...parsed.stocks };
           if (parsed.achievements) {
@@ -1924,6 +2069,7 @@ export const BreedingProvider: React.FC<{
       setCelebrationEvent(null);
       setUndoStack([]);
       markTutorialPending();
+      setStableSubTab('fecond');
       const demo = createDemoBreedingState();
       demo.onboarding = createDefaultOnboarding(
         'in_progress',
@@ -1936,12 +2082,96 @@ export const BreedingProvider: React.FC<{
 
     startBeginnerGuide: () => {
       markTutorialDone();
+      try {
+        window.localStorage.setItem('dofus_elevage_guide_subtab_v1', 'debuter');
+      } catch {
+        // ignore
+      }
+      if (state.isDemo) {
+        pendingReoptEventRef.current = null;
+        pendingCelebrationRef.current = null;
+        setLastReoptimizeEvent(null);
+        setCelebrationEvent(null);
+        setUndoStack([]);
+      }
+      const { nextState, consumedBackup } = buildBeginnerTransitionState(
+        state,
+        demoBackupRef.current,
+        'guide'
+      );
+      if (consumedBackup || state.isDemo) {
+        demoBackupRef.current = null;
+        setHasDemoBackup(false);
+        setStableSubTab('captures');
+      }
+      setState(nextState);
+      setGuideLaunchNonce((n) => n + 1);
+    },
+
+    launchBeginnerChecklist: () => {
+      markTutorialDone();
+      if (state.isDemo) {
+        pendingReoptEventRef.current = null;
+        pendingCelebrationRef.current = null;
+        setLastReoptimizeEvent(null);
+        setCelebrationEvent(null);
+        setUndoStack([]);
+      }
+      const { nextState, resolvedStep, consumedBackup } = buildBeginnerTransitionState(
+        state,
+        demoBackupRef.current,
+        'checklist'
+      );
+      if (consumedBackup || state.isDemo) {
+        demoBackupRef.current = null;
+        setHasDemoBackup(false);
+      }
+      if (resolvedStep === 0) {
+        setStableSubTab('captures');
+      }
+      setState(nextState);
+    },
+
+    setBeginnerStep: (step: number) => {
+      const clamped = Math.min(4, Math.max(0, Math.floor(step)));
       setState((prev) => ({
         ...prev,
-        activeTab: 'guide',
-        onboarding: createDefaultOnboarding('in_progress', 'beginner_guide', 0),
+        onboarding: createDefaultOnboarding(
+          'in_progress',
+          'beginner_guide',
+          clamped,
+          Boolean(prev.onboarding.beginnerCollapsed)
+        ),
       }));
-      setGuideLaunchNonce((n) => n + 1);
+    },
+
+    setBeginnerCollapsed: (collapsed: boolean) => {
+      setState((prev) => ({
+        ...prev,
+        onboarding: createDefaultOnboarding(
+          prev.onboarding.status,
+          prev.onboarding.mode,
+          prev.onboarding.beginnerStep,
+          collapsed
+        ),
+      }));
+    },
+
+    completeBeginnerGuide: () => {
+      markTutorialDone();
+      setState((prev) => ({
+        ...prev,
+        onboarding: createDefaultOnboarding('completed', 'none', 0, false),
+      }));
+      notifyToast('Checklist débutant terminée — bonne chasse aux succès !', 'success', false);
+    },
+
+    dismissBeginnerGuide: () => {
+      markTutorialDone();
+      setState((prev) => ({
+        ...prev,
+        onboarding: createDefaultOnboarding('dismissed', 'none', 0, false),
+      }));
     },
 
     exploreDemoFree: () => {
@@ -1960,7 +2190,6 @@ export const BreedingProvider: React.FC<{
       demo.onboarding = createDefaultOnboarding('completed', 'none', 0);
       setState(demo);
       setDemoFreeLaunchNonce((n) => n + 1);
-      notifyToast('Mode démo actif — explore librement l’élevage fictif.', 'info', false);
     },
 
     dismissOnboarding: () => {

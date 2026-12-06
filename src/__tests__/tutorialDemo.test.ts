@@ -6,10 +6,13 @@ import {
   createEmptyBreedingState,
 } from '../store/demoTutorialState';
 import {
+  buildBeginnerTransitionState,
   getEffectiveMakinaPolicy,
   hydratePersistedState,
   resolveInitialSession,
+  shouldPersistBreedingState,
 } from '../store/useBreedingStore';
+import { TUTORIAL_STEPS } from '../components/common/TutorialOverlay';
 
 describe('demoTutorialState & first-visit session resolution', () => {
   it('produces rich actionable mating, cloning, and enclosure data for Muldo demo', () => {
@@ -147,5 +150,113 @@ describe('demoTutorialState & first-visit session resolution', () => {
 
     const hydrated = hydratePersistedState({ version: 1, activeTab: 'guide' });
     expect(hydrated.activeTab).toBe('guide');
+  });
+
+  it('persists beginnerCollapsed and clamps beginnerStep to 0..4', () => {
+    const saved = createEmptyBreedingState('dragodinde');
+    saved.activeTab = 'enclosure';
+    saved.onboarding = {
+      status: 'in_progress',
+      mode: 'beginner_guide',
+      beginnerStep: 9,
+      beginnerCollapsed: true,
+    };
+
+    const res = resolveInitialSession(JSON.stringify(saved), {
+      isDone: true,
+      isPending: false,
+    });
+    expect(res.initialState.onboarding).toEqual({
+      status: 'in_progress',
+      mode: 'beginner_guide',
+      beginnerStep: 4,
+      beginnerCollapsed: true,
+    });
+  });
+
+  it('orders TUTORIAL_STEPS chronologically: stable (+ captures) -> enclosure -> mating -> cloning', () => {
+    const tabSequence = TUTORIAL_STEPS.map((s) => s.requiredTab).filter(
+      (tab, idx, arr) => idx === 0 || arr[idx - 1] !== tab
+    );
+    expect(tabSequence).toEqual(['stable', 'enclosure', 'mating', 'cloning']);
+
+    const captureStep = TUTORIAL_STEPS.find((s) => s.id === 'stable-captures');
+    expect(captureStep?.requiredTab).toBe('stable');
+    expect(captureStep?.requiredStableSubTab).toBe('captures');
+  });
+
+  it('never persists demo state to STORAGE_KEY and preserves real data if refreshed during demo', () => {
+    const demo = createDemoBreedingState();
+    const real = createEmptyBreedingState('dragodinde');
+    real.onboarding = { status: 'completed', mode: 'none', beginnerStep: 0 };
+    real.stocks.dragodinde = {
+      amande: {
+        fecond: { M: 2, F: 2 },
+        fertile: { M: 0, F: 0 },
+        sterile: { M: 0, F: 0 },
+      },
+    };
+
+    expect(shouldPersistBreedingState(demo)).toBe(false);
+    expect(shouldPersistBreedingState(real)).toBe(true);
+
+    // Real data in storage + stale tutorial pending flag after F5 during demo replay
+    const res = resolveInitialSession(JSON.stringify(real), {
+      isDone: false,
+      isPending: true,
+    });
+    expect(res.startTutorial).toBe(false);
+    expect(res.shouldMarkDoneOnMount).toBe(true);
+    expect(res.initialState.isDemo).toBe(false);
+    expect(res.initialState.stocks.dragodinde.amande.fecond.M).toBe(2);
+    expect(res.initialState.onboarding.status).toBe('completed');
+
+    // Legacy empty storage + pending tutorial loads full Muldo demo instead of empty demo
+    const legacyEmpty = JSON.parse(
+      JSON.stringify(createEmptyBreedingState('dragodinde'))
+    ) as Record<string, unknown>;
+    delete legacyEmpty.onboarding;
+    const legacyRes = resolveInitialSession(JSON.stringify(legacyEmpty), {
+      isDone: false,
+      isPending: true,
+    });
+    expect(legacyRes.startTutorial).toBe(true);
+    expect(legacyRes.initialState.isDemo).toBe(true);
+    expect(legacyRes.initialState.activeSpecies).toBe('muldo');
+    expect(Object.keys(legacyRes.initialState.stocks.muldo).length).toBeGreaterThan(0);
+  });
+
+  it('exits demo mode cleanly when launching beginner checklist (with or without backup)', () => {
+    const demo = createDemoBreedingState();
+
+    // Without backup: switches to clean empty stable with beginner checklist active
+    const fromEmpty = buildBeginnerTransitionState(demo, null, 'checklist');
+    expect(fromEmpty.consumedBackup).toBe(false);
+    expect(fromEmpty.nextState.isDemo).toBe(false);
+    expect(fromEmpty.nextState.activeTab).toBe('stable');
+    expect(fromEmpty.nextState.activeSpecies).toBe('dragodinde');
+    expect(Object.keys(fromEmpty.nextState.stocks.muldo)).toHaveLength(0);
+    expect(fromEmpty.nextState.onboarding).toEqual({
+      status: 'in_progress',
+      mode: 'beginner_guide',
+      beginnerStep: 0,
+    });
+
+    // With backup: restores real user data and activates beginner checklist
+    const backup = createEmptyBreedingState('volkorne');
+    backup.stocks.volkorne = {
+      dore: {
+        fecond: { M: 1, F: 1 },
+        fertile: { M: 0, F: 0 },
+        sterile: { M: 0, F: 0 },
+      },
+    };
+    const fromBackup = buildBeginnerTransitionState(demo, backup, 'checklist');
+    expect(fromBackup.consumedBackup).toBe(true);
+    expect(fromBackup.nextState.isDemo).toBe(false);
+    expect(fromBackup.nextState.activeSpecies).toBe('volkorne');
+    expect(fromBackup.nextState.stocks.volkorne.dore.fecond.M).toBe(1);
+    expect(fromBackup.nextState.onboarding.mode).toBe('beginner_guide');
+    expect(fromBackup.nextState.onboarding.status).toBe('in_progress');
   });
 });

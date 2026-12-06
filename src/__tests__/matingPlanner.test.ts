@@ -8,7 +8,7 @@ import { buildMatingPlan } from '../engine/matingPlanner';
 import {
   mergeCaptureSessionSuggestions,
   stabilizeCaptureSuggestionsOrder,
-} from '../components/phases/EnclosurePhase';
+} from '../utils/captureSuggestions';
 import {
   applyCapturedG1ToDraft,
   applyCloneEstimatedSameColor,
