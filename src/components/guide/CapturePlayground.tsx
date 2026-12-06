@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { Check, RotateCcw, Zap } from 'lucide-react';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
+import { SexIcon } from '../common/SexIcon';
 
 interface NetOption {
   id: string;
@@ -99,10 +100,6 @@ export const CapturePlayground: React.FC = () => {
   return (
     <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
       <div className="space-y-1">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f5b82e]/30 bg-[#f5b82e]/10 px-2.5 py-0.5 text-[0.6875rem] font-semibold text-[#f5b82e]">
-          <Sparkles className="h-3 w-3" aria-hidden="true" />
-          Essaye en direct
-        </span>
         <h2 className="text-base font-bold text-[#f4f4f5]">
           Comment fonctionne une capture en 3.7 ?
         </h2>
@@ -125,7 +122,7 @@ export const CapturePlayground: React.FC = () => {
               onClick={() => selectNet(item.id)}
               className={`flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition ${
                 active
-                  ? 'border-[#f5b82e]/60 bg-[#1a1d24] shadow-[0_0_16px_rgba(245,184,46,0.12)]'
+                  ? 'border-white/[0.28] bg-[#27272a]'
                   : 'border-white/10 bg-[#0c0d10] hover:border-white/25'
               }`}
             >
@@ -172,9 +169,15 @@ export const CapturePlayground: React.FC = () => {
                 type="button"
                 disabled={stage === 'casting'}
                 onClick={castCapture}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5b82e] px-4 py-2 text-xs font-bold text-[#0c0d10] shadow-[0_0_20px_rgba(245,184,46,0.28)] transition hover:bg-[#f7c54d] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5b82e] px-4 py-2 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d] disabled:opacity-60"
               >
-                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                <DofusAssetIcon
+                  src="/assets/dofus/spell-apprivoisement.png"
+                  alt=""
+                  size={16}
+                  className="h-4 w-4 rounded-sm"
+                  fallback={<Zap className="h-3.5 w-3.5" aria-hidden="true" />}
+                />
                 <span>
                   {stage === 'casting' ? 'Capture en cours…' : 'Lancer Apprivoisement'}
                 </span>
@@ -244,7 +247,10 @@ export const CapturePlayground: React.FC = () => {
             </div>
 
             {stage === 'captured' ? (
-              <div className="animate-guide-pop flex flex-wrap items-center justify-center gap-1.5">
+              <div
+                key={`captured-${results.length}-${results.map((r) => r.sex).join('')}`}
+                className="animate-panel-enter flex flex-wrap items-center justify-center gap-1.5"
+              >
                 {results.map((r) => (
                   <span
                     key={r.id}
@@ -255,7 +261,8 @@ export const CapturePlayground: React.FC = () => {
                     }`}
                   >
                     <Check className="h-3 w-3" aria-hidden="true" />
-                    {r.sex === 'M' ? '♂ Mâle' : '♀ Femelle'}
+                    <SexIcon sex={r.sex} className="h-3 w-3" />
+                    <span>{r.sex === 'M' ? 'Mâle' : 'Femelle'}</span>
                   </span>
                 ))}
               </div>

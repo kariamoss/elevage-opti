@@ -1,11 +1,8 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Flame,
-  Recycle,
   Check,
   ArrowRight,
-  Clock,
 } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
 import { useBreedingStore } from '../../store/useBreedingStore';
@@ -18,7 +15,9 @@ import {
   Sex,
 } from '../../types/breeding';
 import { MountBadge, MountIcon } from '../common/MountBadge';
+import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
+import { SexIcon } from '../common/SexIcon';
 import { stabilizeOrderByKey } from '../../utils/stabilizeOrder';
 
 const EMERALD_ACTION_BTN =
@@ -64,13 +63,13 @@ const MountChoiceButton: React.FC<MountChoiceButtonProps> = ({
       <MountIcon node={node} sizeClass="h-7 w-7" px={28} />
       <span className="truncate">{node.name}</span>
       <span
-        className={`shrink-0 rounded px-1.5 font-mono text-xs font-bold ${
+        className={`inline-flex shrink-0 items-center justify-center rounded p-1 ${
           sex === 'M'
             ? 'bg-sky-500/20 text-sky-300'
             : 'bg-pink-500/20 text-pink-300'
         }`}
       >
-        {sex === 'M' ? '♂' : '♀'}
+        <SexIcon sex={sex} className="h-3.5 w-3.5" />
       </span>
     </button>
   );
@@ -80,25 +79,18 @@ interface HeldMountsLineProps {
   held: CloningSide[];
   byId: Record<string, MountNode>;
   label: string;
-  showClock?: boolean;
 }
 
 const HeldMountsLine: React.FC<HeldMountsLineProps> = ({
   held,
   byId,
   label,
-  showClock = false,
 }) => {
   if (held.length === 0) return null;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-3.5 py-2 text-sm">
-      <span className="inline-flex items-center gap-1.5 text-zinc-400">
-        {showClock && (
-          <Clock className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />
-        )}
-        <span>{label}</span>
-      </span>
+      <span className="text-zinc-400">{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">
         {held.map((item, idx) => (
           <MountBadge
@@ -125,12 +117,14 @@ interface CloningPairRowProps {
   pair: CloningPairPlan;
   byId: Record<string, MountNode>;
   onResolve: (pair: CloningPairPlan, chosen: 'left' | 'right') => void;
+  highlightBeginnerCue?: boolean;
 }
 
 const CloningPairRow: React.FC<CloningPairRowProps> = ({
   pair,
   byId,
   onResolve,
+  highlightBeginnerCue = false,
 }) => {
   const leftNode = byId[pair.left.nodeId];
   const rightNode = byId[pair.right.nodeId];
@@ -169,7 +163,9 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           type="button"
           onClick={() => onResolve(pair, 'left')}
           title={rowTitle}
-          className={`${EMERALD_ACTION_BTN} shrink-0 font-mono tabular-nums`}
+          className={`${EMERALD_ACTION_BTN} shrink-0 font-mono tabular-nums ${
+            highlightBeginnerCue ? 'animate-beginner-cue' : ''
+          }`}
         >
           <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
           <span>Valider +1</span>
@@ -193,16 +189,20 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
             className="inline-flex shrink-0 items-center gap-1 font-mono text-sm font-bold"
             aria-label="Mâle plus Femelle"
           >
-            <span className="text-sky-300">♂</span>
+            <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
             <span className="text-zinc-500">+</span>
-            <span className="text-pink-300">♀</span>
+            <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
           </span>
           <span className="shrink-0 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-300 tabular-nums">
             50/50
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div
+          className={`flex shrink-0 items-center gap-2 ${
+            highlightBeginnerCue ? 'rounded-md animate-beginner-cue' : ''
+          }`}
+        >
           <span className="text-sm text-zinc-400">Obtenue :</span>
           <button
             type="button"
@@ -212,7 +212,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
             className={`${EMERALD_ACTION_BTN} font-mono`}
           >
             <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-            <span className="font-bold text-sky-300">♂</span>
+            <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
           </button>
           <button
             type="button"
@@ -222,7 +222,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
             className={`${EMERALD_ACTION_BTN} font-mono`}
           >
             <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-            <span className="font-bold text-pink-300">♀</span>
+            <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
           </button>
         </div>
       </div>
@@ -234,7 +234,9 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
   return (
     <div
       title={rowTitle}
-      className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-white/10 bg-[#0c0d10] px-3.5 py-2.5"
+      className={`flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-white/10 bg-[#0c0d10] px-3.5 py-2.5 ${
+        highlightBeginnerCue ? 'animate-beginner-cue' : ''
+      }`}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="shrink-0 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-300 tabular-nums">
@@ -301,16 +303,18 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
           <button
             type="button"
             onClick={() => onConfirmSplit(1)}
-            className="min-h-8 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
           >
-            C’est un <span className="font-mono font-bold text-sky-300">♂</span>
+            <span>C’est un</span>
+            <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
           </button>
           <button
             type="button"
             onClick={() => onConfirmSplit(0)}
-            className="min-h-8 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
           >
-            C’est une <span className="font-mono font-bold text-pink-300">♀</span>
+            <span>C’est une</span>
+            <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
           </button>
         </div>
       </div>
@@ -337,10 +341,16 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
           >
             −
           </button>
-          <span className="px-1 whitespace-nowrap">
-            <span className="font-bold text-sky-300">{draftMales}♂</span>
-            <span className="mx-1 text-zinc-500">/</span>
-            <span className="font-bold text-pink-300">{draftFemales}♀</span>
+          <span className="inline-flex items-center gap-1 px-1 whitespace-nowrap">
+            <span className="inline-flex items-center gap-0.5 font-bold text-sky-300">
+              {draftMales}
+              <SexIcon sex="M" className="h-3 w-3" />
+            </span>
+            <span className="text-zinc-500">/</span>
+            <span className="inline-flex items-center gap-0.5 font-bold text-pink-300">
+              {draftFemales}
+              <SexIcon sex="F" className="h-3 w-3" />
+            </span>
           </span>
           <button
             type="button"
@@ -373,7 +383,7 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
           className={`${EMERALD_ACTION_BTN} font-mono`}
         >
           <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-          <span className="font-bold text-sky-300">♂</span>
+          <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
         </button>
         <button
           type="button"
@@ -383,7 +393,7 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
           className={`${EMERALD_ACTION_BTN} font-mono`}
         >
           <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-          <span className="font-bold text-pink-300">♀</span>
+          <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
         </button>
       </div>
     </div>
@@ -395,6 +405,7 @@ interface ExtractionItemRowProps {
   node: MountNode;
   resourceName: string;
   onExtract: (ext: ExtractionItem) => void;
+  highlightBeginnerCue?: boolean;
 }
 
 const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
@@ -402,6 +413,7 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
   node,
   resourceName,
   onExtract,
+  highlightBeginnerCue = false,
 }) => {
   const isFertile = ext.status === 'fertile';
   const countClass = isFertile ? 'text-sky-300' : 'text-rose-300';
@@ -435,8 +447,16 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
             </span>
           )}
           {ext.expectedResources > 0 && (
-            <span className="font-mono text-xs text-zinc-400 tabular-nums">
-              +{ext.expectedResources} {resourceName}
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400 tabular-nums">
+              <DofusAssetIcon
+                src={`/assets/dofus/ressource-${node.species}.png`}
+                alt=""
+                size={16}
+                className="h-4 w-4"
+              />
+              <span>
+                +{ext.expectedResources} {resourceName}
+              </span>
             </span>
           )}
         </div>
@@ -450,14 +470,14 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
           tone={isFertile ? 'neutral' : 'danger'}
           title={`Décrémenter ${ext.count} ${isFertile ? 'non fécondes' : 'stériles'} (${node.name})`}
           onConfirm={() => onExtract(ext)}
-          className={btnClass}
+          className={`${btnClass} ${highlightBeginnerCue ? 'animate-beginner-cue' : ''}`}
         />
       ) : (
         <button
           type="button"
           onClick={() => onExtract(ext)}
           title={`Décrémenter 1 ${isFertile ? 'non féconde' : 'stérile'} (${node.name})`}
-          className={btnClass}
+          className={`${btnClass} ${highlightBeginnerCue ? 'animate-beginner-cue' : ''}`}
         >
           <Check
             className={`h-4 w-4 ${isFertile ? 'text-zinc-300' : 'text-rose-400'}`}
@@ -480,10 +500,30 @@ export const CloningPhase: React.FC = () => {
     confirmSterileSexSplit,
     cloneEstimatedSameColor,
     setActiveTab,
+    openStableCaptures,
   } = useBreedingStore();
 
   const sp = state.activeSpecies;
   const meta = SPECIES_REGISTRY[sp];
+  const isBeginnerStep3 =
+    state.onboarding.mode === 'beginner_guide' &&
+    state.onboarding.status === 'in_progress' &&
+    !state.isDemo &&
+    state.onboarding.beginnerStep === 3;
+  const hasAnyStock = useMemo(
+    () =>
+      Object.values(state.stocks[sp] ?? {}).some(
+        (sc) =>
+          sc.fecond.M +
+            sc.fecond.F +
+            sc.fertile.M +
+            sc.fertile.F +
+            sc.sterile.M +
+            sc.sterile.F >
+          0
+      ),
+    [state.stocks, sp]
+  );
 
   const anchoredOrderByGenRef = useRef<Record<string, string[]>>({});
   const lastSpeciesRef = useRef(sp);
@@ -563,7 +603,11 @@ export const CloningPhase: React.FC = () => {
                 aria-hidden="true"
               />
               <span className="text-zinc-400">À détruire</span>
-              <span className="font-mono font-bold text-zinc-100 tabular-nums">
+              <span
+                className={`font-mono font-bold tabular-nums ${
+                  totalToDestroy > 0 ? 'text-rose-300' : 'text-zinc-100'
+                }`}
+              >
                 {totalToDestroy}
               </span>
               {totalExpectedRes > 0 && (
@@ -581,7 +625,11 @@ export const CloningPhase: React.FC = () => {
                 aria-hidden="true"
               />
               <span className="text-zinc-400">À cloner</span>
-              <span className="font-mono font-bold text-zinc-100 tabular-nums">
+              <span
+                className={`font-mono font-bold tabular-nums ${
+                  totalCloneOperations > 0 ? 'text-emerald-300' : 'text-zinc-100'
+                }`}
+              >
                 {totalCloneOperations}
               </span>
               <span className="font-mono text-xs text-zinc-500 tabular-nums">
@@ -605,7 +653,13 @@ export const CloningPhase: React.FC = () => {
                   <span className="text-zinc-600">·</span>
                 )}
                 {histResources > 0 && (
-                  <span>
+                  <span className="inline-flex items-center gap-1">
+                    <DofusAssetIcon
+                      src={`/assets/dofus/ressource-${sp}.png`}
+                      alt=""
+                      size={16}
+                      className="h-4 w-4"
+                    />
                     <strong className="font-bold text-zinc-200">{histResources}</strong>{' '}
                     {resourceName}
                   </span>
@@ -618,9 +672,13 @@ export const CloningPhase: React.FC = () => {
             type="button"
             data-tutorial="cloning-go-enclosure"
             onClick={() => setActiveTab('enclosure')}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-amber-400 px-3.5 py-1.5 text-sm font-bold text-zinc-950 transition hover:bg-amber-300"
+            className={`inline-flex min-h-8 items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-bold transition ${
+              cloningPlans.length > 0
+                ? 'bg-[#f5b82e] text-[#0c0d10] hover:bg-[#f7c54d]'
+                : 'border border-white/15 bg-[#1a1d24] text-zinc-200 hover:border-white/[0.28] hover:bg-[#27272a]'
+            }`}
           >
-            <span>Enclos & Captures</span>
+            <span>Passer aux enclos</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
@@ -656,14 +714,41 @@ export const CloningPhase: React.FC = () => {
 
       {/* Per-Generation Plans */}
       {cloningPlans.length === 0 ? (
-        <section className="rounded-xl border border-dashed border-white/10 bg-[#13151a] p-10 text-center space-y-2.5">
+        <section className="rounded-xl border border-dashed border-white/10 bg-[#13151a] p-10 text-center space-y-3">
           <p className="text-base font-semibold text-zinc-200">
             Aucune monture stérile ou terminée en attente pour les {meta.labelPlural}.
           </p>
           <p className="text-sm text-zinc-400">
-            Dès que tu valides des accouplements en <strong>2. Accoupler</strong>, la liste exacte
-            des destructions et paires à cloner apparaît ici.
+            {hasAnyStock
+              ? 'Dès que tu valides des accouplements en 3 Accoupler, la liste des extractions et paires à cloner apparaît ici.'
+              : 'Commence par capturer ou importer tes montures en 1 Étable avant de lancer tes premiers accouplements.'}
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            {!hasAnyStock && (
+              <button
+                type="button"
+                onClick={openStableCaptures}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
+              >
+                <span>1 Étable → Captures G1</span>
+                <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('mating')}
+              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
+            >
+              3 Accoupler
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('stable')}
+              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
+            >
+              1 Étable
+            </button>
+          </div>
         </section>
       ) : (
         cloningPlans.map((genPlan, genIdx) => {
@@ -727,18 +812,18 @@ export const CloningPhase: React.FC = () => {
                             onClick={() => confirmSterileSexSplit(sp, est.nodeId, 1)}
                             title={`Confirmer ${estNode.name} comme mâle (♂)`}
                             aria-label={`Confirmer ${estNode.name} mâle`}
-                            className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-sky-300 transition hover:border-sky-400/50 hover:bg-sky-500/15"
+                            className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-sky-300 transition hover:border-sky-400/50 hover:bg-sky-500/15"
                           >
-                            ♂
+                            <SexIcon sex="M" className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={() => confirmSterileSexSplit(sp, est.nodeId, 0)}
                             title={`Confirmer ${estNode.name} comme femelle (♀)`}
                             aria-label={`Confirmer ${estNode.name} femelle`}
-                            className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-pink-300 transition hover:border-pink-400/50 hover:bg-pink-500/15"
+                            className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-pink-300 transition hover:border-pink-400/50 hover:bg-pink-500/15"
                           >
-                            ♀
+                            <SexIcon sex="F" className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       );
@@ -802,12 +887,9 @@ export const CloningPhase: React.FC = () => {
                     className="border border-white/10 border-t-2 border-t-rose-400/80 bg-[#13151a] p-3.5 space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                      <div className="flex items-center gap-2">
-                        <Flame className="h-4 w-4 text-rose-400" aria-hidden="true" />
-                        <h3 className="text-sm font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
-                          {hasPairs ? '1. ' : ''}À détruire / extraire ({totalGenDestroy})
-                        </h3>
-                      </div>
+                      <h3 className="text-sm font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
+                        {hasPairs ? '1. ' : ''}À détruire / extraire ({totalGenDestroy})
+                      </h3>
 
                       <ConfirmActionButton
                         label={`Tout retirer (G${gen})`}
@@ -825,13 +907,14 @@ export const CloningPhase: React.FC = () => {
                           </p>
                         )}
                         <div className={isSplit ? 'space-y-2.5' : 'grid gap-2.5 lg:grid-cols-2'}>
-                          {genPlan.extractions.map((ext) => (
+                          {genPlan.extractions.map((ext, extIdx) => (
                             <ExtractionItemRow
                               key={`sterile_${ext.nodeId}_${ext.sex}`}
                               ext={ext}
                               node={meta.byId[ext.nodeId]}
                               resourceName={resourceName}
                               onExtract={confirmExtractionItem}
+                              highlightBeginnerCue={isBeginnerStep3 && genIdx === 0 && extIdx === 0}
                             />
                           ))}
                         </div>
@@ -849,13 +932,19 @@ export const CloningPhase: React.FC = () => {
                           {totalFertileDestroy})
                         </p>
                         <div className={isSplit ? 'space-y-2.5' : 'grid gap-2.5 lg:grid-cols-2'}>
-                          {genPlan.fertileExtractions.map((ext) => (
+                          {genPlan.fertileExtractions.map((ext, extIdx) => (
                             <ExtractionItemRow
                               key={`fertile_${ext.nodeId}_${ext.sex}`}
                               ext={ext}
                               node={meta.byId[ext.nodeId]}
                               resourceName={resourceName}
                               onExtract={confirmExtractionItem}
+                              highlightBeginnerCue={
+                                isBeginnerStep3 &&
+                                genIdx === 0 &&
+                                !hasSterileExtractions &&
+                                extIdx === 0
+                              }
                             />
                           ))}
                         </div>
@@ -873,12 +962,9 @@ export const CloningPhase: React.FC = () => {
                         className="border border-white/10 border-t-2 border-t-emerald-400/80 bg-[#13151a] p-3.5 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                          <div className="flex items-center gap-2">
-                            <Recycle className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                            <h3 className="text-sm font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
-                              {hasExtractions ? '2. ' : ''}Paires à cloner ({totalGenPairs})
-                            </h3>
-                          </div>
+                          <h3 className="text-sm font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
+                            {hasExtractions ? '2. ' : ''}Paires à cloner ({totalGenPairs})
+                          </h3>
                           <span className="font-mono text-xs text-zinc-500 tabular-nums">
                             2 stériles → 1 non féconde
                           </span>
@@ -886,12 +972,18 @@ export const CloningPhase: React.FC = () => {
 
                         <div className={isSplit ? 'space-y-2.5' : 'grid gap-2.5 lg:grid-cols-2'}>
                           {(stabilizedPairsByGen[gen]?.orderedPairs ?? genPlan.pairs).map(
-                            (pair) => (
+                            (pair, pairIdx) => (
                               <CloningPairRow
                                 key={pair.id}
                                 pair={pair}
                                 byId={meta.byId}
                                 onResolve={(p, chosen) => resolveCloningPair(p, chosen)}
+                                highlightBeginnerCue={
+                                  isBeginnerStep3 &&
+                                  genIdx === 0 &&
+                                  !hasExtractions &&
+                                  pairIdx === 0
+                                }
                               />
                             )
                           )}
@@ -935,7 +1027,6 @@ export const CloningPhase: React.FC = () => {
                       held={genPlan.heldForNextCycle}
                       byId={meta.byId}
                       label="En attente (prochain cycle, ne pas cloner) :"
-                      showClock
                     />
                   </div>
                 )}

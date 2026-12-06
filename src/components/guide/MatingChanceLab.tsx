@@ -129,7 +129,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
                 onClick={() => setLevel1(lvl)}
                 className={`rounded-full border px-2.5 py-0.5 font-mono text-[0.6875rem] tabular-nums transition ${
                   level1 === lvl
-                    ? 'border-sky-400/60 bg-sky-400/15 font-bold text-sky-300'
+                    ? 'border-white/[0.28] bg-[#27272a] font-bold text-[#f4f4f5]'
                     : 'border-white/10 bg-[#151820] text-zinc-400 hover:text-[#f4f4f5]'
                 }`}
               >
@@ -153,7 +153,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
               onClick={() => setOptimakina((v) => !v)}
               className={`group flex h-16 w-16 items-center justify-center rounded-xl border transition ${
                 optimakina
-                  ? 'border-[#f5b82e] bg-[#f5b82e]/15 shadow-[0_0_20px_rgba(245,184,46,0.28)]'
+                  ? 'border-white/[0.28] bg-[#27272a]'
                   : 'border-dashed border-white/25 bg-[#151820] hover:border-white/50'
               }`}
             >
@@ -238,7 +238,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
                 onClick={() => setLevel2(lvl)}
                 className={`rounded-full border px-2.5 py-0.5 font-mono text-[0.6875rem] tabular-nums transition ${
                   level2 === lvl
-                    ? 'border-fuchsia-400/60 bg-fuchsia-400/15 font-bold text-fuchsia-300'
+                    ? 'border-white/[0.28] bg-[#27272a] font-bold text-[#f4f4f5]'
                     : 'border-white/10 bg-[#151820] text-zinc-400 hover:text-[#f4f4f5]'
                 }`}
               >
@@ -259,7 +259,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
       </div>
 
       {/* Carte résultat avec Donut multi-segments + bouton de tirage */}
-      <div className="mx-auto max-w-xl space-y-4 rounded-xl border border-lime-400/45 bg-[#13161b] p-4 sm:p-5 shadow-[0_0_24px_rgba(163,230,53,0.08)]">
+      <div className="mx-auto max-w-xl space-y-4 rounded-xl border border-white/15 bg-[#13161b] p-4 sm:p-5">
         <div className="flex flex-col items-center gap-5 sm:flex-row">
           {/* Donut SVG multi-couleurs */}
           <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
@@ -293,25 +293,15 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
                 );
               })}
             </svg>
-            {/* Petit œuf doré au centre */}
-            <svg
-              viewBox="0 0 36 44"
-              className="absolute h-11 w-9 drop-shadow-[0_0_10px_rgba(245,184,46,0.4)]"
-              aria-hidden="true"
-            >
-              <defs>
-                <radialGradient id="eggGrad" cx="35%" cy="30%" r="70%">
-                  <stop offset="0%" stopColor="#fde68a" />
-                  <stop offset="55%" stopColor="#f59e0b" />
-                  <stop offset="100%" stopColor="#b45309" />
-                </radialGradient>
-              </defs>
-              <path
-                d="M18 3C10 3 4 17 4 27C4 36 10.5 41 18 41C25.5 41 32 36 32 27C32 17 26 3 18 3Z"
-                fill="url(#eggGrad)"
-              />
-              <ellipse cx="14" cy="15" rx="3" ry="5" fill="rgba(255,255,255,0.35)" />
-            </svg>
+            <DofusAssetIcon
+              src="/assets/dofus/almanax.png"
+              alt="Dolmanax"
+              size={40}
+              className="absolute h-10 w-10"
+              fallback={
+                <Sparkles className="absolute h-7 w-7 text-[#f5b82e]" aria-hidden="true" />
+              }
+            />
           </div>
 
           {/* Pourcentage & légende détaillée */}

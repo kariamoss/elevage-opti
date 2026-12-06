@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { GaugeKey } from '../../../engine/enclosTimers';
 import { DofusAssetIcon } from '../../common/DofusAssetIcon';
+import { SexIcon } from '../../common/SexIcon';
+import { GAUGE_UI_ASSET_BY_KEY } from '../../enclos/EnclosGaugeCard';
 
 interface SimState {
   serenity: number;
@@ -150,25 +152,37 @@ function formatSerenity(v: number): string {
   return v < 0 ? `−${Math.abs(v).toLocaleString('fr-FR')}` : v.toLocaleString('fr-FR');
 }
 
-function renderGaugeIcon(key: GaugeKey, className = 'h-4 w-4') {
-  switch (key) {
-    case 'serNeg':
-      return <Minus className={className} aria-hidden="true" />;
-    case 'serPos':
-      return <Plus className={className} aria-hidden="true" />;
-    case 'endu':
-      return <Zap className={className} aria-hidden="true" />;
-    case 'matu':
-      return <Droplets className={className} aria-hidden="true" />;
-    case 'amour':
-      return <Heart className={className} aria-hidden="true" />;
-    case 'xp':
-      return (
-        <span className="font-mono text-[0.6875rem] font-black leading-none tracking-tight">
-          XP
-        </span>
-      );
-  }
+function renderGaugeIcon(key: GaugeKey, className = 'h-4 w-4', size = 18) {
+  const fallback = (() => {
+    switch (key) {
+      case 'serNeg':
+        return <Minus className={className} aria-hidden="true" />;
+      case 'serPos':
+        return <Plus className={className} aria-hidden="true" />;
+      case 'endu':
+        return <Zap className={className} aria-hidden="true" />;
+      case 'matu':
+        return <Droplets className={className} aria-hidden="true" />;
+      case 'amour':
+        return <Heart className={className} aria-hidden="true" />;
+      case 'xp':
+        return (
+          <span className="font-mono text-[0.6875rem] font-black leading-none tracking-tight">
+            XP
+          </span>
+        );
+    }
+  })();
+
+  return (
+    <DofusAssetIcon
+      src={GAUGE_UI_ASSET_BY_KEY[key]}
+      alt=""
+      size={size}
+      className={className}
+      fallback={fallback}
+    />
+  );
 }
 
 function getBlockedReason(key: GaugeKey, serenity: number): string | null {
@@ -247,7 +261,6 @@ const StatCircleRing: React.FC<MiniRingProps> = ({
       style={{
         width: dim,
         height: dim,
-        boxShadow: active ? `0 0 16px ${color}38` : undefined,
       }}
     >
       <svg
@@ -406,9 +419,9 @@ export const EnclosSandbox: React.FC = () => {
 
         <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-white/10 bg-[#0c0d10] px-4 py-3 sm:gap-5">
           {[
-            { label: 'Endurance', color: '#facc15', icon: <Zap className="h-4 w-4" /> },
-            { label: 'Maturité', color: '#38bdf8', icon: <Droplets className="h-4 w-4" /> },
-            { label: 'Amour', color: '#fb7185', icon: <Heart className="h-4 w-4" /> },
+            { label: 'Endurance', color: '#facc15', icon: renderGaugeIcon('endu', 'h-4 w-4', 18) },
+            { label: 'Maturité', color: '#38bdf8', icon: renderGaugeIcon('matu', 'h-4 w-4', 18) },
+            { label: 'Amour', color: '#fb7185', icon: renderGaugeIcon('amour', 'h-4 w-4', 18) },
           ].map((stat, idx) => (
             <React.Fragment key={stat.label}>
               <div className="flex items-center gap-2.5">
@@ -437,7 +450,7 @@ export const EnclosSandbox: React.FC = () => {
 
           <span className="font-mono text-base text-zinc-500">=</span>
 
-          <span className="rounded-full border border-lime-400/50 bg-lime-400/10 px-3.5 py-1 text-xs font-bold text-lime-300 shadow-[0_0_18px_rgba(163,230,53,0.14)]">
+          <span className="rounded-full border border-lime-400/40 bg-lime-400/10 px-3.5 py-1 text-xs font-bold text-lime-300">
             Monture féconde
           </span>
         </div>
@@ -456,7 +469,7 @@ export const EnclosSandbox: React.FC = () => {
                   onClick={() => loadMission(m)}
                   className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
                     selected
-                      ? 'border-[#f5b82e]/60 bg-[#f5b82e]/15 text-[#f5b82e]'
+                      ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                       : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-[#f4f4f5]'
                   }`}
                 >
@@ -501,7 +514,10 @@ export const EnclosSandbox: React.FC = () => {
           </div>
         </div>
 
-        <p className="flex items-start gap-2 text-xs text-zinc-300">
+        <p
+          key={currentMission.id}
+          className="animate-panel-enter flex items-start gap-2 text-xs text-zinc-300"
+        >
           <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f5b82e]" aria-hidden="true" />
           <span>{currentMission.goal}</span>
         </p>
@@ -538,7 +554,7 @@ export const EnclosSandbox: React.FC = () => {
                       isActive
                         ? isBlocked
                           ? 'border-amber-400/75 bg-amber-500/10'
-                          : 'border-lime-300/70 bg-[#13161d] shadow-[0_0_16px_rgba(163,230,53,0.16)]'
+                          : 'border-lime-300/70 bg-[#13161d]'
                         : 'border-transparent bg-transparent hover:border-white/15 hover:bg-white/[0.03]'
                     }`}
                   >
@@ -642,7 +658,7 @@ export const EnclosSandbox: React.FC = () => {
           <div
             className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
               isPlaying
-                ? 'border-[#f5b82e]/70 bg-[#f5b82e]/15 text-[#f5b82e] shadow-[0_0_16px_rgba(245,184,46,0.3)]'
+                ? 'border-white/[0.28] bg-[#27272a] text-[#f5b82e]'
                 : 'border-white/10 bg-[#0c0d10] text-zinc-500'
             }`}
           >
@@ -660,7 +676,10 @@ export const EnclosSandbox: React.FC = () => {
                 <span className="rounded border border-white/15 bg-[#232733] px-1.5 py-0.5 font-mono text-[0.625rem] font-bold text-zinc-200">
                   GEN. 1
                 </span>
-                <span className="text-xs text-sky-300">♂ Mâle</span>
+                <span className="inline-flex items-center gap-1 text-xs text-sky-300">
+                  <SexIcon sex="M" className="h-3 w-3" />
+                  <span>Mâle</span>
+                </span>
                 <span
                   className={`rounded border px-1.5 py-0.5 text-[0.625rem] font-bold ${
                     isFeconde
@@ -696,9 +715,9 @@ export const EnclosSandbox: React.FC = () => {
             {/* 3 anneaux + valeurs chiffrées */}
             <div className="grid grid-cols-3 gap-2 text-center">
               {[
-                { label: 'Endu', val: sim.endu, color: '#facc15', active: enduZone, icon: <Zap className="h-4 w-4" /> },
-                { label: 'Matu', val: sim.matu, color: '#38bdf8', active: matuZone, icon: <Droplets className="h-4 w-4" /> },
-                { label: 'Amour', val: sim.amour, color: '#fb7185', active: amourZone, icon: <Heart className="h-4 w-4" /> },
+                { label: 'Endu', val: sim.endu, color: '#facc15', active: enduZone, icon: renderGaugeIcon('endu', 'h-4 w-4', 18) },
+                { label: 'Matu', val: sim.matu, color: '#38bdf8', active: matuZone, icon: renderGaugeIcon('matu', 'h-4 w-4', 18) },
+                { label: 'Amour', val: sim.amour, color: '#fb7185', active: amourZone, icon: renderGaugeIcon('amour', 'h-4 w-4', 18) },
               ].map((st) => (
                 <div key={st.label} className="flex flex-col items-center gap-1">
                   <StatCircleRing
@@ -794,20 +813,22 @@ export const EnclosSandbox: React.FC = () => {
             {/* Bande 1 : Endurance (0% -> 50%) */}
             <div className="relative h-12 rounded-lg bg-[#13151a]/70">
               <div
-                className={`absolute inset-y-0 left-0 flex w-1/2 items-center justify-between gap-2 rounded-lg border px-3 transition ${
+                className={`absolute inset-y-0 left-0 flex w-1/2 flex-col items-start justify-center gap-0.5 rounded-lg border px-2 transition sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-3 ${
                   enduZone
                     ? 'border-yellow-400/65 bg-yellow-400/12 text-[#f4f4f5]'
                     : 'border-white/10 bg-[#13151a] text-zinc-500'
                 }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Zap className="h-3.5 w-3.5 shrink-0 text-yellow-300" />
-                  <span className="text-[0.6875rem] font-bold">ENDURANCE</span>
+                <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                  {renderGaugeIcon('endu', 'h-3.5 w-3.5 shrink-0', 14)}
+                  <span className="truncate text-[0.625rem] font-bold leading-none sm:text-[0.6875rem]">
+                    ENDURANCE
+                  </span>
                   <span className="hidden text-[0.6875rem] opacity-75 sm:inline">
                     Sérénité négative
                   </span>
                 </div>
-                <span className="font-mono text-xs font-bold tabular-nums">
+                <span className="font-mono text-[0.6875rem] font-bold leading-none tabular-nums sm:text-xs">
                   {formatNum(sim.endu)}
                 </span>
               </div>
@@ -816,21 +837,23 @@ export const EnclosSandbox: React.FC = () => {
             {/* Bande 2 : Maturité (30% -> 70%) */}
             <div className="relative h-12 rounded-lg bg-[#13151a]/70">
               <div
-                className={`absolute inset-y-0 flex items-center justify-between gap-2 rounded-lg border px-3 transition ${
+                className={`absolute inset-y-0 flex flex-col items-start justify-center gap-0.5 rounded-lg border px-2 transition sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-3 ${
                   matuZone
                     ? 'border-sky-400/70 bg-sky-400/12 text-[#f4f4f5]'
                     : 'border-white/10 bg-[#13151a] text-zinc-500'
                 }`}
                 style={{ left: '30%', width: '40%' }}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Droplets className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                  <span className="text-[0.6875rem] font-bold">MATURITÉ</span>
+                <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                  {renderGaugeIcon('matu', 'h-3.5 w-3.5 shrink-0', 14)}
+                  <span className="truncate text-[0.625rem] font-bold leading-none sm:text-[0.6875rem]">
+                    MATURITÉ
+                  </span>
                   <span className="hidden font-mono text-[0.6875rem] opacity-75 md:inline">
                     −2 000 à 2 000
                   </span>
                 </div>
-                <span className="font-mono text-xs font-bold tabular-nums">
+                <span className="font-mono text-[0.6875rem] font-bold leading-none tabular-nums sm:text-xs">
                   {formatNum(sim.matu)}
                 </span>
               </div>
@@ -839,20 +862,22 @@ export const EnclosSandbox: React.FC = () => {
             {/* Bande 3 : Amour (50% -> 100%) */}
             <div className="relative h-12 rounded-lg bg-[#13151a]/70">
               <div
-                className={`absolute inset-y-0 right-0 flex w-1/2 items-center justify-between gap-2 rounded-lg border px-3 transition ${
+                className={`absolute inset-y-0 right-0 flex w-1/2 flex-col items-start justify-center gap-0.5 rounded-lg border px-2 transition sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-3 ${
                   amourZone
                     ? 'border-rose-400/70 bg-rose-400/12 text-[#f4f4f5]'
                     : 'border-white/10 bg-[#13151a] text-zinc-500'
                 }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Heart className="h-3.5 w-3.5 shrink-0 text-rose-300" />
-                  <span className="text-[0.6875rem] font-bold">AMOUR</span>
+                <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                  {renderGaugeIcon('amour', 'h-3.5 w-3.5 shrink-0', 14)}
+                  <span className="truncate text-[0.625rem] font-bold leading-none sm:text-[0.6875rem]">
+                    AMOUR
+                  </span>
                   <span className="hidden text-[0.6875rem] opacity-75 sm:inline">
                     Sérénité positive
                   </span>
                 </div>
-                <span className="font-mono text-xs font-bold tabular-nums">
+                <span className="font-mono text-[0.6875rem] font-bold leading-none tabular-nums sm:text-xs">
                   {formatNum(sim.amour)}
                 </span>
               </div>
@@ -882,11 +907,11 @@ export const EnclosSandbox: React.FC = () => {
 
           <div className="mt-2.5 grid grid-cols-4 place-items-center gap-2 border-t border-white/10 pt-2.5">
             {[
-              { idx: 0, target: -3500, color: '#f87171', Icon: Frown },
-              { idx: 1, target: -1000, color: '#c084fc', Icon: Meh },
-              { idx: 2, target: 1000, color: '#e879f9', Icon: Smile },
-              { idx: 3, target: 3500, color: '#a3e635', Icon: Smile },
-            ].map(({ idx, target, color, Icon }) => {
+              { idx: 0, target: -3500, color: '#f87171', src: '/assets/dofus/ui-serenity-1.png', Icon: Frown },
+              { idx: 1, target: -1000, color: '#c084fc', src: '/assets/dofus/ui-serenity-2.png', Icon: Meh },
+              { idx: 2, target: 1000, color: '#e879f9', src: '/assets/dofus/ui-serenity-3.png', Icon: Smile },
+              { idx: 3, target: 3500, color: '#a3e635', src: '/assets/dofus/ui-serenity-4.png', Icon: Smile },
+            ].map(({ idx, target, color, src, Icon }) => {
               const active = moodIndex === idx;
               return (
                 <button
@@ -896,7 +921,7 @@ export const EnclosSandbox: React.FC = () => {
                     e.stopPropagation();
                     setSim((p) => ({ ...p, serenity: target }));
                   }}
-                  className={`flex h-7 w-7 items-center justify-center rounded-full border transition ${
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
                     active
                       ? 'scale-110 border-white/50 bg-white/10'
                       : 'border-transparent opacity-35 hover:opacity-75'
@@ -907,7 +932,13 @@ export const EnclosSandbox: React.FC = () => {
                   }}
                   aria-label={`Régler la sérénité à ${target}`}
                 >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  <DofusAssetIcon
+                    src={src}
+                    alt=""
+                    size={22}
+                    className="h-5.5 w-5.5"
+                    fallback={<Icon className="h-4 w-4" aria-hidden="true" />}
+                  />
                 </button>
               );
             })}

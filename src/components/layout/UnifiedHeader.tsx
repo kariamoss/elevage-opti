@@ -2,14 +2,8 @@ import React, { useMemo } from 'react';
 import {
   Undo2,
   Settings,
-  BookOpen,
   Sparkles,
-  Warehouse,
-  HeartHandshake,
-  Recycle,
-  Fence,
   Trophy,
-  GitBranch,
   Crosshair,
   X,
   Clock,
@@ -19,6 +13,8 @@ import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
 import { ActiveTab, useBreedingStore } from '../../store/useBreedingStore';
 import { useEnclosTimers } from '../../store/useEnclosTimersStore';
 import { SpeciesId } from '../../types/breeding';
+import { DofusAssetIcon } from '../common/DofusAssetIcon';
+import { mergeCaptureSessionSuggestions } from '../../utils/captureSuggestions';
 
 export type WorkspaceMode = 'elevage' | 'enclos';
 
@@ -35,7 +31,9 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
 }) => {
   const {
     state,
+    computedPlan,
     activeMatingLines,
+    cloningPlans,
     canUndo,
     lastUndoLabel,
     undo,
@@ -69,25 +67,61 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   const badges = useMemo(() => {
     let fecondTotal = 0;
     let fertileTotal = 0;
-    let sterileTotal = 0;
-    for (const sc of Object.values(stock)) {
+    const remainingFecondPool: Record<string, { M: number; F: number }> = {};
+
+    for (const [id, sc] of Object.entries(stock)) {
       fecondTotal += sc.fecond.M + sc.fecond.F;
       fertileTotal += sc.fertile.M + sc.fertile.F;
-      sterileTotal += sc.sterile.M + sc.sterile.F;
+      remainingFecondPool[id] = { M: sc.fecond.M, F: sc.fecond.F };
     }
 
-    const remainingMatings = activeMatingLines.reduce(
-      (acc, l) => acc + Math.max(0, l.plannedCount - l.completedCount),
+    let remainingMatings = 0;
+    for (const l of activeMatingLines) {
+      const wanted = Math.max(0, l.plannedCount - l.completedCount);
+      if (wanted <= 0) continue;
+      const mPool = remainingFecondPool[l.maleId];
+      const fPool = remainingFecondPool[l.femaleId];
+      const feasible = Math.min(wanted, mPool?.M ?? 0, fPool?.F ?? 0);
+      if (feasible > 0 && mPool && fPool) {
+        mPool.M -= feasible;
+        fPool.F -= feasible;
+        remainingMatings += feasible;
+      }
+    }
+
+    const effectiveCaptures = mergeCaptureSessionSuggestions(
+      computedPlan.captureSuggestions,
+      state.captureSessions[sp]
+    );
+    const urgentCapturesCount = effectiveCaptures
+      .filter((c) => c.urgency === 'immediate')
+      .reduce((acc, c) => acc + c.immediateCount, 0);
+
+    const toDestroyCount = cloningPlans.reduce(
+      (acc, g) =>
+        acc +
+        g.extractions.reduce((s, e) => s + e.count, 0) +
+        g.fertileExtractions.reduce((s, e) => s + e.count, 0),
+      0
+    );
+
+    const cloneResultCount = cloningPlans.reduce(
+      (acc, g) =>
+        acc +
+        g.pairs.reduce((s, p) => s + p.repeatCount, 0) +
+        g.estimatedSteriles.reduce((s, item) => s + Math.floor(item.total / 2), 0),
       0
     );
 
     return {
       fecondTotal,
       fertileTotal,
-      sterileTotal,
+      urgentCapturesCount,
       remainingMatings,
+      toDestroyCount,
+      cloneResultCount,
     };
-  }, [stock, activeMatingLines]);
+  }, [stock, activeMatingLines, computedPlan.captureSuggestions, state.captureSessions, sp, cloningPlans]);
 
   const generations = useMemo(() => {
     return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((gen) => {
@@ -128,72 +162,118 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   const activeUndo = workspaceMode === 'enclos' ? enclos.undo : undo;
   const activeScopeName = workspaceMode === 'enclos' ? 'Enclos' : 'Élevage';
 
+  interface NavBadgeDef {
+    value: number;
+    className: string;
+    title?: string;
+    dotClassName?: string;
+  }
+
   const navItems: {
     id: ActiveTab;
     stepNum?: string;
     label: string;
-    icon: React.ReactNode;
-    badge?: number;
-    badgeClass?: string;
+    badges?: NavBadgeDef[];
   }[] = [
     {
       id: 'stable',
       stepNum: '1',
       label: 'Étable',
-      icon: <Warehouse className="h-3.5 w-3.5 shrink-0" />,
-      badge: badges.fecondTotal,
-      badgeClass:
-        badges.fecondTotal > 0
-          ? 'border border-white/10 bg-[#1a1d24] text-zinc-300'
-          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
-    },
-    {
-      id: 'mating',
-      stepNum: '2',
-      label: 'Accoupler',
-      icon: <HeartHandshake className="h-3.5 w-3.5 shrink-0" />,
-      badge: badges.remainingMatings,
-      badgeClass:
-        badges.remainingMatings > 0
-          ? 'border border-white/15 bg-[#1a1d24] text-zinc-100'
-          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
-    },
-    {
-      id: 'cloning',
-      stepNum: '3',
-      label: 'Cloner',
-      icon: <Recycle className="h-3.5 w-3.5 shrink-0" />,
-      badge: badges.sterileTotal,
-      badgeClass:
-        badges.sterileTotal > 0
-          ? 'border border-rose-400/25 bg-[#1a1d24] text-rose-300'
-          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+      badges: [
+        {
+          value: badges.fecondTotal,
+          title: `${badges.fecondTotal} monture(s) féconde(s)`,
+          className:
+            badges.fecondTotal > 0
+              ? 'border border-white/10 bg-[#1a1d24] text-zinc-300'
+              : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+        },
+        ...(badges.urgentCapturesCount > 0
+          ? [
+              {
+                value: badges.urgentCapturesCount,
+                title: `${badges.urgentCapturesCount} capture${badges.urgentCapturesCount > 1 ? 's' : ''} G1 urgente${badges.urgentCapturesCount > 1 ? 's' : ''}`,
+                className:
+                  'inline-flex items-center gap-1 border border-amber-400/35 bg-[#1a1d24] text-amber-300',
+                dotClassName: 'h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5b82e]',
+              },
+            ]
+          : []),
+      ],
     },
     {
       id: 'enclosure',
-      stepNum: '4',
+      stepNum: '2',
       label: 'Enclos',
-      icon: <Fence className="h-3.5 w-3.5 shrink-0" />,
-      badge: badges.fertileTotal,
-      badgeClass:
-        badges.fertileTotal > 0
-          ? 'border border-sky-400/25 bg-[#1a1d24] text-sky-300'
-          : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+      badges: [
+        {
+          value: badges.fertileTotal,
+          title: `${badges.fertileTotal} monture(s) non féconde(s)`,
+          className:
+            badges.fertileTotal > 0
+              ? 'border border-sky-400/25 bg-[#1a1d24] text-sky-300'
+              : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+        },
+      ],
+    },
+    {
+      id: 'mating',
+      stepNum: '3',
+      label: 'Accoupler',
+      badges: [
+        {
+          value: badges.remainingMatings,
+          title: `${badges.remainingMatings} accouplement${badges.remainingMatings > 1 ? 's' : ''} réel${badges.remainingMatings > 1 ? 's' : ''} restant${badges.remainingMatings > 1 ? 's' : ''}`,
+          className:
+            badges.remainingMatings > 0
+              ? 'border border-white/15 bg-[#1a1d24] text-zinc-100'
+              : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+        },
+      ],
+    },
+    {
+      id: 'cloning',
+      stepNum: '4',
+      label: 'Cloner',
+      badges:
+        badges.toDestroyCount === 0 && badges.cloneResultCount === 0
+          ? [
+              {
+                value: 0,
+                title: '0 monture à supprimer / extraire ou cloner',
+                className: 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+              },
+            ]
+          : [
+              {
+                value: badges.toDestroyCount,
+                title: `${badges.toDestroyCount} monture${badges.toDestroyCount > 1 ? 's' : ''} à supprimer / extraire`,
+                className:
+                  badges.toDestroyCount > 0
+                    ? 'border border-rose-400/25 bg-[#1a1d24] text-rose-300'
+                    : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+              },
+              {
+                value: badges.cloneResultCount,
+                title: `${badges.cloneResultCount} monture${badges.cloneResultCount > 1 ? 's' : ''} obtenue${badges.cloneResultCount > 1 ? 's' : ''} par clonage (2 → 1)`,
+                className:
+                  badges.cloneResultCount > 0
+                    ? 'border border-emerald-400/25 bg-[#1a1d24] text-emerald-300'
+                    : 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
+              },
+            ],
     },
     {
       id: 'achievements',
       label: 'Succès',
-      icon: <Trophy className="h-3.5 w-3.5 shrink-0" />,
     },
     {
       id: 'tree',
       label: 'Arbre',
-      icon: <GitBranch className="h-3.5 w-3.5 shrink-0" />,
     },
     {
       id: 'guide',
       label: 'Guide',
-      icon: <BookOpen className="h-3.5 w-3.5 shrink-0" />,
     },
   ];
 
@@ -221,8 +301,14 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                   3.7
                 </span>
                 {workspaceMode === 'elevage' && state.almanaxBonusActive && (
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-amber-400/40">
-                    <Sparkles className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-1.5 rounded bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-amber-400/40">
+                    <DofusAssetIcon
+                      src="/assets/dofus/almanax.png"
+                      alt="Dolmanax"
+                      size={16}
+                      className="h-4 w-4"
+                      fallback={<Sparkles className="h-3 w-3" />}
+                    />
                     Almanax +20%
                   </span>
                 )}
@@ -239,13 +325,12 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                 type="button"
                 aria-pressed={workspaceMode === 'elevage'}
                 onClick={() => onChangeWorkspaceMode('elevage')}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-[0.8125rem] ${
+                className={`inline-flex items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-[0.8125rem] ${
                   workspaceMode === 'elevage'
                     ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                     : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
                 }`}
               >
-                <HeartHandshake className="h-4 w-4" />
                 <span>Élevage</span>
               </button>
               <button
@@ -259,7 +344,6 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                     : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
                 }`}
               >
-                <Clock className="h-4 w-4" />
                 <span>Enclos &amp; Timers</span>
                 {(enclos.activeTimerCount > 0 || enclos.doneTimerCount > 0) && (
                   <span
@@ -432,13 +516,21 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                           {item.stepNum}
                         </span>
                       )}
-                      {item.icon}
                       <span className="truncate">{item.label}</span>
-                      {item.badge !== undefined && (
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold leading-none tabular-nums ${item.badgeClass}`}
-                        >
-                          {item.badge}
+                      {item.badges && item.badges.length > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                          {item.badges.map((b, bIdx) => (
+                            <span
+                              key={bIdx}
+                              title={b.title}
+                              className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold leading-none tabular-nums ${b.className}`}
+                            >
+                              {b.dotClassName && (
+                                <span className={b.dotClassName} aria-hidden="true" />
+                              )}
+                              {b.value}
+                            </span>
+                          ))}
                         </span>
                       )}
                     </button>
@@ -455,7 +547,13 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                 title="Voir le détail des succès G1 à G10"
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 font-mono text-xs text-zinc-300 tabular-nums transition hover:border-white/25 hover:text-[#f4f4f5]"
               >
-                <Trophy className="h-3.5 w-3.5 text-emerald-400/80" />
+                <DofusAssetIcon
+                  src="/assets/dofus/ui-succes.png"
+                  alt=""
+                  size={15}
+                  className="h-4 w-4"
+                  fallback={<Trophy className="h-3.5 w-3.5 text-emerald-400/80" />}
+                />
                 <span>
                   {activeSummary.done}/{activeSummary.total}
                 </span>

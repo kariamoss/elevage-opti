@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Dices, Recycle } from 'lucide-react';
+import { ArrowRight, Dices } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../../data';
 import { SpeciesId } from '../../../types/breeding';
 import { MountBadge } from '../../common/MountBadge';
+import { SexIcon } from '../../common/SexIcon';
 
 interface CloningSimulatorProps {
   species: SpeciesId;
@@ -60,9 +61,8 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
   return (
     <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
       <div className="space-y-1">
-        <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-          <Recycle className="h-4 w-4 text-zinc-400" aria-hidden="true" />
-          <span>Labo de clonage 2 → 1</span>
+        <h2 className="text-base font-bold text-[#f4f4f5]">
+          Labo de clonage 2 → 1
         </h2>
         <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
           Teste différentes paires de montures <strong className="text-[#f4f4f5]">Stériles</strong> de
@@ -101,7 +101,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                     key={s}
                     type="button"
                     onClick={() => p.setSex(s)}
-                    className={`flex-1 rounded border py-1 font-mono text-xs font-bold transition ${
+                    className={`flex-1 inline-flex items-center justify-center gap-1 rounded border py-1 font-mono text-xs font-bold transition ${
                       p.sex === s
                         ? s === 'M'
                           ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
@@ -109,7 +109,8 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                         : 'border-white/10 bg-[#13151a] text-zinc-400'
                     }`}
                   >
-                    {s === 'M' ? '♂ Mâle' : '♀ Femelle'}
+                    <SexIcon sex={s} className="h-3 w-3" />
+                    <span>{s === 'M' ? 'Mâle' : 'Femelle'}</span>
                   </button>
                 ))}
               </div>
@@ -160,7 +161,10 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
           </div>
 
           {lastRoll && SPECIES_REGISTRY[species].byId[lastRoll.nodeId] && (
-            <div className="flex items-center justify-between rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs">
+            <div
+              key={lastRoll.count}
+              className="animate-panel-enter flex items-center justify-between rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs"
+            >
               <span className="text-emerald-200">Tirage #{lastRoll.count} :</span>
               <MountBadge
                 node={SPECIES_REGISTRY[species].byId[lastRoll.nodeId]}

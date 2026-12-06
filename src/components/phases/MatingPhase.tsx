@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ArrowRight,
   Info,
-  Baby,
   ChevronDown,
   Search,
   X,
@@ -16,6 +15,8 @@ import { getPossibleFailureOutcomes } from '../../engine/matingOutcomes';
 import { useBreedingStore, CelebrationAnchor } from '../../store/useBreedingStore';
 import { MatingLine, MountNode, Sex } from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
+import { DofusAssetIcon } from '../common/DofusAssetIcon';
+import { SexIcon } from '../common/SexIcon';
 import { createMountSearchMatcher } from '../../utils/search';
 
 function getMatingAnchor(
@@ -56,6 +57,7 @@ export const MatingPhase: React.FC = () => {
     setAutoReoptimizeMating,
     recordMatingAttempt,
     setActiveTab,
+    openStableCaptures,
   } = useBreedingStore();
 
   const sp = state.activeSpecies;
@@ -76,6 +78,12 @@ export const MatingPhase: React.FC = () => {
   const [completedOpen, setCompletedOpen] = useState(false);
   const [highlightedLineIds, setHighlightedLineIds] = useState<Set<string>>(() => new Set());
   const prevPlannedReadyIdsRef = useRef<Set<string>>(new Set());
+
+  const isBeginnerStep2 =
+    state.onboarding.mode === 'beginner_guide' &&
+    state.onboarding.status === 'in_progress' &&
+    !state.isDemo &&
+    state.onboarding.beginnerStep === 2;
 
   const resetFailDrawerState = () => {
     setFailSearch('');
@@ -127,8 +135,12 @@ export const MatingPhase: React.FC = () => {
       fails += l.failuresCount;
     }
 
+    let totalFecond = 0;
+    let totalFertile = 0;
     let totalSterile = 0;
     for (const counts of Object.values(stock)) {
+      totalFecond += counts.fecond.M + counts.fecond.F;
+      totalFertile += counts.fertile.M + counts.fertile.F;
       totalSterile += counts.sterile.M + counts.sterile.F;
     }
 
@@ -139,6 +151,8 @@ export const MatingPhase: React.FC = () => {
       succM,
       succF,
       fails,
+      totalFecond,
+      totalFertile,
       totalSterile,
     };
   }, [activeMatingLines, stock]);
@@ -313,7 +327,13 @@ export const MatingPhase: React.FC = () => {
           title={makina.reason}
           className="inline-flex cursor-help items-center gap-1 rounded border border-fuchsia-400/35 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-fuchsia-200 tabular-nums"
         >
-          <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />
+          <DofusAssetIcon
+            src="/assets/dofus/optimakina.png"
+            alt="Optimakina"
+            size={16}
+            className="h-4 w-4"
+            fallback={<Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />}
+          />
           <span>
             Optimakina G{makina.minMakinaGen}+ ({makina.effectiveRate}%)
           </span>
@@ -332,9 +352,18 @@ export const MatingPhase: React.FC = () => {
               : 'border-pink-400/35 text-pink-200'
           }`}
         >
-          <Sparkles className={`h-3.5 w-3.5 ${wantM ? 'text-sky-400' : 'text-pink-400'}`} />
-          <span>
-            Animakina G{makina.minMakinaGen}+ → {wantM ? '♂' : '♀'}
+          <DofusAssetIcon
+            src="/assets/dofus/animakina.png"
+            alt="Animakina"
+            size={16}
+            className="h-4 w-4"
+            fallback={
+              <Sparkles className={`h-3.5 w-3.5 ${wantM ? 'text-sky-400' : 'text-pink-400'}`} />
+            }
+          />
+          <span className="inline-flex items-center gap-1">
+            <span>Animakina G{makina.minMakinaGen}+ →</span>
+            <SexIcon sex={wantM ? 'M' : 'F'} className="h-3.5 w-3.5" />
           </span>
           <Info
             className={`h-3 w-3 shrink-0 ${wantM ? 'text-sky-300/70' : 'text-pink-300/70'}`}
@@ -461,18 +490,18 @@ export const MatingPhase: React.FC = () => {
             onClick={(e) => handlePickFailBaby(node.id, 'M', e.currentTarget)}
             aria-label={`Échec avec naissance ${node.name} mâle`}
             title={`Ajouter ${node.name} ♂ en enclos`}
-            className="rounded border border-sky-400/35 bg-[#1a1d24] px-2 py-1 text-xs font-bold text-sky-200 transition hover:border-sky-400/60 hover:bg-sky-500/15"
+            className="inline-flex items-center justify-center rounded border border-sky-400/35 bg-[#1a1d24] px-2 py-1 text-sky-200 transition hover:border-sky-400/60 hover:bg-sky-500/15"
           >
-            ♂
+            <SexIcon sex="M" className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={(e) => handlePickFailBaby(node.id, 'F', e.currentTarget)}
             aria-label={`Échec avec naissance ${node.name} femelle`}
             title={`Ajouter ${node.name} ♀ en enclos`}
-            className="rounded border border-pink-400/35 bg-[#1a1d24] px-2 py-1 text-xs font-bold text-pink-200 transition hover:border-pink-400/60 hover:bg-pink-500/15"
+            className="inline-flex items-center justify-center rounded border border-pink-400/35 bg-[#1a1d24] px-2 py-1 text-pink-200 transition hover:border-pink-400/60 hover:bg-pink-500/15"
           >
-            ♀
+            <SexIcon sex="F" className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -578,13 +607,26 @@ export const MatingPhase: React.FC = () => {
                 </span>{' '}
                 / {line.plannedCount} essais
               </div>
-              <div className="font-mono text-xs text-zinc-400 tabular-nums whitespace-nowrap">
-                {totalTargetBorn} ok ({line.targetSuccessesM}♂ · {line.targetSuccessesF}
-                ♀){line.failuresCount > 0 && ` · ${line.failuresCount} éch.`}
+              <div className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400 tabular-nums whitespace-nowrap">
+                <span>{totalTargetBorn} ok (</span>
+                <span className="inline-flex items-center gap-0.5">
+                  {line.targetSuccessesM}
+                  <SexIcon sex="M" className="h-3 w-3 text-sky-300" />
+                </span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-0.5">
+                  {line.targetSuccessesF}
+                  <SexIcon sex="F" className="h-3 w-3 text-pink-300" />
+                </span>
+                <span>){line.failuresCount > 0 && ` · ${line.failuresCount} éch.`}</span>
               </div>
             </div>
 
-            <div className="flex w-full items-center gap-1.5 sm:contents">
+            <div
+              className={`flex w-full items-center gap-1.5 sm:contents ${
+                isBeginnerStep2 && isTutorialFirstRow && canMateNow ? 'rounded-md animate-beginner-cue' : ''
+              }`}
+            >
               <button
                 type="button"
                 data-mating-action={`${line.id}-M`}
@@ -602,7 +644,9 @@ export const MatingPhase: React.FC = () => {
                 }}
                 className={`inline-flex min-h-9 sm:min-h-8 flex-1 sm:flex-none sm:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 sm:px-3 py-1.5 text-sm font-semibold transition ${
                   canMateNow
-                    ? 'border-sky-400/35 bg-[#1a1d24] text-sky-100 hover:border-sky-400/60 hover:bg-sky-500/15 active:scale-[0.98]'
+                    ? `border-sky-400/35 bg-[#1a1d24] text-sky-100 hover:border-sky-400/60 hover:bg-sky-500/15 active:scale-[0.98] ${
+                        isBeginnerStep2 && isTutorialFirstRow ? 'animate-beginner-cue' : ''
+                      }`
                     : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
                 }`}
               >
@@ -611,7 +655,10 @@ export const MatingPhase: React.FC = () => {
                     1
                   </kbd>
                 )}
-                <span className="whitespace-nowrap">+1 ♂</span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span>+1</span>
+                  <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
+                </span>
               </button>
 
               <button
@@ -640,7 +687,10 @@ export const MatingPhase: React.FC = () => {
                     2
                   </kbd>
                 )}
-                <span className="whitespace-nowrap">+1 ♀</span>
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span>+1</span>
+                  <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
+                </span>
               </button>
 
               {/* +1 Echec & Options Chevron (Failure Baby + Repro) */}
@@ -679,8 +729,9 @@ export const MatingPhase: React.FC = () => {
                   }`}
                 >
                   {reproBonus && (
-                    <span className="font-mono text-xs text-zinc-100 tabular-nums">
-                      +2e{reproBonus === 'M' ? '♂' : '♀'}
+                    <span className="inline-flex items-center gap-0.5 font-mono text-xs text-zinc-100 tabular-nums">
+                      <span>+2e</span>
+                      <SexIcon sex={reproBonus} className="h-3 w-3" />
                     </span>
                   )}
                   <ChevronDown
@@ -699,8 +750,7 @@ export const MatingPhase: React.FC = () => {
           <div className="mt-3.5 rounded-lg border border-white/15 bg-[#0c0d10] p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-200">
-                  <Baby className="h-4 w-4 text-zinc-400" />
+                <span className="text-sm font-semibold text-zinc-200">
                   Repro (+2e bébé cible au prochain 1 / 2) :
                 </span>
                 <div className="inline-flex items-center gap-1.5">
@@ -719,7 +769,7 @@ export const MatingPhase: React.FC = () => {
                             [line.id]: p[line.id] === sx ? null : sx,
                           }))
                         }
-                        className={`rounded border px-2.5 py-1 font-mono text-xs font-bold transition ${
+                        className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-mono text-xs font-bold transition ${
                           active
                             ? sx === 'M'
                               ? 'border-sky-400/60 bg-[#27272a] text-sky-200'
@@ -727,7 +777,8 @@ export const MatingPhase: React.FC = () => {
                             : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-zinc-100'
                         }`}
                       >
-                        +2e {sx === 'M' ? '♂' : '♀'}
+                        <span>+2e</span>
+                        <SexIcon sex={sx} className="h-3 w-3" />
                       </button>
                     );
                   })}
@@ -735,8 +786,10 @@ export const MatingPhase: React.FC = () => {
               </div>
 
               {reproBonus && (
-                <span className="text-xs text-zinc-300">
-                  Armé : +2e {reproBonus === 'M' ? '♂' : '♀'} au prochain clic cible
+                <span className="inline-flex items-center gap-1 text-xs text-zinc-300">
+                  <span>Armé : +2e</span>
+                  <SexIcon sex={reproBonus} className="h-3.5 w-3.5" />
+                  <span>au prochain clic cible</span>
                 </span>
               )}
             </div>
@@ -753,13 +806,12 @@ export const MatingPhase: React.FC = () => {
                     setFailReproMode((v) => !v);
                     setPendingFailBabies([]);
                   }}
-                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-bold transition ${
+                  className={`rounded border px-2.5 py-1 text-xs font-bold transition ${
                     failReproMode
                       ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
                       : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25'
                   }`}
                 >
-                  <Baby className="h-3.5 w-3.5 text-zinc-400" />
                   Repro (2 bébés)
                 </button>
                 {failReproMode && (
@@ -930,8 +982,18 @@ export const MatingPhase: React.FC = () => {
               <span className="font-mono font-bold text-zinc-100 tabular-nums">
                 {summary.succTotal}
               </span>
-              <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                ({summary.succM}♂ · {summary.succF}♀)
+              <span className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400 tabular-nums">
+                <span>(</span>
+                <span className="inline-flex items-center gap-0.5">
+                  {summary.succM}
+                  <SexIcon sex="M" className="h-3 w-3 text-sky-300" />
+                </span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-0.5">
+                  {summary.succF}
+                  <SexIcon sex="F" className="h-3 w-3 text-pink-300" />
+                </span>
+                <span>)</span>
               </span>
             </div>
           </div>
@@ -1041,23 +1103,36 @@ export const MatingPhase: React.FC = () => {
             Aucun couple fécond compatible n’est prêt pour tes succès restants.
           </p>
           <p className="text-sm text-zinc-400">
-            Ajoute des montures en <strong>1. Étable</strong> ou passe tes non fécondes en
-            fécondes dans <strong>4. Enclos &amp; Captures</strong>.
+            {summary.totalFecond === 0 && summary.totalFertile === 0
+              ? 'Commence par capturer ou importer tes premières montures en 1 Étable.'
+              : summary.totalFertile > 0
+              ? 'Passe tes montures non fécondes en fécondes dans 2 Enclos ou ajuste ton stock en 1 Étable.'
+              : 'Ajoute ou complète des paires dans 1 Étable pour débloquer le plan d’accouplement.'}
           </p>
-          <div className="flex justify-center gap-2.5 pt-1">
+          <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+            {summary.totalFecond === 0 && summary.totalFertile === 0 && (
+              <button
+                type="button"
+                onClick={openStableCaptures}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
+              >
+                <span>1 Étable → Captures G1</span>
+                <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab('stable')}
-              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-200 hover:border-white/25 hover:bg-zinc-800"
+              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
             >
-              Aller à l’Étable
+              1 Étable
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('enclosure')}
-              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 hover:border-white/25 hover:bg-zinc-800"
+              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/25 hover:bg-zinc-800"
             >
-              Enclos &amp; Captures
+              2 Enclos
             </button>
           </div>
         </section>

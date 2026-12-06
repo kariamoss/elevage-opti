@@ -109,7 +109,6 @@ export const FuelTankLab: React.FC = () => {
             style={{
               width: `${fillPct}%`,
               backgroundColor: `${currentTier.color}55`,
-              boxShadow: `0 0 18px ${currentTier.color}44`,
             }}
           />
           <div className="relative z-10 flex h-full">
@@ -140,7 +139,7 @@ export const FuelTankLab: React.FC = () => {
                 onClick={() => setFuel(presetTarget)}
                 className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition ${
                   fuel === presetTarget
-                    ? 'border-white/35 bg-[#1a1d24]'
+                    ? 'border-white/[0.28] bg-[#27272a]'
                     : 'border-white/10 bg-[#13151a] hover:border-white/25'
                 }`}
               >
@@ -164,7 +163,10 @@ export const FuelTankLab: React.FC = () => {
         </div>
 
         {/* Conseil contextuel selon le palier atteint */}
-        <p className="rounded-lg border border-white/10 bg-[#13151a] px-3 py-2 text-xs leading-relaxed text-zinc-300">
+        <p
+          key={fuel === 0 ? 'empty' : currentTierIdx}
+          className="animate-panel-enter rounded-lg border border-white/10 bg-[#13151a] px-3 py-2 text-xs leading-relaxed text-zinc-300"
+        >
           {fuel === 0 && (
             <>
               <strong>À sec :</strong> remplis toujours ton enclos avec 10 montures dedans — 1

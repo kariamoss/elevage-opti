@@ -1,11 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Trophy,
   Check,
   Search,
-  Crosshair,
-  CheckCheck,
-  RotateCcw,
   X,
   ChevronRight,
   ChevronDown,
@@ -14,6 +10,7 @@ import { SPECIES_REGISTRY } from '../../data';
 import { useBreedingStore } from '../../store/useBreedingStore';
 import { SpeciesAchievements, SpeciesId } from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
+import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
 import { createMountSearchMatcher } from '../../utils/search';
 
@@ -134,7 +131,12 @@ export const AchievementsView: React.FC = () => {
       <section className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Trophy className="h-4 w-4 text-zinc-400" />
+            <DofusAssetIcon
+              src="/assets/dofus/ui-succes.png"
+              alt=""
+              size={20}
+              className="h-5 w-5"
+            />
             <h1 className="text-base font-bold text-zinc-100">
               Succès {meta.labelPlural} —{' '}
               <span
@@ -303,18 +305,13 @@ export const AchievementsView: React.FC = () => {
                       onClick={() => setGenerationAchievements(gen, true)}
                       className="inline-flex min-h-8 items-center gap-1 rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-[#27272a]"
                     >
-                      <CheckCheck className="h-3.5 w-3.5 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
                       Tout cocher G{gen}
                     </button>
                   )}
                   {doneInGen > 0 && (
                     <ConfirmActionButton
-                      label={
-                        <span className="inline-flex items-center gap-1">
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Réinitialiser
-                        </span>
-                      }
+                      label="Réinitialiser"
                       confirmLabel={`Décocher G${gen}`}
                       title={`Décocher tous les succès G${gen}`}
                       ariaLabel={`Réinitialiser les succès G${gen}`}
@@ -386,9 +383,8 @@ export const AchievementsView: React.FC = () => {
                             }}
                             aria-label={`Cibler ${node.name} dans le planner`}
                             title={`Cibler ${node.name} dans le planner`}
-                            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/50 hover:bg-amber-400/10 hover:text-amber-300"
+                            className="inline-flex min-h-8 shrink-0 items-center rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/50 hover:bg-amber-400/10 hover:text-amber-300"
                           >
-                            <Crosshair className="h-3.5 w-3.5" />
                             <span>Cibler</span>
                           </button>
                         )}

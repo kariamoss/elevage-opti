@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { GitBranch, Crosshair, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
 import { useBreedingStore } from '../../store/useBreedingStore';
 import { MountBadge } from '../common/MountBadge';
@@ -170,9 +170,8 @@ export const LineageExplorer: React.FC = () => {
                 });
                 setActiveTab('mating');
               }}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-amber-300"
+              className="inline-flex min-h-8 items-center rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-amber-300"
             >
-              <Crosshair className="h-4 w-4" />
               Cibler dans le planner
             </button>
           )}
@@ -180,12 +179,9 @@ export const LineageExplorer: React.FC = () => {
 
         {/* Parent Recipes */}
         <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <GitBranch className="h-4 w-4 text-zinc-400" />
-            <h2 className="text-base font-bold text-zinc-100">
-              Recettes d’obtention ({activeNode.recipes.length})
-            </h2>
-          </div>
+          <h2 className="text-base font-bold text-zinc-100">
+            Recettes d’obtention ({activeNode.recipes.length})
+          </h2>
 
           {activeNode.generation === 1 ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 text-sm text-zinc-300">

@@ -2,30 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  Award,
-  BookOpen,
   ChevronDown,
-  Clock,
-  Compass,
-  Fence,
-  Hammer,
-  HeartHandshake,
-  HelpCircle,
-  Keyboard,
-  Lightbulb,
-  MapPin,
-  Percent,
-  Play,
-  Recycle,
-  Repeat,
-  Sparkles,
-  TrendingUp,
-  Trophy,
 } from 'lucide-react';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
 import { ActiveTab, useBreedingStore } from '../../store/useBreedingStore';
 import { CaptureTravelCommand } from '../common/CaptureTravelCommand';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
+import { SexIcon } from '../common/SexIcon';
 import { CapturePlayground } from './CapturePlayground';
 import { FuelTankLab } from './FuelTankLab';
 import { MatingChanceLab } from './MatingChanceLab';
@@ -109,7 +92,7 @@ const XP_MILESTONES = [
     xp: '~77k XP',
     baseRate: '50,1 %',
     optiRate: '70,1 %',
-    note: 'Passe la barre du 50/50 et tient encore dans 1 jauge T1.',
+    note: 'Passe la barre du 50/50 et tient encore dans 1 jauge T1 (Extrait).',
     costLevel: 3,
     accent: 'text-[#f5b82e] border-[#f5b82e]/35 bg-[#f5b82e]/10',
   },
@@ -170,6 +153,7 @@ interface BreedingStepItem {
   statusClass: string;
   action: string;
   targetTab: ActiveTab;
+  openCapturesSubTab?: boolean;
   tabLabel: string;
   ctaLabel?: string;
   ingameHint: string;
@@ -183,11 +167,12 @@ const BREEDING_LOOP_STEPS: readonly BreedingStepItem[] = [
     statusBadge: 'Non féconde',
     statusClass: 'border-sky-400/30 bg-[#1a1d24] text-sky-300',
     action: 'Ramène les sauvages G1 qui te manquent pour amorcer tes premiers couples.',
-    targetTab: 'enclosure',
-    tabLabel: '4 Enclos · ou 1 Étable',
-    ctaLabel: '4 Enclos',
+    targetTab: 'stable',
+    openCapturesSubTab: true,
+    tabLabel: '1 Étable · Captures G1',
+    ctaLabel: '1 Étable (Captures G1)',
     ingameHint:
-      'Dès ton retour de capture, déclare tes G1 dans l’outil : il te dira exactement lesquelles monter en priorité.',
+      'Dès ton retour de capture, déclare tes G1 dans 1 Étable → Captures G1 : l’outil te dira exactement lesquelles monter en priorité.',
   },
   {
     id: 'enclos',
@@ -197,7 +182,7 @@ const BREEDING_LOOP_STEPS: readonly BreedingStepItem[] = [
     statusClass: 'border-sky-400/30 bg-[#1a1d24] text-sky-300',
     action: 'Remplis Endu, Matu et Amour par lots de 10 jusqu’à passer Féconde.',
     targetTab: 'enclosure',
-    tabLabel: '4 Enclos',
+    tabLabel: '2 Enclos',
     ingameHint:
       'En jeu, active le filtre « Non féconde » : ne dépense du carburant que sur les montures réellement utiles au plan.',
   },
@@ -209,7 +194,7 @@ const BREEDING_LOOP_STEPS: readonly BreedingStepItem[] = [
     statusClass: 'border-emerald-400/30 bg-[#1a1d24] text-emerald-300',
     action: 'Croise tes paires prioritaires : le bébé naît et les deux parents deviennent Stériles.',
     targetTab: 'mating',
-    tabLabel: '2 Accoupler',
+    tabLabel: '3 Accoupler',
     ingameHint:
       'En jeu, passe sur le filtre « Féconde » puis clique sur +1 ♂, +1 ♀ ou +1 Échec après chaque naissance.',
   },
@@ -221,7 +206,7 @@ const BREEDING_LOOP_STEPS: readonly BreedingStepItem[] = [
     statusClass: 'border-rose-400/30 bg-[#1a1d24] text-rose-300',
     action: 'Transforme les inutiles en carburant, puis fusionne les autres 2 → 1.',
     targetTab: 'cloning',
-    tabLabel: '3 Cloner',
+    tabLabel: '4 Cloner',
     ingameHint:
       'Filtre « Stérile » en jeu : purge d’abord la section « À détruire » pour fabriquer ton carburant, puis clone les paires restantes.',
   },
@@ -230,20 +215,15 @@ const BREEDING_LOOP_STEPS: readonly BreedingStepItem[] = [
 export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
   const {
     state,
-    hasAnyUserProgress,
     guideLaunchNonce,
     setActiveTab: setAppTab,
+    openStableCaptures,
     startToolTour,
-    startBeginnerGuide,
+    launchBeginnerChecklist,
   } = useBreedingStore();
-
-  const isBeginnerActive =
-    state.onboarding.status === 'in_progress' &&
-    state.onboarding.mode === 'beginner_guide';
 
   const [activeTab, setActiveTab] = useState<GuideTab>(() => {
     if (initialTab) return initialTab;
-    if (isBeginnerActive || !hasAnyUserProgress) return 'debuter';
     return readLastGuideTab() ?? 'debuter';
   });
 
@@ -274,28 +254,24 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
     step: string;
     label: string;
     subtitle: string;
-    icon: React.ReactNode;
   }[] = [
     {
       id: 'debuter',
       step: '01',
       label: 'Débuter & Capture',
       subtitle: 'Familles, filets et métier',
-      icon: <Compass className="h-3.5 w-3.5 shrink-0" />,
     },
     {
       id: 'enclos',
       step: '02',
       label: 'Enclos & Sérénité',
       subtitle: 'Jauges, stats et carburants',
-      icon: <Clock className="h-3.5 w-3.5 shrink-0" />,
     },
     {
       id: 'reproduction',
       step: '03',
       label: 'Reproduction & Clonage',
       subtitle: 'Boucle, Makinas et taux',
-      icon: <Repeat className="h-3.5 w-3.5 shrink-0" />,
     },
   ];
 
@@ -308,17 +284,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <BookOpen className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-              <h1 className="text-base font-bold text-[#f4f4f5]">
-                Le Guide Interactif de l&apos;Élevage 3.7
-              </h1>
-              {isBeginnerActive && (
-                <span className="rounded border border-[#f5b82e]/40 bg-[#f5b82e]/15 px-2 py-0.5 text-[0.6875rem] font-semibold text-[#f5b82e]">
-                  Parcours débutant actif
-                </span>
-              )}
-            </div>
+            <h1 className="text-base font-bold text-[#f4f4f5]">
+              Le Guide Interactif de l&apos;Élevage 3.7
+            </h1>
             <p className="text-xs text-[#a1a1aa]">
               Teste chaque mécanique en direct avant de toucher à tes vraies montures en jeu.
             </p>
@@ -328,19 +296,17 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
             <button
               type="button"
               onClick={startToolTour}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+              className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
             >
-              <Play className="h-3.5 w-3.5 text-[#f5b82e]" aria-hidden="true" />
               <span>Tour de l&apos;outil (démo)</span>
             </button>
 
             <button
               type="button"
-              onClick={startBeginnerGuide}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+              onClick={launchBeginnerChecklist}
+              className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
             >
-              <Compass className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
-              <span>Guide débutant 3.7</span>
+              <span>Checklist 1re boucle</span>
             </button>
           </div>
         </div>
@@ -364,20 +330,19 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                   onClick={() => handleSelectTab(tab.id)}
                   className={`flex items-center gap-2.5 rounded-md border px-3.5 py-2 text-left transition ${
                     isSelected
-                      ? 'border-[#f5b82e]/50 bg-[#1a1d24] text-[#f4f4f5]'
+                      ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                       : 'border-transparent text-[#a1a1aa] hover:bg-[#13151a] hover:text-[#f4f4f5]'
                   }`}
                 >
                   <span
                     className={`font-mono text-[0.6875rem] font-bold ${
-                      isSelected ? 'text-[#f5b82e]' : 'text-zinc-500'
+                      isSelected ? 'text-zinc-100' : 'text-zinc-500'
                     }`}
                   >
                     {tab.step}
                   </span>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap">
-                      {tab.icon}
+                    <div className="text-xs font-semibold whitespace-nowrap">
                       <span>{tab.label}</span>
                     </div>
                     <p className="hidden truncate text-[0.6875rem] text-[#a1a1aa] sm:block">
@@ -396,19 +361,19 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           ===================================================================== */}
       {activeTab === 'debuter' && (
         <div
+          key="debuter"
           role="tabpanel"
           id="guide-panel-debuter"
           aria-labelledby="guide-tab-debuter"
-          className="space-y-6"
+          className="animate-panel-enter space-y-6"
         >
           {/* BLOC A — Les 3 familles + Métier Éleveur */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <section className="flex flex-col justify-between space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5">
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-                    <Sparkles className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-                    <span>Les 3 familles de montures</span>
+                  <h2 className="text-base font-bold text-[#f4f4f5]">
+                    Les 3 familles de montures
                   </h2>
                   <p className="text-xs leading-relaxed text-[#a1a1aa]">
                     Toutes suivent exactement les mêmes mécaniques d&apos;enclos — seule leur
@@ -449,12 +414,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 </div>
               </div>
 
-              <div className="flex items-start gap-2 rounded-lg border border-white/10 bg-[#0c0d10] px-3 py-2 text-xs text-zinc-300">
-                <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-                <span>
-                  Toute monture monte du <strong className="text-[#f4f4f5]">niv. 1 à 200</strong> et
-                  peut être équipée dès le niveau 60 (compte abonné).
-                </span>
+              <div className="rounded-lg border border-white/10 bg-[#0c0d10] px-3 py-2 text-xs text-zinc-300">
+                Toute monture monte du <strong className="text-[#f4f4f5]">niv. 1 à 200</strong> et
+                peut être équipée dès le niveau 60 (compte abonné).
               </div>
             </section>
 
@@ -463,7 +425,12 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
               <div className="space-y-3">
                 <div className="space-y-1">
                   <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-                    <Hammer className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
+                    <DofusAssetIcon
+                      src="/assets/dofus/job-eleveur.png"
+                      alt=""
+                      size={20}
+                      className="h-5 w-5"
+                    />
                     <span>Ton métier Éleveur monte tout seul</span>
                   </h2>
                   <p className="text-xs leading-relaxed text-[#a1a1aa]">
@@ -498,7 +465,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                     </span>
                     <span>
                       <strong className="text-[#f4f4f5]">Craft utile uniquement :</strong> filets,
-                      carburants d&apos;enclos et Makinas que tu vas vraiment consommer.
+                      carburants d&apos;enclos et Makinas (consommables d&apos;accouplement, voir Ch. 03)
+                      que tu vas vraiment consommer.
                     </span>
                   </li>
                 </ol>
@@ -539,9 +507,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           {/* BLOC C — Où trouver les sauvages G1 */}
           <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-                <MapPin className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
-                <span>Où capturer tes premières G1 ?</span>
+              <h2 className="text-base font-bold text-[#f4f4f5]">
+                Où capturer tes premières G1 ?
               </h2>
               <span className="text-xs text-[#a1a1aa]">Clic pour copier /zaap + /travel</span>
             </div>
@@ -579,9 +546,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
 
           {/* BLOC D — Questions de débutant (accordéon) */}
           <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
-            <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-              <HelpCircle className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
-              <span>Les 4 questions que tout le monde se pose en 3.7</span>
+            <h2 className="text-base font-bold text-[#f4f4f5]">
+              Les 4 questions que tout le monde se pose en 3.7
             </h2>
             <div className="space-y-2">
               {CAPTURE_FAQ.map((faq, idx) => {
@@ -639,10 +605,11 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           ===================================================================== */}
       {activeTab === 'enclos' && (
         <div
+          key="enclos"
           role="tabpanel"
           id="guide-panel-enclos"
           aria-labelledby="guide-tab-enclos"
-          className="space-y-6"
+          className="animate-panel-enter space-y-6"
         >
           {/* Règles clés 3.7 */}
           <section
@@ -681,13 +648,13 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           {/* Paliers XP redesignés (cartes visuelles) */}
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <div className="space-y-1">
-              <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-                <TrendingUp className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-                <span>Jusqu&apos;à quel niveau monter ses parents ?</span>
+              <h2 className="text-base font-bold text-[#f4f4f5]">
+                Jusqu&apos;à quel niveau monter ses parents ?
               </h2>
               <p className="text-xs text-[#a1a1aa]">
                 Monter tes parents augmente les chances d&apos;obtenir la génération supérieure, mais
-                l&apos;XP demandée grimpe vite. Voici les 5 paliers rentables :
+                l&apos;XP demandée grimpe vite. Voici les 5 paliers rentables (taux sans / avec
+                Optimakina +20 %) :
               </p>
             </div>
 
@@ -735,8 +702,15 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                   </div>
 
                   <div className="flex items-center justify-between gap-1 border-t border-white/10 pt-2 font-mono text-[0.6875rem] tabular-nums">
-                    <span className="text-zinc-400">{m.baseRate}</span>
-                    <span className="font-bold text-sky-300">{m.optiRate} Opti</span>
+                    <span className="text-zinc-400" title="Taux de base sans Optimakina">
+                      {m.baseRate}
+                    </span>
+                    <span
+                      className="font-bold text-sky-300"
+                      title="Taux avec Optimakina (+20 %)"
+                    >
+                      {m.optiRate} (+Opti)
+                    </span>
                   </div>
                 </div>
               ))}
@@ -746,9 +720,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           {/* Positions des 6 enclos (copie /zaap + /travel) */}
           <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
-                <Fence className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
-                <span>Tes 6 enclos au Village des Éleveurs</span>
+              <h2 className="text-sm font-bold text-[#f4f4f5]">
+                Tes 6 enclos au Village des Éleveurs
               </h2>
               <span className="text-xs text-[#a1a1aa]">Clic pour copier /zaap + /travel</span>
             </div>
@@ -794,17 +767,17 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           ===================================================================== */}
       {activeTab === 'reproduction' && (
         <div
+          key="reproduction"
           role="tabpanel"
           id="guide-panel-reproduction"
           aria-labelledby="guide-tab-reproduction"
-          className="space-y-6"
+          className="animate-panel-enter space-y-6"
         >
           {/* SECTION A — La routine en 4 étapes */}
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <div className="space-y-1">
-              <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-                <Repeat className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-                <span>La routine complète en 4 étapes</span>
+              <h2 className="text-base font-bold text-[#f4f4f5]">
+                La routine complète en 4 étapes
               </h2>
               <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
                 Une fois compris, tout l&apos;élevage 3.7 tourne autour de cette boucle calquée sur
@@ -823,8 +796,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                       onClick={() => setSelectedLoopId(item.id)}
                       className={`flex flex-col justify-between gap-2.5 rounded-xl border p-3.5 text-left transition ${
                         selected
-                          ? 'border-[#f5b82e]/55 bg-[#1a1d24]'
-                          : 'border-white/10 bg-[#0c0d10] hover:border-white/25'
+                          ? 'border-white/[0.28] bg-[#27272a]'
+                          : 'border-white/10 bg-[#0c0d10] hover:border-white/25 hover:bg-[#1a1d24]/50'
                       }`}
                     >
                       <div className="space-y-2">
@@ -856,11 +829,20 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
               })}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2.5 text-xs">
+            <div
+              key={selectedLoopStep.id}
+              className="animate-panel-enter flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2.5 text-xs"
+            >
               <p className="text-zinc-200">{selectedLoopStep.ingameHint}</p>
               <button
                 type="button"
-                onClick={() => setAppTab(selectedLoopStep.targetTab)}
+                onClick={() => {
+                  if (selectedLoopStep.openCapturesSubTab) {
+                    openStableCaptures();
+                  } else {
+                    setAppTab(selectedLoopStep.targetTab);
+                  }
+                }}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
               >
                 <span>Aller à {selectedLoopStep.ctaLabel ?? selectedLoopStep.tabLabel}</span>
@@ -891,9 +873,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
 
           {/* SECTION C — Calculateur visuel de probabilités + Fiches Makinas */}
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
-            <h2 className="flex items-center gap-2 text-base font-bold text-[#f4f4f5]">
-              <Percent className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-              <span>Accouplement, probabilités &amp; Makinas</span>
+            <h2 className="text-base font-bold text-[#f4f4f5]">
+              Accouplement, probabilités &amp; Makinas
             </h2>
 
             <MatingChanceLab
@@ -903,9 +884,8 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <div className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 text-xs">
-                <div className="flex items-center gap-2 font-bold text-[#f4f4f5]">
-                  <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                  <span>Couples prioritaires</span>
+                <div className="font-bold text-[#f4f4f5]">
+                  Couples prioritaires
                 </div>
                 <p className="mt-1.5 leading-relaxed text-zinc-300">
                   Un couple mis en avant valide directement un succès G2–G10 manquant ou produit un
@@ -920,7 +900,6 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                     alt="Optimakina"
                     size={28}
                     className="h-7 w-7"
-                    fallback={<Percent className="h-4 w-4 text-sky-300" aria-hidden="true" />}
                   />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -939,15 +918,15 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                     alt="Animakina"
                     size={28}
                     className="h-7 w-7"
-                    fallback={
-                      <HeartHandshake className="h-4 w-4 text-pink-300" aria-hidden="true" />
-                    }
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-bold text-[#f4f4f5]">
-                    Animakina (<span className="text-sky-300">♂</span> /{' '}
-                    <span className="text-pink-300">♀</span>)
+                  <div className="inline-flex items-center gap-1 font-bold text-[#f4f4f5]">
+                    <span>Animakina (</span>
+                    <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
+                    <span>/</span>
+                    <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
+                    <span>)</span>
                   </div>
                   <p className="mt-1 leading-relaxed text-zinc-300">
                     Force le sexe sur une paire bloquée (inutile en G10) et ouvre l&apos;accès aux
@@ -962,12 +941,22 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5">
               <h2 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
-                <Trophy className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
+                <DofusAssetIcon
+                  src="/assets/dofus/ui-succes.png"
+                  alt=""
+                  size={18}
+                  className="h-4.5 w-4.5"
+                />
                 <span>Ce que tu gagnes au bout du chemin</span>
               </h2>
               <ul className="space-y-2.5 text-xs leading-relaxed text-zinc-300 tabular-nums">
                 <li className="flex items-start gap-2.5">
-                  <Award className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+                  <DofusAssetIcon
+                    src="/assets/dofus/ui-succes.png"
+                    alt=""
+                    size={16}
+                    className="mt-0.5 h-4 w-4"
+                  />
                   <span>
                     <strong className="text-[#f4f4f5]">Succès :</strong> jusqu&apos;à{' '}
                     <strong className="font-mono text-[#f4f4f5]">1 211 points</strong> sur les
@@ -975,7 +964,12 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <Recycle className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
+                  <DofusAssetIcon
+                    src="/assets/dofus/carburant-extrait.png"
+                    alt="Carburant d'enclos"
+                    size={16}
+                    className="mt-0.5 h-4 w-4"
+                  />
                   <span>
                     <strong className="text-[#f4f4f5]">Autonomie carburant :</strong> tes montures
                     stériles financent tes propres Extraits, Philtres, Potions et Élixirs.
@@ -987,7 +981,6 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                     alt="Généton"
                     size={24}
                     className="h-6 w-6"
-                    fallback={<Sparkles className="h-4 w-4 shrink-0 text-amber-300" />}
                   />
                   <span>
                     <strong className="text-[#f4f4f5]">Génétons :</strong> monnaie dédiée à
@@ -998,20 +991,27 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
             </section>
 
             <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
-                <Keyboard className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
-                <span>Raccourcis clavier de l&apos;outil</span>
+              <h2 className="text-sm font-bold text-[#f4f4f5]">
+                Raccourcis clavier de l&apos;outil
               </h2>
               <ul className="space-y-2 text-xs leading-relaxed text-zinc-300">
                 <li>
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-sky-300">
                     1
                   </code>{' '}
-                  Cible ♂ ·{' '}
+                  <span className="inline-flex items-center gap-1 align-middle">
+                    <span>Cible</span>
+                    <SexIcon sex="M" className="h-3 w-3 text-sky-300" />
+                  </span>{' '}
+                  ·{' '}
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-pink-300">
                     2
                   </code>{' '}
-                  Cible ♀ ·{' '}
+                  <span className="inline-flex items-center gap-1 align-middle">
+                    <span>Cible</span>
+                    <SexIcon sex="F" className="h-3 w-3 text-pink-300" />
+                  </span>{' '}
+                  ·{' '}
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[#f4f4f5]">
                     3
                   </code>{' '}
@@ -1042,6 +1042,37 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
               </ul>
             </section>
           </div>
+
+          <section
+            aria-label="Passer à la pratique"
+            className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+          >
+            <div className="space-y-1">
+              <h2 className="text-sm font-bold text-[#f4f4f5]">
+                Prêt à passer à la pratique ?
+              </h2>
+              <p className="text-xs text-[#a1a1aa]">
+                Découvre l&apos;interface en 1 minute sur une étable démo ou lance ta checklist pas-à-pas.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={launchBeginnerChecklist}
+                className="inline-flex items-center rounded-lg border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+              >
+                <span>Démarrer ma 1re boucle en jeu</span>
+              </button>
+              <button
+                type="button"
+                onClick={startToolTour}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#f5b82e] px-4 py-2 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+              >
+                <span>Visite guidée de l&apos;outil (démo)</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </section>
         </div>
       )}
     </div>

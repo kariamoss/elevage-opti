@@ -1,13 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Copy,
   Check,
-  Plus,
   Search,
-  Sparkles,
   Trash2,
   ArrowRight,
-  FileJson,
   AlertTriangle,
   X,
 } from 'lucide-react';
@@ -18,16 +15,51 @@ import {
   buildUniversalOcrPrompt,
   parseStableImportJson,
 } from '../../engine/importExport';
-import { useBreedingStore } from '../../store/useBreedingStore';
-import { FertilityStatus, SpeciesId } from '../../types/breeding';
+import { captureKey, useBreedingStore } from '../../store/useBreedingStore';
+import { CaptureUrgency, FertilityStatus, SpeciesId } from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
+import { DofusAssetIcon } from '../common/DofusAssetIcon';
+import { CaptureTravelCommand } from '../common/CaptureTravelCommand';
 import { createMountSearchMatcher } from '../../utils/search';
 import { NumericDraftInput } from '../common/NumericDraftInput';
+import { SexIcon } from '../common/SexIcon';
+import {
+  mergeCaptureSessionSuggestions,
+  stabilizeCaptureSuggestionsOrder,
+} from '../../utils/captureSuggestions';
+
+const URGENCY_BADGE_CONFIG: Record<
+  CaptureUrgency,
+  {
+    className: string;
+    dotClassName?: string;
+    formatLabel: (immediateCount: number) => string;
+  }
+> = {
+  immediate: {
+    className:
+      'inline-flex items-center gap-1.5 rounded border border-amber-400/35 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-semibold text-amber-200 tabular-nums',
+    dotClassName: 'h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5b82e]',
+    formatLabel: (count) => `Urgent · +${count}`,
+  },
+  pipeline: {
+    className:
+      'inline-flex items-center rounded border border-white/25 bg-[#27272a] px-2 py-0.5 font-mono text-xs font-semibold text-zinc-100 tabular-nums',
+    formatLabel: (count) => `Relais G2+ · +${count}`,
+  },
+  longterm: {
+    className:
+      'inline-flex items-center rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-medium text-zinc-400',
+    formatLabel: () => 'À terme',
+  },
+};
 
 interface StablePhaseProps {
   onReplayTutorial?: () => void;
   suppressImportGlow?: boolean;
+  suppressQuickStart?: boolean;
+  glowCapturesInTour?: boolean;
 }
 
 const ONBOARDING_DISMISS_KEY = 'dofus_elevage_onboarding_dismissed';
@@ -35,13 +67,21 @@ const ONBOARDING_DISMISS_KEY = 'dofus_elevage_onboarding_dismissed';
 export const StablePhase: React.FC<StablePhaseProps> = ({
   onReplayTutorial,
   suppressImportGlow = false,
+  suppressQuickStart = false,
+  glowCapturesInTour = false,
 }) => {
   const {
     state,
+    computedPlan,
+    activeMatingLines,
+    stableSubTab,
+    setStableSubTab,
     updateStockCount,
     adjustStockDelta,
     clearNodeStock,
     applyUnifiedImport,
+    addCapturedG1,
+    resetCaptureSession,
     setActiveTab,
     recalculateMatingWave,
     notifyToast,
@@ -51,11 +91,29 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
   const meta = SPECIES_REGISTRY[sp];
   const stock = state.stocks[sp];
   const ach = state.achievements[sp];
+  const speciesSettings = state.settings[sp];
+  const captureSession = state.captureSessions[sp];
+  const scopeKey = `${sp}|${speciesSettings.targetNodeId ?? ''}|${speciesSettings.targetGeneration ?? ''}`;
 
-  const [statusView, setStatusView] = useState<FertilityStatus>('fecond');
+  const statusView: FertilityStatus =
+    stableSubTab === 'captures' ? 'fecond' : stableSubTab;
   const [search, setSearch] = useState('');
   const [genFilter, setGenFilter] = useState<number | 'all'>('all');
   const [showEmpty, setShowEmpty] = useState(false);
+
+  const anchoredCaptureKeysRef = useRef<string[] | undefined>(undefined);
+  const lastScopeKeyRef = useRef(scopeKey);
+  const wasSessionActiveRef = useRef(Boolean(captureSession));
+
+  if (lastScopeKeyRef.current !== scopeKey) {
+    anchoredCaptureKeysRef.current = undefined;
+    lastScopeKeyRef.current = scopeKey;
+  }
+
+  if (wasSessionActiveRef.current && !captureSession) {
+    anchoredCaptureKeysRef.current = undefined;
+  }
+  wasSessionActiveRef.current = Boolean(captureSession);
 
   // Unified Import panel state
   const [importOpen, setImportOpen] = useState(false);
@@ -120,6 +178,64 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
       return true;
     });
   }, [meta.nodes, genFilter, search, stock, statusView, showEmpty, totalsByStatus]);
+
+  const effectiveCaptureSuggestions = useMemo(
+    () =>
+      mergeCaptureSessionSuggestions(
+        computedPlan.captureSuggestions,
+        captureSession
+      ),
+    [captureSession, computedPlan.captureSuggestions]
+  );
+
+  const stabilizedCaptures = useMemo(
+    () =>
+      stabilizeCaptureSuggestionsOrder(
+        effectiveCaptureSuggestions,
+        anchoredCaptureKeysRef.current
+      ),
+    [effectiveCaptureSuggestions, scopeKey]
+  );
+
+  useEffect(() => {
+    anchoredCaptureKeysRef.current = stabilizedCaptures.nextAnchoredKeys;
+  }, [stabilizedCaptures]);
+
+  const orderedCaptureSuggestions = stabilizedCaptures.orderedSuggestions;
+
+  const totalImmediateCaptures = computedPlan.captureSuggestions.reduce(
+    (s, c) => s + c.immediateCount,
+    0
+  );
+  const totalTheoreticalCaptures = computedPlan.captureSuggestions.reduce(
+    (s, c) => s + c.recommendedCount,
+    0
+  );
+
+  const sessionStats = useMemo(() => {
+    if (!captureSession) return null;
+    const entries = Object.values(captureSession.targets);
+    const totalTarget = entries.reduce((s, t) => s + t.target, 0);
+    const remaining = entries.reduce(
+      (s, t) => s + Math.max(0, t.target - t.done),
+      0
+    );
+    return {
+      totalTarget,
+      remaining,
+      done: totalTarget - remaining,
+    };
+  }, [captureSession]);
+
+  const capturesRemainingBadge = sessionStats
+    ? sessionStats.remaining
+    : totalImmediateCaptures;
+
+  const hasReadyMatings = activeMatingLines.some(
+    (l) => l.completedCount < l.plannedCount
+  );
+  const totalNonFecondes = totalsByStatus.fertile.M + totalsByStatus.fertile.F;
+  const shouldGoEnclosure = !hasReadyMatings && totalNonFecondes > 0;
 
   // Live preview parsed immediately whenever jsonInput or fallback mode changes
   const livePreview = useMemo(() => {
@@ -245,6 +361,11 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
   }, [isStableEmpty, ach]);
 
   const shouldGlowImport = isStableEmpty && !importOpen && !suppressImportGlow;
+  const isBeginnerStep0 =
+    state.onboarding.mode === 'beginner_guide' &&
+    state.onboarding.status === 'in_progress' &&
+    !state.isDemo &&
+    state.onboarding.beginnerStep === 0;
 
   const dismissOnboarding = () => {
     setOnboardingDismissed(true);
@@ -257,7 +378,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
 
   return (
     <div className="space-y-4">
-      {isTotallyEmpty && !onboardingDismissed && !importOpen && (
+      {isTotallyEmpty && !onboardingDismissed && !importOpen && !suppressQuickStart && (
         <section
           className="rounded-xl border border-white/10 bg-[#13151a] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
           aria-label="Démarrage rapide"
@@ -267,25 +388,23 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               Démarrage rapide — {meta.labelPlural}
             </p>
             <p className="text-sm text-zinc-300">
-              Importe ton étable à partir de screenshots, ou saisis tes captures sauvages G1 ci-dessous puis clique sur <strong>Plan d’accouplement</strong>.
+              Importe ton étable à partir de screenshots, ou déclare tes captures sauvages dans <strong>Captures G1</strong> ci-dessous pour lancer ton cycle.
             </p>
           </div>
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
             <button
               type="button"
               onClick={() => setImportOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
+              className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
             >
-              <FileJson className="h-4 w-4 text-zinc-400" />
               Importer via screenshot
             </button>
             {onReplayTutorial && (
               <button
                 type="button"
                 onClick={onReplayTutorial}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
+                className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
               >
-                <Sparkles className="h-4 w-4 text-[#f5b82e]" />
                 Tutoriel guidé
               </button>
             )}
@@ -305,12 +424,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
       {importOpen && (
         <section className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-3.5 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-            <div className="flex items-center gap-2">
-              <FileJson className="h-4 w-4 text-zinc-400" />
-              <h2 className="text-sm font-bold text-zinc-100">
-                Import de l’étable (Multi-espèces & Multi-statuts)
-              </h2>
-            </div>
+            <h2 className="text-sm font-bold text-zinc-100">
+              Import de l’étable (Multi-espèces &amp; Multi-statuts)
+            </h2>
             <button
               type="button"
               onClick={() => setImportOpen(false)}
@@ -575,62 +691,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
         className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-base font-bold text-zinc-100">
-              Étable — {meta.labelPlural}
-            </h1>
-            <div
-              data-tutorial="stable-status-tabs"
-              className="flex flex-wrap items-center gap-2"
-            >
-            {(
-              [
-                {
-                  id: 'fecond',
-                  label: 'Fécondes (Prêtes)',
-                  tot: totalsByStatus.fecond,
-                },
-                {
-                  id: 'fertile',
-                  label: 'Non fécondes (Enclos)',
-                  tot: totalsByStatus.fertile,
-                },
-                {
-                  id: 'sterile',
-                  label: 'Stériles (À trier)',
-                  tot: totalsByStatus.sterile,
-                },
-              ] as const
-            ).map((tab) => {
-              const active = statusView === tab.id;
-              const sum = tab.tot.M + tab.tot.F;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setStatusView(tab.id)}
-                  className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
-                    active
-                      ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
-                      : 'border-white/5 bg-[#0c0d10] text-zinc-400 hover:border-white/15 hover:text-[#f4f4f5]'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`rounded border px-1.5 py-0.5 font-mono text-xs tabular-nums ${
-                      active
-                        ? 'border-white/10 bg-[#1a1d24] text-zinc-200'
-                        : 'border-transparent bg-[#1a1d24]/70 text-zinc-400'
-                    }`}
-                  >
-                    {sum} ({tab.tot.M}♂ · {tab.tot.F}♀)
-                  </span>
-                </button>
-              );
-            })}
-            </div>
-          </div>
+          <h1 className="text-base font-bold text-zinc-100">
+            Étable — {meta.labelPlural}
+          </h1>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -638,7 +701,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               data-tutorial="stable-import-btn"
               aria-expanded={importOpen}
               onClick={() => setImportOpen((o) => !o)}
-              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
+              className={`inline-flex items-center rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
                 importOpen
                   ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                   : shouldGlowImport
@@ -646,30 +709,295 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   : 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800 hover:text-[#f4f4f5]'
               }`}
             >
-              <FileJson
-                className={`h-4 w-4 ${shouldGlowImport ? 'text-[#f5b82e]' : 'text-zinc-400'}`}
-              />
               <span>Importer</span>
             </button>
 
-            <button
-              type="button"
-              data-tutorial="stable-go-mating"
-              onClick={() => {
-                recalculateMatingWave();
-                setActiveTab('mating');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>Plan d’accouplement</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
+            {!(isStableEmpty && stableSubTab === 'captures') && (
+              <button
+                type="button"
+                data-tutorial="stable-go-mating"
+                onClick={() => {
+                  if (isStableEmpty) {
+                    setStableSubTab('captures');
+                  } else if (shouldGoEnclosure) {
+                    setActiveTab('enclosure');
+                  } else {
+                    recalculateMatingWave();
+                    setActiveTab('mating');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+              >
+                {isStableEmpty ? (
+                  <span>Captures G1</span>
+                ) : shouldGoEnclosure ? (
+                  <span>Monter en enclos</span>
+                ) : (
+                  <span>Plan d’accouplement</span>
+                )}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Search & Filters */}
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-white/10 pt-3">
+        {/* 4 Sub-tabs row: never wraps at >= 1280px */}
+        <div
+          data-tutorial="stable-status-tabs"
+          className="flex flex-wrap xl:flex-nowrap items-center gap-2 border-t border-white/10 pt-3"
+        >
+          <button
+            type="button"
+            data-tutorial="stable-captures-tab"
+            aria-pressed={stableSubTab === 'captures'}
+            onClick={() => setStableSubTab('captures')}
+            className={`flex shrink-0 whitespace-nowrap items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
+              glowCapturesInTour
+                ? 'border-[#f5b82e] bg-[#27272a] text-amber-200 animate-tutorial-click-ring'
+                : stableSubTab === 'captures'
+                ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
+                : 'border-white/5 bg-[#0c0d10] text-zinc-400 hover:border-white/15 hover:text-[#f4f4f5]'
+            } ${!glowCapturesInTour && isBeginnerStep0 && stableSubTab !== 'captures' ? 'animate-beginner-cue' : ''}`}
+          >
+            <span>Captures G1</span>
+            <span
+              className={`rounded border px-1.5 py-0.5 font-mono text-xs tabular-nums ${
+                glowCapturesInTour
+                  ? 'border-[#f5b82e]/50 bg-[#1a1d24] text-amber-200'
+                  : stableSubTab === 'captures'
+                  ? 'border-white/10 bg-[#1a1d24] text-zinc-200'
+                  : capturesRemainingBadge > 0
+                  ? 'border-amber-400/25 bg-[#1a1d24] text-amber-200'
+                  : 'border-transparent bg-[#1a1d24]/70 text-zinc-400'
+              }`}
+            >
+              {capturesRemainingBadge}
+            </span>
+          </button>
+
+          {(
+            [
+              {
+                id: 'fecond',
+                label: 'Fécondes (Prêtes)',
+                tot: totalsByStatus.fecond,
+              },
+              {
+                id: 'fertile',
+                label: 'Non fécondes (Enclos)',
+                tot: totalsByStatus.fertile,
+              },
+              {
+                id: 'sterile',
+                label: 'Stériles (À trier)',
+                tot: totalsByStatus.sterile,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = stableSubTab === tab.id;
+            const sum = tab.tot.M + tab.tot.F;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setStableSubTab(tab.id)}
+                className={`flex shrink-0 whitespace-nowrap items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold transition ${
+                  active
+                    ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
+                    : 'border-white/5 bg-[#0c0d10] text-zinc-400 hover:border-white/15 hover:text-[#f4f4f5]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs tabular-nums ${
+                    active
+                      ? 'border-white/10 bg-[#1a1d24] text-zinc-200'
+                      : 'border-transparent bg-[#1a1d24]/70 text-zinc-400'
+                  }`}
+                >
+                  <span>{sum} (</span>
+                  <span className="inline-flex items-center gap-0.5">
+                    {tab.tot.M}
+                    <SexIcon sex="M" className="h-3 w-3 text-sky-300" />
+                  </span>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-0.5">
+                    {tab.tot.F}
+                    <SexIcon sex="F" className="h-3 w-3 text-pink-300" />
+                  </span>
+                  <span>)</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {stableSubTab === 'captures' ? (
+          <div className="space-y-3.5 border-t border-white/10 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <DofusAssetIcon
+                  src="/assets/dofus/filet-universel.png"
+                  alt="Filet de capture"
+                  size={20}
+                  className="h-5 w-5"
+                />
+                <h2 className="text-sm sm:text-base font-bold text-zinc-100">
+                  Captures G1 conseillées — {meta.captureZone}
+                </h2>
+                <CaptureTravelCommand travel={meta.captureTravel} />
+              </div>
+
+              {sessionStats ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <p className="text-sm text-zinc-400 tabular-nums">
+                    Session :{' '}
+                    <strong className="font-mono font-semibold text-zinc-100">
+                      {sessionStats.done}/{sessionStats.totalTarget}
+                    </strong>{' '}
+                    · Reste{' '}
+                    <strong className="font-mono font-semibold text-zinc-100">
+                      {sessionStats.remaining}
+                    </strong>
+                    {totalTheoreticalCaptures > 0 && (
+                      <>
+                        {' '}
+                        · Total théorique :{' '}
+                        <strong className="font-mono font-semibold text-zinc-100">
+                          {totalTheoreticalCaptures}
+                        </strong>
+                      </>
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      anchoredCaptureKeysRef.current = undefined;
+                      resetCaptureSession();
+                    }}
+                    title="Réinitialiser la session de capture et recalculer les besoins selon le stock actuel"
+                    className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-300 transition hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <span>Réinitialiser / Recalculer</span>
+                  </button>
+                </div>
+              ) : (
+                computedPlan.captureSuggestions.length > 0 && (
+                  <p className="text-sm text-zinc-400 tabular-nums">
+                    À capturer maintenant :{' '}
+                    <strong className="font-mono font-semibold text-zinc-100">
+                      {totalImmediateCaptures}
+                    </strong>{' '}
+                    · Total théorique :{' '}
+                    <strong className="font-mono font-semibold text-zinc-100">
+                      {totalTheoreticalCaptures}
+                    </strong>{' '}
+                    (enclos partagés 3 espèces)
+                  </p>
+                )
+              )}
+            </div>
+
+            {orderedCaptureSuggestions.length === 0 ? (
+              <p className="rounded-lg border border-white/10 bg-[#0c0d10] px-4 py-3 text-sm text-emerald-300">
+                Ton stock de G1 couvre déjà tous les besoins actuels.
+              </p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {orderedCaptureSuggestions.map((cap, capIdx) => {
+                  const node = meta.byId[cap.nodeId];
+                  const badge = URGENCY_BADGE_CONFIG[cap.urgency];
+                  const sessionEntry = captureSession?.targets[captureKey(cap.nodeId, cap.sex)];
+                  const isSessionDone = sessionEntry
+                    ? sessionEntry.done >= sessionEntry.target
+                    : false;
+                  const batchCount = sessionEntry
+                    ? Math.max(0, sessionEntry.target - sessionEntry.done)
+                    : cap.immediateCount;
+
+                  return (
+                    <div
+                      key={`${cap.nodeId}_${cap.sex}`}
+                      data-tutorial={capIdx === 0 ? 'stable-captures-first' : undefined}
+                      className={`flex h-full flex-col justify-between gap-2.5 rounded-lg border border-white/10 bg-[#0c0d10] px-4 py-3 transition ${
+                        isSessionDone ? 'opacity-75 hover:opacity-100' : ''
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {sessionEntry ? (
+                            isSessionDone ? (
+                              <span
+                                title={sessionEntry.impactLabel}
+                                className="inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300 tabular-nums"
+                              >
+                                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                <span>
+                                  Fait ({sessionEntry.done}/{sessionEntry.target})
+                                </span>
+                              </span>
+                            ) : (
+                              <span title={sessionEntry.impactLabel} className={badge.className}>
+                                {badge.dotClassName && (
+                                  <span className={badge.dotClassName} aria-hidden="true" />
+                                )}
+                                <span>
+                                  {sessionEntry.urgency === 'immediate' ? 'Urgent' : 'Relais G2+'} ·{' '}
+                                  {sessionEntry.done}/{sessionEntry.target}
+                                </span>
+                              </span>
+                            )
+                          ) : (
+                            <span title={cap.impactLabel} className={badge.className}>
+                              {badge.dotClassName && (
+                                <span className={badge.dotClassName} aria-hidden="true" />
+                              )}
+                              <span>{badge.formatLabel(cap.immediateCount)}</span>
+                            </span>
+                          )}
+                          <MountBadge node={node} sex={cap.sex} showGen={false} compact />
+                        </div>
+                        <p className="font-mono text-xs text-zinc-400 tabular-nums">
+                          ~{cap.recommendedCount} à terme · {cap.proportionPercent}%
+                        </p>
+                        <p className="text-xs text-zinc-400">{cap.reason}</p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => addCapturedG1(cap.nodeId, cap.sex, 1, false)}
+                          title="Ajoute +1 en Non féconde (à monter en enclos)"
+                          className={`inline-flex min-h-8 items-center whitespace-nowrap rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 tabular-nums transition hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100 ${
+                            isBeginnerStep0 && capIdx === 0 ? 'animate-beginner-cue' : ''
+                          }`}
+                        >
+                          +1 Enclos
+                        </button>
+                        {batchCount > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              addCapturedG1(cap.nodeId, cap.sex, batchCount, false)
+                            }
+                            title={`Ajoute le lot restant (+${batchCount}) en Non fécondes (à monter en enclos)`}
+                            className="inline-flex min-h-8 items-center whitespace-nowrap rounded-md border border-white/[0.28] bg-[#27272a] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-100 tabular-nums transition hover:border-white/40 hover:bg-zinc-700"
+                          >
+                            +{batchCount} Enclos
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Search & Filters */}
+            <div className="flex flex-wrap items-center gap-2.5 border-t border-white/10 pt-3">
           <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[200px] sm:flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
             <input
@@ -729,10 +1057,35 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               onChange={(e) => setShowEmpty(e.target.checked)}
               className="rounded accent-amber-400"
             />
-            <Plus className="h-4 w-4 text-zinc-400" />
             <span>Toutes les couleurs</span>
           </label>
         </div>
+
+        {/* Empty stable inline guide when quick-start banner is dismissed */}
+        {isStableEmpty && onboardingDismissed && !suppressQuickStart && !importOpen && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2 text-xs text-zinc-300">
+            <span>
+              Étable vide : saisis tes G1 ci-dessous, importe via screenshot ou consulte{' '}
+              <strong className="text-zinc-100">Captures G1</strong>.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
+              >
+                Importer
+              </button>
+              <button
+                type="button"
+                onClick={() => setStableSubTab('captures')}
+                className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
+              >
+                Captures G1
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Mount Rows */}
         {filteredNodes.length === 0 ? (
@@ -757,9 +1110,8 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       setGenFilter(1);
                       setSearch('');
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+                    className="inline-flex items-center rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                   >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Afficher les G1 sauvages</span>
                   </button>
                   <button
@@ -804,23 +1156,36 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       : 'border-white/5 bg-[#0c0d10]/50 opacity-80 hover:border-white/15 hover:opacity-100'
                   }`}
                 >
-                  <div className="min-w-0 flex-1 sm:min-w-[170px]">
-                    <MountBadge
-                      node={node}
-                      variant="plain"
-                      starred={isMissingAch && node.generation >= 2}
-                    />
-                    <p className="mt-1 text-xs text-zinc-400">
-                      {node.stats.join(' · ')}
-                    </p>
+                  <div className="flex w-full items-start justify-between gap-2 sm:w-auto sm:min-w-[170px] sm:flex-1">
+                    <div className="min-w-0 flex-1">
+                      <MountBadge
+                        node={node}
+                        variant="plain"
+                        starred={isMissingAch && node.generation >= 2}
+                      />
+                      <p className="mt-1 text-xs text-zinc-400">
+                        {node.stats.join(' · ')}
+                      </p>
+                    </div>
+
+                    {total > 0 && (
+                      <div className="flex h-8 min-w-8 shrink-0 items-center justify-end sm:hidden">
+                        <ConfirmActionButton
+                          label={<Trash2 className="h-4 w-4" />}
+                          confirmLabel="Vider"
+                          title="Mettre cette ligne à 0"
+                          ariaLabel={`Mettre ${node.name} à 0`}
+                          onConfirm={() => clearNodeStock(node.id, statusView)}
+                          className="flex h-8 w-8 items-center justify-center rounded text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Male & Female Counters + Fixed Trash Slot */}
                   <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:flex-nowrap sm:justify-start sm:gap-2.5">
                     <div className="flex items-center gap-1">
-                      <span className="text-sm font-bold text-sky-400" title="Mâles">
-                        ♂
-                      </span>
+                      <SexIcon sex="M" className="h-4 w-4 text-sky-400" title="Mâles" />
                       <button
                         type="button"
                         aria-label={`Retirer 1 ${node.name} mâle`}
@@ -847,9 +1212,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1">
-                      <span className="text-sm font-bold text-pink-400" title="Femelles">
-                        ♀
-                      </span>
+                      <SexIcon sex="F" className="h-4 w-4 text-pink-400" title="Femelles" />
                       <button
                         type="button"
                         aria-label={`Retirer 1 ${node.name} femelle`}
@@ -875,7 +1238,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex h-8 min-w-8 shrink-0 items-center justify-end">
+                    <div className="hidden h-8 min-w-8 shrink-0 items-center justify-end sm:flex">
                       {total > 0 && (
                         <ConfirmActionButton
                           label={<Trash2 className="h-4 w-4" />}
@@ -892,6 +1255,8 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               );
             })}
           </div>
+        )}
+          </>
         )}
       </section>
     </div>
