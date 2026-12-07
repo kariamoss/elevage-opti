@@ -5,14 +5,18 @@ import {
   GAUGE_MAP,
   MAX_FUEL,
   calcDrainMeta,
+  ceilTo10s,
+  computeLiveSerenityBatchState,
   computeSerenityPlan,
   computeTimerProgressPts,
   createDefaultEnclosState,
   fmtDurationExact,
+  formatTimerLiveStatus,
   levelAndPctFromXp,
   mergeEnclosState,
   recommendSerenityGauge,
   simulatePoints,
+  simulateSteppedProgress,
   sortGaugeKeys,
   targetGenChance,
   xpForLevel,
@@ -34,22 +38,24 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
     expect(targetGenChance(167, true)).toBe(100);
   });
 
-  it('computes exact tier drain times for 200k fuel at 10/20/30/40 per 10s', () => {
+  it('computes 10s-tick tier drain times for 200k fuel at 10/20/30/40 per 10s', () => {
     const meta = calcDrainMeta(MAX_FUEL, DEFAULT_RATES_10S);
     expect(meta.curTier?.code).toBe('T4');
-    // T4: 20k @ 4/s = 5000s (1h23m20s)
+    // T4: 20k @ 40/10s = 5000s (1h23m20s)
     expect(meta.dropSec).toBe(5000);
-    // Total 200k -> 0: 5000 + 40000/3 + 60000/2 + 80000/1 = 128333.33s (35h38m53s)
-    expect(Math.round(meta.emptySec)).toBe(128333);
+    // Total 200k -> 0: ceil10(5000 + 40000/3 + 60000/2 + 80000/1) = 128340s (35h39m00s)
+    expect(meta.emptySec).toBe(128340);
+    expect(meta.emptySec % 10).toBe(0);
   });
 
-  it('simulates multi-tier natural descent and tracks segmented progress', () => {
-    // 140 500 fuel: 500 pts in T3 (3/s = 166.67s) + 19 500 pts in T2 (2/s = 9750s)
+  it('simulates multi-tier natural descent on 10s ticks and tracks segmented progress', () => {
+    // 140 500 fuel: 500 pts in T3 (166.67s) + 19 500 pts in T2 (9750s) -> ceil10(9916.67) = 9920s
     const sim = simulatePoints(140500, 20000, 'natural', DEFAULT_RATES_10S);
     expect(sim.ok).toBe(true);
     expect(sim.segments).toHaveLength(2);
     expect(sim.fuelLeft).toBe(120500);
-    expect(sim.totalSec).toBeCloseTo(500 / 3 + 19500 / 2, 2);
+    expect(sim.totalSec).toBe(9920);
+    expect(sim.totalSec % 10).toBe(0);
 
     const t0 = 1_000_000;
     const ptsAfterT3 = computeTimerProgressPts(
@@ -335,6 +341,158 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       expect(legacy.enclos[0].gauges.serPos.serMin).toBe(-3200);
       expect(legacy.enclos[0].gauges.serPos.serMax).toBe(-3200);
       expect(legacy.enclos[0].gauges.serPos.serZone).toBe('exact');
+    });
+
+    it('advances serenity batch by discrete 10s ticks according to fuel tier and narrows range after wave withdrawal', () => {
+      // T3 (180 000 fuel -> +30 / 10s)
+      const s0 = simulateSteppedProgress(180000, 'natural', DEFAULT_RATES_10S, 9.9);
+      expect(s0.pts).toBe(0);
+      expect(s0.fuelLeft).toBe(180000);
+      expect(s0.currentRate10s).toBe(30);
+
+      const s1 = simulateSteppedProgress(180000, 'natural', DEFAULT_RATES_10S, 10);
+      expect(s1.pts).toBe(30);
+      expect(s1.fuelLeft).toBe(179970);
+
+      const s3 = simulateSteppedProgress(180000, 'natural', DEFAULT_RATES_10S, 35);
+      expect(s3.pts).toBe(90);
+      expect(s3.fuelLeft).toBe(179910);
+
+      // T2 (140 000 fuel -> +20 / 10s)
+      const t2 = simulateSteppedProgress(140000, 'natural', DEFAULT_RATES_10S, 20);
+      expect(t2.pts).toBe(40);
+      expect(t2.fuelLeft).toBe(139960);
+      expect(t2.currentRate10s).toBe(20);
+
+      // Live batch shifting + wave withdrawal narrowing
+      const t0 = 1_000_000;
+      const timers = [
+        {
+          id: 'w1',
+          enclosId: 0,
+          enclosName: 'Enclos 1',
+          gaugeKey: 'serPos' as const,
+          kind: 'goal' as const,
+          type: 'ser' as const,
+          shortLabel: 'Sér.+ (1/2)',
+          label: 'Vague 1/2',
+          color: '#e879f9',
+          startFuel: 180000,
+          drainMode: 'natural' as const,
+          batchInitMin: -3500,
+          batchInitMax: -1505,
+          waveInitMin: -2502,
+          waveInitMax: -1505,
+          dir: 1 as const,
+          startAt: t0,
+          endAt: t0 + 834_000,
+          done: false,
+        },
+        {
+          id: 'w2',
+          enclosId: 0,
+          enclosName: 'Enclos 1',
+          gaugeKey: 'serPos' as const,
+          kind: 'goal' as const,
+          type: 'ser' as const,
+          shortLabel: 'Sér.+ (2/2)',
+          label: 'Vague 2/2',
+          color: '#e879f9',
+          startFuel: 180000,
+          drainMode: 'natural' as const,
+          batchInitMin: -3500,
+          batchInitMax: -1505,
+          waveInitMin: -3500,
+          waveInitMax: -2502,
+          dir: 1 as const,
+          startAt: t0,
+          endAt: t0 + 1_167_000,
+          done: false,
+        },
+      ];
+
+      const gs = { fuel: 180000, mode: 'natural' as const, serMin: -3500, serMax: -1505 };
+      const after20s = computeLiveSerenityBatchState(
+        timers,
+        0,
+        'serPos',
+        gs,
+        DEFAULT_RATES_10S,
+        t0 + 20_000
+      );
+      expect(after20s?.pts).toBe(60);
+      expect(after20s?.liveMin).toBe(-3440);
+      expect(after20s?.liveMax).toBe(-1445);
+      expect(after20s?.liveFuel).toBe(179940);
+
+      // Wave 1 finished & removed after 840s (+2520 pts): only Wave 2 remains -> [-980 .. +18]
+      const afterW1Removed = computeLiveSerenityBatchState(
+        [timers[1]],
+        0,
+        'serPos',
+        gs,
+        DEFAULT_RATES_10S,
+        t0 + 840_000
+      );
+      expect(afterW1Removed?.pts).toBe(2520);
+      expect(afterW1Removed?.liveMin).toBe(-980);
+      expect(afterW1Removed?.liveMax).toBe(18);
+    });
+
+    it('quantizes formatTimerLiveStatus (top rail) in discrete 10-second steps', () => {
+      const sim = simulatePoints(180000, 1000, 'natural', DEFAULT_RATES_10S);
+      expect(sim.ok).toBe(true);
+      const t0 = 1_700_000_000_000;
+      const serTimer = {
+        id: 't-rail-ser',
+        enclosId: 0,
+        enclosName: 'Enclos 1',
+        gaugeKey: 'serPos' as const,
+        kind: 'goal' as const,
+        type: 'ser' as const,
+        shortLabel: 'Sér. +',
+        label: 'Vague 1/2 : retirer [-2 502 .. 0]',
+        color: '#e879f9',
+        startVal: -2502,
+        targetVal: 0,
+        dir: 1 as const,
+        segments: sim.segments,
+        startAt: t0,
+        endAt: t0 + Math.round(sim.totalSec * 1000),
+        done: false,
+      };
+      expect(formatTimerLiveStatus(serTimer, t0)).toBe('−2\u202f502 → 0');
+      expect(formatTimerLiveStatus(serTimer, t0 + 9_999)).toBe('−2\u202f502 → 0');
+      expect(formatTimerLiveStatus(serTimer, t0 + 10_000)).toBe('−2\u202f472 → 0');
+      expect(formatTimerLiveStatus(serTimer, t0 + 20_000)).toBe('−2\u202f442 → 0');
+    });
+
+    it('quantizes all timer & wave durations to multiples of 10 seconds', () => {
+      expect(ceilTo10s(0)).toBe(0);
+      expect(ceilTo10s(830)).toBe(830);
+      expect(ceilTo10s(834)).toBe(840);
+      expect(ceilTo10s(611.67)).toBe(620);
+
+      // 2502 pts at +30/10s (T3) -> 84 ticks = 840s (14m 00s)
+      const simT3 = simulatePoints(180000, 2502, 'natural', DEFAULT_RATES_10S);
+      expect(simT3.totalSec).toBe(840);
+
+      // Maintained mode: 1835 pts at +30/10s -> 62 ticks = 620s
+      const simMaint = simulatePoints(180000, 1835, 'maintained', DEFAULT_RATES_10S);
+      expect(simMaint.totalSec).toBe(620);
+
+      // Multi-wave serenity plan has all cumSec and stepSec multiples of 10s
+      const plan = computeSerenityPlan(
+        'serPos',
+        { fuel: 180000, mode: 'natural', serMin: -3470, serMax: -200, serZone: '0_pos2k' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(plan.waves.length).toBe(2);
+      for (const w of plan.waves) {
+        expect(w.cumSec % 10).toBe(0);
+        expect(w.stepSec % 10).toBe(0);
+      }
     });
   });
 });

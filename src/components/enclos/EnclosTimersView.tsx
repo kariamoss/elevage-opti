@@ -14,6 +14,8 @@ import {
   GaugeKey,
   MAX_FUEL,
   TIERS,
+  calcDrainMeta,
+  ceilTo10s,
   computeGaugePointsNeeded,
   computeSerenityPlan,
   fmtDuration,
@@ -128,10 +130,7 @@ export const EnclosTimersView: React.FC = () => {
   const selectedPreset =
     MASS_PRESETS.find((p) => p.id === massPresetId) ?? MASS_PRESETS[1];
 
-  const totalDrainSec = TIERS.reduce(
-    (sum, t) => sum + (t.max - t.min) / (state.rates10s[t.idx] / 10),
-    0
-  );
+  const totalDrainSec = calcDrainMeta(MAX_FUEL, state.rates10s).emptySec;
 
   const launchableTimerCount = sortGaugeKeys(currentEnclos.active).reduce((sum, key) => {
     const g = GAUGE_MAP[key];
@@ -323,19 +322,25 @@ export const EnclosTimersView: React.FC = () => {
             return (
               <div
                 key={enc.id}
-                className={`min-w-0 rounded-lg border p-2.5 space-y-2 transition ${
+                onClick={() => selectEnclos(idx)}
+                className={`group min-w-0 rounded-lg border p-2.5 space-y-2 transition ${
                   isSelected
-                    ? 'border-white/30 bg-[#27272a]'
-                    : 'border-white/10 bg-[#0c0d10] hover:border-white/25'
+                    ? 'cursor-default border-white/30 bg-[#27272a]'
+                    : 'cursor-pointer border-white/10 bg-[#0c0d10] hover:border-white/25'
                 }`}
               >
                 <div className="flex items-start justify-between gap-1 border-b border-white/10 pb-2">
                   <button
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => selectEnclos(idx)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectEnclos(idx);
+                    }}
                     title={`Sélectionner ${enc.name}`}
-                    className="flex min-w-0 flex-1 flex-col gap-1 text-left group"
+                    className={`flex min-w-0 flex-1 flex-col gap-1 text-left ${
+                      isSelected ? 'cursor-default' : 'cursor-pointer'
+                    }`}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span
@@ -381,7 +386,10 @@ export const EnclosTimersView: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setRenameIdx(idx)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRenameIdx(idx);
+                    }}
                     aria-label={`Renommer ${enc.name}`}
                     title={`Renommer ${enc.name}`}
                     className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
@@ -435,12 +443,13 @@ export const EnclosTimersView: React.FC = () => {
                                   type="button"
                                   aria-expanded={isExpanded}
                                   title={`${isExpanded ? 'Masquer' : 'Afficher'} les ${rest.length} autre${rest.length > 1 ? 's' : ''} vague${rest.length > 1 ? 's' : ''}`}
-                                  onClick={() =>
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setExpandedBatches((prev) => ({
                                       ...prev,
                                       [batchKey]: !prev[batchKey],
-                                    }))
-                                  }
+                                    }));
+                                  }}
                                   className={`inline-flex h-6 min-w-6 items-center justify-center rounded border px-1.5 font-mono text-[0.6875rem] font-bold tabular-nums transition ${
                                     isExpanded
                                       ? 'border-white/30 bg-[#27272a] text-zinc-100'
@@ -452,7 +461,10 @@ export const EnclosTimersView: React.FC = () => {
                               )}
                               <button
                                 type="button"
-                                onClick={() => deleteTimer(t.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  deleteTimer(t.id);
+                                }}
                                 aria-label={`Supprimer le timer ${t.shortLabel}`}
                                 className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
                               >
@@ -546,7 +558,10 @@ export const EnclosTimersView: React.FC = () => {
                                     </div>
                                     <button
                                       type="button"
-                                      onClick={() => deleteTimer(w.id)}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        deleteTimer(w.id);
+                                      }}
                                       aria-label={`Supprimer ${w.shortLabel}`}
                                       className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
                                     >
@@ -741,7 +756,7 @@ export const EnclosTimersView: React.FC = () => {
             {TIERS.slice()
               .reverse()
               .map((t) => {
-                const sec = (t.max - t.min) / (state.rates10s[t.idx] / 10);
+                const sec = ceilTo10s((t.max - t.min) / (state.rates10s[t.idx] / 10));
                 return (
                   <div key={t.code} className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-2 font-semibold text-zinc-200">

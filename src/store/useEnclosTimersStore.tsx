@@ -25,6 +25,7 @@ import {
   calcDrainMeta,
   clamp,
   computeGaugePointsNeeded,
+  computeLiveSerenityBatchState,
   computeSerenityPlan,
   createDefaultEnclosState,
   createDefaultGaugeState,
@@ -81,6 +82,14 @@ export interface EnclosTimersContextValue {
     val: number
   ) => void;
   setSerRange: (key: GaugeKey, serMin: number, serMax: number) => void;
+  rebaseSerenityBatch: (
+    key: GaugeKey,
+    nextMin: number,
+    nextMax: number,
+    nextFuel?: number,
+    relaunch?: boolean
+  ) => void;
+  acknowledgeSerWave: (id: string) => void;
   selectSerZone: (key: GaugeKey, zone: SerZonePreset) => void;
   applySerBatchTrim: (
     key: GaugeKey,
@@ -505,7 +514,7 @@ export const EnclosTimersProvider: React.FC<{
           tierCode: drain.curTier.code,
           startFuel: gs.fuel,
           targetFuel: drain.curTier.min,
-          segments: [{ ratePerSec: drain.ratePerSec, pts: drain.ptsInCur, sec: drain.dropSec }],
+          segments: [{ ratePerSec: drain.ratePerSec, pts: drain.ptsInCur, sec: drain.ptsInCur / drain.ratePerSec }],
           startAt: now,
           endAt: now + Math.round(drain.dropSec * 1000),
           done: false,
@@ -555,6 +564,11 @@ export const EnclosTimersProvider: React.FC<{
           waveCount,
           actionText: w.actionText,
           mood: w.mood,
+          drainMode: gs.mode,
+          batchInitMin: plan.serMin,
+          batchInitMax: plan.serMax,
+          waveInitMin: w.initMin,
+          waveInitMax: w.initMax,
         }));
     }
 
@@ -757,22 +771,114 @@ export const EnclosTimersProvider: React.FC<{
         return next;
       });
     },
+    rebaseSerenityBatch: (key, nextMin, nextMax, nextFuel, relaunch = false) => {
+      ensureAudioCtx();
+      const now = Date.now();
+      const msg = relaunch ? `Lot recalculé (${GAUGE_MAP[key].shortLabel})` : 'Lot actualisé';
+      mutateWithUndo(msg, (draft) => {
+        const encId = draft.selectedEnclos;
+        const enc = draft.enclos[encId];
+        const gs = enc.gauges[key];
+        gs.serMin = clamp(Math.round(nextMin), -5000, 5000);
+        gs.serMax = clamp(Math.round(nextMax), -5000, 5000);
+        if (typeof nextFuel === 'number') {
+          gs.fuel = clamp(Math.round(nextFuel), 0, MAX_FUEL);
+        }
+        draft.timers = draft.timers.filter(
+          (t) =>
+            !(
+              t.enclosId === encId &&
+              t.kind === 'goal' &&
+              (t.gaugeKey === 'serNeg' || t.gaugeKey === 'serPos')
+            )
+        );
+        if (relaunch) {
+          const created = buildTimersForGauge(enc, key, 'goal', draft.rates10s, now);
+          draft.timers.push(...created);
+        }
+      });
+    },
+    acknowledgeSerWave: (id) => {
+      const target = state.timers.find((t) => t.id === id);
+      if (!target) return;
+      const now = Date.now();
+      mutateWithUndo(
+        target.waveCount && target.waveCount > 1 && target.waveIndex
+          ? `Vague ${target.waveIndex}/${target.waveCount} retirée`
+          : `Vague retirée (${target.shortLabel})`,
+        (draft) => {
+          const enc = draft.enclos[target.enclosId];
+          const gs = enc?.gauges[target.gaugeKey];
+          const prevLive = gs
+            ? computeLiveSerenityBatchState(
+                draft.timers,
+                target.enclosId,
+                target.gaugeKey,
+                gs,
+                draft.rates10s,
+                now
+              )
+            : null;
+          draft.timers = draft.timers.filter((t) => t.id !== id);
+          if (gs && prevLive) {
+            const remLive = computeLiveSerenityBatchState(
+              draft.timers,
+              target.enclosId,
+              target.gaugeKey,
+              gs,
+              draft.rates10s,
+              now
+            );
+            gs.fuel = prevLive.liveFuel;
+            if (remLive) {
+              gs.serMin = remLive.liveMin;
+              gs.serMax = remLive.liveMax;
+            } else {
+              gs.serMin = prevLive.liveMin;
+              gs.serMax = prevLive.liveMax;
+            }
+          }
+        }
+      );
+    },
     selectSerZone: (key, zone) => {
       const gs = currentEnclos.gauges[key];
-      const rawA = gs.serMin ?? gs.serCur ?? 0;
-      const rawB = gs.serMax ?? gs.serCur ?? 0;
+      const now = Date.now();
+      const liveBatch = computeLiveSerenityBatchState(
+        state.timers,
+        currentEnclos.id,
+        key,
+        gs,
+        state.rates10s,
+        now
+      );
+      const rawA = liveBatch ? liveBatch.liveMin : gs.serMin ?? gs.serCur ?? 0;
+      const rawB = liveBatch ? liveBatch.liveMax : gs.serMax ?? gs.serCur ?? 0;
       const serMin = clamp(Math.round(Math.min(rawA, rawB)), -5000, 5000);
       const serMax = clamp(Math.round(Math.max(rawA, rawB)), -5000, 5000);
       const exactTarget = clamp(Math.round(gs.serTarget ?? 0), -5000, 5000);
       const recommended = recommendSerenityGauge(serMin, serMax, zone, exactTarget);
       const shouldSwitch = recommended !== key && (key === 'serNeg' || key === 'serPos');
 
-      if (shouldSwitch) {
-        mutateWithUndo(
-          `Zone ${SER_ZONE_META[zone].shortLabel} · Basculé sur ${GAUGE_MAP[recommended].label}`,
-          (draft) => {
-            const enc = draft.enclos[draft.selectedEnclos];
-            const src = enc.gauges[key];
+      if (shouldSwitch || liveBatch) {
+        const msg = shouldSwitch
+          ? `Zone ${SER_ZONE_META[zone].shortLabel} · Basculé sur ${GAUGE_MAP[recommended].label}`
+          : `Zone ${SER_ZONE_META[zone].shortLabel} · Lot actualisé`;
+        mutateWithUndo(msg, (draft) => {
+          const enc = draft.enclos[draft.selectedEnclos];
+          const src = enc.gauges[key];
+          if (liveBatch) {
+            src.fuel = liveBatch.liveFuel;
+            draft.timers = draft.timers.filter(
+              (t) =>
+                !(
+                  t.enclosId === enc.id &&
+                  t.kind === 'goal' &&
+                  (t.gaugeKey === 'serNeg' || t.gaugeKey === 'serPos')
+                )
+            );
+          }
+          if (shouldSwitch) {
             const dst = enc.gauges[recommended];
             dst.serMin = serMin;
             dst.serMax = serMax;
@@ -785,8 +891,12 @@ export const EnclosTimersProvider: React.FC<{
             src.serZone = srcDef.serZone;
             src.serTarget = srcDef.serTarget;
             enc.active = enc.active.map((k) => (k === key ? recommended : k));
+          } else {
+            src.serMin = serMin;
+            src.serMax = serMax;
+            src.serZone = zone;
           }
-        );
+        });
       } else {
         setState((prev) => {
           const next = cloneState(prev);
@@ -934,8 +1044,40 @@ export const EnclosTimersProvider: React.FC<{
     },
     deleteTimer: (id) => {
       const target = state.timers.find((t) => t.id === id);
+      const now = Date.now();
       mutateWithUndo(`Timer supprimé${target ? ` (${target.shortLabel})` : ''}`, (draft) => {
+        const enc = target ? draft.enclos[target.enclosId] : undefined;
+        const gs = enc && target ? enc.gauges[target.gaugeKey] : undefined;
+        const prevLive =
+          target && target.type === 'ser' && target.kind === 'goal' && target.done && gs
+            ? computeLiveSerenityBatchState(
+                draft.timers,
+                target.enclosId,
+                target.gaugeKey,
+                gs,
+                draft.rates10s,
+                now
+              )
+            : null;
         draft.timers = draft.timers.filter((t) => t.id !== id);
+        if (gs && prevLive && target) {
+          const remLive = computeLiveSerenityBatchState(
+            draft.timers,
+            target.enclosId,
+            target.gaugeKey,
+            gs,
+            draft.rates10s,
+            now
+          );
+          gs.fuel = prevLive.liveFuel;
+          if (remLive) {
+            gs.serMin = remLive.liveMin;
+            gs.serMax = remLive.liveMax;
+          } else {
+            gs.serMin = prevLive.liveMin;
+            gs.serMax = prevLive.liveMax;
+          }
+        }
       });
     },
     clearDoneTimers: () => {

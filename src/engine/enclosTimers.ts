@@ -257,6 +257,11 @@ export interface EnclosTimerItem {
   waveCount?: number;
   actionText?: string;
   mood?: 1 | 2 | 3 | 4 | null;
+  drainMode?: DrainMode;
+  batchInitMin?: number;
+  batchInitMax?: number;
+  waveInitMin?: number;
+  waveInitMax?: number;
 }
 
 export interface EnclosTimersState {
@@ -429,6 +434,12 @@ export function getTierForFuel(fuel: number): TierDef | null {
   return TIERS[0];
 }
 
+/** Arrondit une durée au multiple supérieur de 10 secondes (cadence des ticks en enclos). */
+export function ceilTo10s(sec: number): number {
+  if (!Number.isFinite(sec) || sec <= 0) return 0;
+  return Math.ceil(sec / 10 - 1e-9) * 10;
+}
+
 export function calcDrainMeta(fuel: number, rates10s: [number, number, number, number]) {
   const curTier = getTierForFuel(fuel);
   if (!curTier) {
@@ -444,18 +455,19 @@ export function calcDrainMeta(fuel: number, rates10s: [number, number, number, n
 
   const ratePerSec = rates10s[curTier.idx] / 10;
   const ptsInCur = fuel - curTier.min;
-  const dropSec = ptsInCur / ratePerSec;
+  const dropSec = ceilTo10s(ptsInCur / ratePerSec);
 
-  let emptySec = 0;
+  let rawEmptySec = 0;
   let f = fuel;
   for (let i = 3; i >= 0; i--) {
     const t = TIERS[i];
     if (f > t.min) {
       const avail = Math.min(f, t.max) - t.min;
-      emptySec += avail / (rates10s[i] / 10);
+      rawEmptySec += avail / (rates10s[i] / 10);
       f = t.min;
     }
   }
+  const emptySec = ceilTo10s(rawEmptySec);
 
   return {
     curTier,
@@ -509,7 +521,8 @@ export function simulatePoints(
 
   if (mode === 'maintained') {
     const ratePerSec = rates10s[curTier.idx] / 10;
-    const totalSec = pointsNeeded / ratePerSec;
+    const exactSec = pointsNeeded / ratePerSec;
+    const totalSec = ceilTo10s(exactSec);
     return {
       ok: true,
       totalSec,
@@ -517,13 +530,13 @@ export function simulatePoints(
       fuelLeft: fuel,
       shortage: 0,
       breakdown: [{ tier: curTier, pts: pointsNeeded, sec: totalSec }],
-      segments: [{ ratePerSec, pts: pointsNeeded, sec: totalSec }],
+      segments: [{ ratePerSec, pts: pointsNeeded, sec: exactSec }],
     };
   }
 
   let remaining = pointsNeeded;
   let f = fuel;
-  let totalSec = 0;
+  let rawTotalSec = 0;
   const breakdown: { tier: TierDef; pts: number; sec: number }[] = [];
   const segments: TimerSegment[] = [];
   for (let i = 3; i >= 0; i--) {
@@ -538,18 +551,166 @@ export function simulatePoints(
       segments.push({ ratePerSec, pts: take, sec });
       f -= take;
       remaining -= take;
-      totalSec += sec;
+      rawTotalSec += sec;
     }
   }
 
   return {
     ok: remaining <= 0.001,
-    totalSec,
+    totalSec: ceilTo10s(rawTotalSec),
     fuelUsed: pointsNeeded - Math.max(0, remaining),
     fuelLeft: Math.max(0, f),
     shortage: Math.max(0, remaining),
     breakdown,
     segments,
+  };
+}
+
+export interface SteppedProgressResult {
+  pts: number;
+  fuelLeft: number;
+  currentRate10s: number;
+  ticks: number;
+}
+
+/**
+ * Simule la progression discrète par paliers de 10 secondes (10 / 20 / 30 / 40 pts selon le carburant).
+ */
+export function simulateSteppedProgress(
+  startFuel: number,
+  mode: DrainMode,
+  rates10s: [number, number, number, number],
+  elapsedSec: number
+): SteppedProgressResult {
+  const ticks = Math.floor(Math.max(0, elapsedSec) / 10);
+  const startTier = getTierForFuel(startFuel);
+  if (!startTier) {
+    return { pts: 0, fuelLeft: 0, currentRate10s: 0, ticks };
+  }
+  if (ticks <= 0) {
+    return {
+      pts: 0,
+      fuelLeft: startFuel,
+      currentRate10s: rates10s[startTier.idx],
+      ticks: 0,
+    };
+  }
+  if (mode === 'maintained') {
+    const rate10s = rates10s[startTier.idx];
+    return {
+      pts: ticks * rate10s,
+      fuelLeft: startFuel,
+      currentRate10s: rate10s,
+      ticks,
+    };
+  }
+
+  let remTicks = ticks;
+  let f = startFuel;
+  let pts = 0;
+
+  for (let i = 3; i >= 0 && remTicks > 0 && f > 0; i--) {
+    const t = TIERS[i];
+    if (f > t.min) {
+      const rate10s = rates10s[i];
+      const avail = f - t.min;
+      const fullTicks = Math.min(remTicks, Math.floor(avail / rate10s));
+      if (fullTicks > 0) {
+        pts += fullTicks * rate10s;
+        f -= fullTicks * rate10s;
+        remTicks -= fullTicks;
+      }
+      if (remTicks > 0 && f > t.min) {
+        const remInTier = f - t.min;
+        const fracTimeUsed = remInTier / (rate10s / 10);
+        const remTimeInTick = 10 - fracTimeUsed;
+        pts += remInTier;
+        f = t.min;
+        if (i > 0) {
+          const nextRatePerSec = rates10s[i - 1] / 10;
+          const extra = Math.min(f, remTimeInTick * nextRatePerSec);
+          pts += extra;
+          f -= extra;
+        }
+        remTicks -= 1;
+      }
+    }
+  }
+
+  const fuelLeft = Math.max(0, Math.round(f));
+  const curTier = getTierForFuel(fuelLeft);
+  return {
+    pts: Math.round(pts),
+    fuelLeft,
+    currentRate10s: curTier ? rates10s[curTier.idx] : 0,
+    ticks,
+  };
+}
+
+export interface LiveSerenityBatchState {
+  batch: EnclosTimerItem[];
+  dir: -1 | 1;
+  startAt: number;
+  startFuel: number;
+  mode: DrainMode;
+  pts: number;
+  ticks: number;
+  currentRate10s: number;
+  liveFuel: number;
+  liveMin: number;
+  liveMax: number;
+}
+
+export function computeLiveSerenityBatchState(
+  timers: readonly EnclosTimerItem[],
+  enclosId: number,
+  key: GaugeKey,
+  gs: GaugeState,
+  rates10s: [number, number, number, number],
+  nowMs: number
+): LiveSerenityBatchState | null {
+  if (key !== 'serNeg' && key !== 'serPos') return null;
+  const batch = timers
+    .filter(
+      (t) =>
+        t.enclosId === enclosId &&
+        t.gaugeKey === key &&
+        t.kind === 'goal' &&
+        t.type === 'ser'
+    )
+    .sort((a, b) => a.endAt - b.endAt);
+  if (batch.length === 0) return null;
+
+  const anchor = batch[0];
+  const startAt = anchor.startAt;
+  const startFuel = anchor.startFuel ?? gs.fuel;
+  const mode = anchor.drainMode ?? gs.mode;
+  const dir: -1 | 1 = anchor.dir ?? (key === 'serPos' ? 1 : -1);
+  const elapsedSec = Math.max(0, (nowMs - startAt) / 1000);
+  const step = simulateSteppedProgress(startFuel, mode, rates10s, elapsedSec);
+
+  const remInitMin = Math.min(
+    ...batch.map((t) => t.waveInitMin ?? t.batchInitMin ?? gs.serMin ?? 0)
+  );
+  const remInitMax = Math.max(
+    ...batch.map((t) => t.waveInitMax ?? t.batchInitMax ?? gs.serMax ?? 0)
+  );
+
+  const liveMin = clamp(remInitMin + dir * step.pts, -5000, 5000);
+  const liveMax = clamp(remInitMax + dir * step.pts, -5000, 5000);
+
+  return {
+    batch,
+    dir,
+    startAt,
+    startFuel,
+    mode,
+    pts: step.pts,
+    ticks: step.ticks,
+    currentRate10s: step.currentRate10s,
+    liveFuel: step.fuelLeft,
+    liveMin: Math.min(liveMin, liveMax),
+    liveMax: Math.max(liveMin, liveMax),
   };
 }
 
@@ -1115,7 +1276,10 @@ export function computeTimerProgressPts(timer: EnclosTimerItem, nowMs: number): 
 }
 
 export function formatTimerLiveStatus(timer: EnclosTimerItem, nowMs: number): string {
-  const gained = computeTimerProgressPts(timer, nowMs);
+  // Les jauges d'enclos en jeu progressent par paliers discrets de 10 secondes (10 / 20 / 30 / 40 pts)
+  const elapsedSec = Math.max(0, (nowMs - timer.startAt) / 1000);
+  const quantizedNow = timer.startAt + Math.floor(elapsedSec / 10) * 10000;
+  const gained = computeTimerProgressPts(timer, quantizedNow);
 
   if (timer.type === 'stat') {
     const target = typeof timer.targetVal === 'number' ? timer.targetVal : MAX_STAT;

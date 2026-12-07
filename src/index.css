@@ -39,6 +39,11 @@
     caret-color: var(--accent-amber);
   }
 
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
   .font-mono,
   .tabular-nums {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;

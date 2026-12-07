@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -22,6 +22,7 @@ import {
   calcDrainMeta,
   clamp,
   computeGaugePointsNeeded,
+  computeLiveSerenityBatchState,
   computeSerenityPlan,
   fmtCompactXp,
   fmtDuration,
@@ -130,11 +131,14 @@ export const EnclosGaugeCard: React.FC<{
   const {
     state,
     currentEnclos,
+    nowMs,
     updateGaugeFuel,
     updateGaugeMode,
     updateStatCur,
     updateSer,
     setSerRange,
+    rebaseSerenityBatch,
+    acknowledgeSerWave,
     selectSerZone,
     applySerBatchTrim,
     updateXp,
@@ -151,19 +155,61 @@ export const EnclosGaugeCard: React.FC<{
     initMin: number;
     initMax: number;
   } | null>(null);
+  const [manualDraft, setManualDraft] = useState<{
+    batchAnchorId: string;
+    min: number;
+    max: number;
+  } | null>(null);
   const gs = currentEnclos.gauges[gauge.key];
-  const drain = calcDrainMeta(gs.fuel, state.rates10s);
+  const liveBatch =
+    gauge.type === 'ser'
+      ? computeLiveSerenityBatchState(
+          state.timers,
+          currentEnclos.id,
+          gauge.key,
+          gs,
+          state.rates10s,
+          nowMs
+        )
+      : null;
+  const batchAnchorId = liveBatch ? `${currentEnclos.id}:${gauge.key}:${liveBatch.startAt}` : null;
+  const isManualEdited = Boolean(
+    liveBatch && manualDraft && manualDraft.batchAnchorId === batchAnchorId
+  );
+  const displayedFuel = liveBatch ? liveBatch.liveFuel : gs.fuel;
+  const drain = calcDrainMeta(displayedFuel, state.rates10s);
   const serPlan =
     gauge.type === 'ser'
-      ? computeSerenityPlan(gauge.key, gs, state.rates10s, state.serSafetyMargin)
+      ? computeSerenityPlan(
+          gauge.key,
+          isManualEdited && liveBatch && manualDraft
+            ? { ...gs, fuel: liveBatch.liveFuel, serMin: manualDraft.min, serMax: manualDraft.max }
+            : gs,
+          state.rates10s,
+          state.serSafetyMargin
+        )
       : null;
   const calc = computeGaugePointsNeeded(gauge.key, gs);
   const sim = simulatePoints(gs.fuel, calc.needed, gs.mode, state.rates10s);
 
-  const fuelPct = clamp((gs.fuel / MAX_FUEL) * 100, 0, 100);
+  const fuelPct = clamp((displayedFuel / MAX_FUEL) * 100, 0, 100);
   const statCur = gs.statCur ?? 0;
   const rawSerMin = gs.serMin ?? gs.serCur ?? 0;
   const rawSerMax = gs.serMax ?? gs.serCur ?? 0;
+  const displayedMin = isManualEdited && serPlan
+    ? serPlan.serMin
+    : liveBatch
+    ? liveBatch.liveMin
+    : serPlan
+    ? serPlan.serMin
+    : rawSerMin;
+  const displayedMax = isManualEdited && serPlan
+    ? serPlan.serMax
+    : liveBatch
+    ? liveBatch.liveMax
+    : serPlan
+    ? serPlan.serMax
+    : rawSerMax;
   const serTarget = gs.serTarget ?? 0;
   const serZone: SerZonePreset = gs.serZone ?? 'neg2k_0';
   const xpLevel = gs.xpLevel ?? 1;
@@ -189,6 +235,16 @@ export const EnclosGaugeCard: React.FC<{
     return Math.round((-5000 + ratio * 10000) / 10) * 10;
   };
 
+  const applyEditedRange = (a: number, b: number) => {
+    const lo = clamp(Math.round(Math.min(a, b)), -5000, 5000);
+    const hi = clamp(Math.round(Math.max(a, b)), -5000, 5000);
+    if (liveBatch && batchAnchorId) {
+      setManualDraft({ batchAnchorId, min: lo, max: hi });
+    } else {
+      setSerRange(gauge.key, lo, hi);
+    }
+  };
+
   const startEdgeDrag = (e: React.PointerEvent<HTMLElement>, anchor: number) => {
     e.stopPropagation();
     dragRef.current = {
@@ -208,10 +264,24 @@ export const EnclosGaugeCard: React.FC<{
       mode: 'move',
       anchor: 0,
       startVal: clientXToSer(e.clientX),
-      initMin: serPlan.serMin,
-      initMax: serPlan.serMax,
+      initMin: displayedMin,
+      initMax: displayedMax,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const commitFuelEdit = (val: number) => {
+    if (liveBatch) {
+      rebaseSerenityBatch(
+        gauge.key,
+        isManualEdited && manualDraft ? manualDraft.min : liveBatch.liveMin,
+        isManualEdited && manualDraft ? manualDraft.max : liveBatch.liveMax,
+        val
+      );
+      setManualDraft(null);
+    } else {
+      updateGaugeFuel(gauge.key, val);
+    }
   };
 
   const handleDragMove = (e: React.PointerEvent<HTMLElement>) => {
@@ -219,11 +289,11 @@ export const EnclosGaugeCard: React.FC<{
     if (!d) return;
     const v = clientXToSer(e.clientX);
     if (d.mode === 'edge') {
-      setSerRange(gauge.key, v, d.anchor);
+      applyEditedRange(v, d.anchor);
     } else {
       const rawDelta = v - d.startVal;
       const delta = clamp(rawDelta, -5000 - d.initMin, 5000 - d.initMax);
-      setSerRange(gauge.key, d.initMin + delta, d.initMax + delta);
+      applyEditedRange(d.initMin + delta, d.initMax + delta);
     }
   };
 
@@ -281,8 +351,111 @@ export const EnclosGaugeCard: React.FC<{
 
       <div className="bg-[#0c0d10]/60 px-4 py-3 space-y-2.5">
         {serPlan ? (
-          <>
-            {(() => {
+          liveBatch && !isManualEdited ? (
+            (() => {
+              const doneWave = liveBatch.batch.find((w) => w.done);
+              const nextPending = liveBatch.batch.find((w) => !w.done);
+              const remSec = nextPending ? Math.max(0, (nextPending.endAt - nowMs) / 1000) : 0;
+              return (
+                <>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div
+                      className={`font-mono text-2xl leading-[1.1] font-bold tracking-tight tabular-nums ${
+                        doneWave ? 'text-emerald-400' : 'text-zinc-100'
+                      }`}
+                    >
+                      {doneWave
+                        ? doneWave.waveCount && doneWave.waveCount > 1
+                          ? `Vague ${doneWave.waveIndex}/${doneWave.waveCount} prête`
+                          : 'Vague prête'
+                        : fmtDuration(remSec)}
+                    </div>
+                    <div
+                      className={`font-mono text-sm font-bold tabular-nums ${
+                        doneWave ? 'text-emerald-400' : 'text-zinc-200'
+                      }`}
+                    >
+                      {doneWave
+                        ? 'À retirer en jeu'
+                        : nextPending && nextPending.waveCount && nextPending.waveCount > 1
+                        ? `Vague ${nextPending.waveIndex}/${nextPending.waveCount} · ${fmtEta(remSec, true)}`
+                        : fmtEta(remSec)}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                    <div>
+                      <span className="text-zinc-400">Décalage en cours : </span>
+                      <strong className="font-mono tabular-nums text-amber-300">
+                        {liveBatch.dir > 0 ? '+' : '−'}
+                        {fmtNum(liveBatch.pts)} pts ({liveBatch.dir > 0 ? '+' : '−'}
+                        {liveBatch.currentRate10s}/10s)
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-zinc-400">Reste jauge : </span>
+                      <strong className="font-mono tabular-nums text-emerald-400">
+                        {liveBatch.mode === 'maintained' && drain.curTier
+                          ? `${drain.curTier.code} maintenu`
+                          : `${fmtNum(liveBatch.liveFuel)} pts`}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {doneWave && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-400/50 bg-emerald-500/12 px-3 py-2 text-xs text-emerald-100">
+                      <span className="flex items-center gap-1.5">
+                        {doneWave.mood && (
+                          <DofusAssetIcon
+                            src={SERENITY_MOOD_ASSETS[doneWave.mood].src}
+                            alt={SERENITY_MOOD_ASSETS[doneWave.mood].alt}
+                            size={15}
+                            className="h-4 w-4 shrink-0"
+                          />
+                        )}
+                        <span className="font-semibold">
+                          {doneWave.actionText || 'Montures prêtes à retirer'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => acknowledgeSerWave(doneWave.id)}
+                        className="min-h-7 rounded-md border border-emerald-400/60 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-emerald-200 whitespace-nowrap transition hover:bg-emerald-500/25"
+                      >
+                        Vague retirée
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled
+                      className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-1.5 text-sm font-bold text-zinc-400 cursor-not-allowed opacity-60"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      {liveBatch.batch.length > 1
+                        ? `${liveBatch.batch.length} vagues en cours`
+                        : 'Timer en cours'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!drain.curTier}
+                      onClick={() => startTimer(gauge.key, 'drop')}
+                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Bell className="h-3.5 w-3.5 text-zinc-400" />
+                      {drain.curTier
+                        ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
+                        : 'Fin palier'}
+                    </button>
+                  </div>
+                </>
+              );
+            })()
+          ) : (
+            (() => {
               const firstWave = serPlan.waves[0];
               const hasBlockedIssue =
                 serPlan.wrongDir || serPlan.straddleWrongSide || serPlan.hasInZoneMounts;
@@ -493,36 +666,74 @@ export const EnclosGaugeCard: React.FC<{
                     )}
 
                   <div className="flex flex-wrap gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      disabled={
-                        hasBlockedIssue || serPlan.waves.length === 0 || !serPlan.allOk
-                      }
-                      onClick={() => startTimer(gauge.key, 'goal')}
-                      className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Play className="h-4 w-4 fill-current" />
-                      {serPlan.waves.length > 1
-                        ? `Lancer les ${serPlan.waves.length} vagues`
-                        : 'Lancer timer (Objectif)'}
-                    </button>
+                    {isManualEdited && liveBatch && manualDraft ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const canRelaunch =
+                              !hasBlockedIssue && serPlan.waves.length > 0 && serPlan.allOk;
+                            rebaseSerenityBatch(
+                              gauge.key,
+                              manualDraft.min,
+                              manualDraft.max,
+                              liveBatch.liveFuel,
+                              canRelaunch
+                            );
+                            setManualDraft(null);
+                          }}
+                          className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e]"
+                        >
+                          <Play className="h-4 w-4 fill-current" />
+                          {!hasBlockedIssue && serPlan.waves.length > 0 && serPlan.allOk
+                            ? `Recalculer le lot (${serPlan.waves.length} vague${
+                                serPlan.waves.length > 1 ? 's' : ''
+                              })`
+                            : 'Recalculer le lot'}
+                        </button>
 
-                    <button
-                      type="button"
-                      disabled={!drain.curTier}
-                      onClick={() => startTimer(gauge.key, 'drop')}
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Bell className="h-3.5 w-3.5 text-zinc-400" />
-                      {drain.curTier
-                        ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
-                        : 'Fin palier'}
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setManualDraft(null)}
+                          className="inline-flex min-h-9 items-center justify-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-white/30 hover:text-white"
+                        >
+                          Annuler
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={
+                            hasBlockedIssue || serPlan.waves.length === 0 || !serPlan.allOk
+                          }
+                          onClick={() => startTimer(gauge.key, 'goal')}
+                          className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Play className="h-4 w-4 fill-current" />
+                          {serPlan.waves.length > 1
+                            ? `Lancer les ${serPlan.waves.length} vagues`
+                            : 'Lancer timer (Objectif)'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={!drain.curTier}
+                          onClick={() => startTimer(gauge.key, 'drop')}
+                          className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Bell className="h-3.5 w-3.5 text-zinc-400" />
+                          {drain.curTier
+                            ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
+                            : 'Fin palier'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </>
               );
-            })()}
-          </>
+            })()
+          )
         ) : (
           <>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -637,8 +848,8 @@ export const EnclosGaugeCard: React.FC<{
                     step={100}
                     liveCommit
                     ariaLabel={`Carburant (${gauge.label})`}
-                    value={gs.fuel}
-                    onCommit={(val) => updateGaugeFuel(gauge.key, val)}
+                    value={displayedFuel}
+                    onCommit={commitFuelEdit}
                     className="w-24 rounded border border-white/10 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
                   />
                   <span className="font-mono text-xs text-zinc-400">/ 200k</span>
@@ -685,9 +896,9 @@ export const EnclosGaugeCard: React.FC<{
                     min={0}
                     max={MAX_FUEL}
                     step={100}
-                    value={gs.fuel}
+                    value={displayedFuel}
                     aria-label={`Niveau carburant ${gauge.label}`}
-                    onChange={(e) => updateGaugeFuel(gauge.key, Number(e.target.value))}
+                    onChange={(e) => commitFuelEdit(Number(e.target.value))}
                     className="dofus-slider relative z-10"
                     style={sliderStyle(fuelPct, 0, 100, gauge.color)}
                   />
@@ -704,7 +915,7 @@ export const EnclosGaugeCard: React.FC<{
                 {/* Graduations cliquables en 1 clic sur une seule ligne */}
                 <div className="relative mt-1.5 h-7 select-none">
                   {FUEL_SNAPS.map((snap) => {
-                    const isMatch = gs.fuel === snap.value;
+                    const isMatch = displayedFuel === snap.value;
                     const posStyle: React.CSSProperties =
                       snap.ratio === 0
                         ? { left: 0 }
@@ -719,7 +930,7 @@ export const EnclosGaugeCard: React.FC<{
                         key={snap.value}
                         type="button"
                         title={snap.title}
-                        onClick={() => updateGaugeFuel(gauge.key, snap.value)}
+                        onClick={() => commitFuelEdit(snap.value)}
                         style={posStyle}
                         className={`absolute top-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums whitespace-nowrap transition ${
                           snap.ratio > 0 && snap.value !== 180000 && snap.ratio < 1
@@ -830,9 +1041,20 @@ export const EnclosGaugeCard: React.FC<{
             {gauge.type === 'ser' && serPlan && (
               <div className="border-t border-white/10 pt-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-zinc-300">Sérénité du lot</span>
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-300">
+                    <span>Sérénité du lot</span>
+                    {liveBatch && (
+                      <span className="inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[0.6875rem] font-bold text-emerald-300 tabular-nums">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        {liveBatch.dir > 0 ? '+' : '−'}
+                        {liveBatch.currentRate10s}/10s
+                      </span>
+                    )}
+                  </span>
                   <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                    {serPlan.spread > 0 ? `Écart ${fmtNum(serPlan.spread)}` : '1 valeur'}
+                    {displayedMax - displayedMin > 0
+                      ? `Écart ${fmtNum(displayedMax - displayedMin)}`
+                      : '1 valeur'}
                   </span>
                 </div>
 
@@ -914,30 +1136,30 @@ export const EnclosGaugeCard: React.FC<{
                       />
                     )}
 
-                    {/* Barre de plage actuelle [serMin .. serMax] en ambre : corps = main (déplacer), bords = click (redimensionner / inverser) */}
+                    {/* Barre de plage actuelle [displayedMin .. displayedMax] en ambre : corps = main (déplacer), bords = click (redimensionner / inverser) */}
                     <div
                       onPointerDown={startBodyDrag}
                       onPointerMove={handleDragMove}
                       onPointerUp={handleDragEnd}
                       onPointerCancel={handleDragEnd}
                       title="Glissez la barre pour déplacer le lot"
-                      className="absolute top-0.5 bottom-0.5 z-20 cursor-grab active:cursor-grabbing rounded-sm border-y border-[#f5b82e] bg-[#f5b82e]/32 shadow-[0_0_0_1px_rgba(12,13,16,0.45)]"
+                      className="absolute top-0.5 bottom-0.5 z-20 cursor-grab active:cursor-grabbing rounded-sm border-y border-[#f5b82e] bg-[#f5b82e]/32 shadow-[0_0_0_1px_rgba(12,13,16,0.45)] transition-[left,width] duration-200"
                       style={{
-                        left: `${serPct(serPlan.serMin)}%`,
+                        left: `${serPct(displayedMin)}%`,
                         width: `${Math.max(
                           1.4,
-                          serPct(serPlan.serMax) - serPct(serPlan.serMin)
+                          serPct(displayedMax) - serPct(displayedMin)
                         )}%`,
                       }}
                     >
                       {/* Poignée gauche (curseur click, peut traverser la borne opposée) */}
                       <div
                         role="slider"
-                        aria-label={`Poignée Min (${fmtSer(serPlan.serMin)})`}
+                        aria-label={`Poignée Min (${fmtSer(displayedMin)})`}
                         aria-valuemin={-5000}
                         aria-valuemax={5000}
-                        aria-valuenow={serPlan.serMin}
-                        onPointerDown={(e) => startEdgeDrag(e, serPlan.serMax)}
+                        aria-valuenow={displayedMin}
+                        onPointerDown={(e) => startEdgeDrag(e, displayedMax)}
                         onPointerMove={handleDragMove}
                         onPointerUp={handleDragEnd}
                         onPointerCancel={handleDragEnd}
@@ -950,11 +1172,11 @@ export const EnclosGaugeCard: React.FC<{
                       {/* Poignée droite (curseur click, peut traverser la borne opposée) */}
                       <div
                         role="slider"
-                        aria-label={`Poignée Max (${fmtSer(serPlan.serMax)})`}
+                        aria-label={`Poignée Max (${fmtSer(displayedMax)})`}
                         aria-valuemin={-5000}
                         aria-valuemax={5000}
-                        aria-valuenow={serPlan.serMax}
-                        onPointerDown={(e) => startEdgeDrag(e, serPlan.serMin)}
+                        aria-valuenow={displayedMax}
+                        onPointerDown={(e) => startEdgeDrag(e, displayedMin)}
                         onPointerMove={handleDragMove}
                         onPointerUp={handleDragEnd}
                         onPointerCancel={handleDragEnd}
@@ -965,8 +1187,9 @@ export const EnclosGaugeCard: React.FC<{
                       </div>
                     </div>
 
-                    {/* Repères de découpe entre les vagues */}
-                    {serPlan.waves.length > 1 &&
+                    {/* Repères de découpe entre les vagues (progressent aussi de +10/+20/+30/+40 toutes les 10s) */}
+                    {(!liveBatch || isManualEdited) &&
+                      serPlan.waves.length > 1 &&
                       serPlan.waves.slice(0, -1).map((w) => {
                         const cutVal = serPlan.dir === 1 ? w.initMin : w.initMax;
                         return (
@@ -975,6 +1198,24 @@ export const EnclosGaugeCard: React.FC<{
                             className="pointer-events-none absolute top-0.5 bottom-0.5 z-30 border-l-2 border-dashed border-[#0c0d10]/85"
                             style={{ left: `${serPct(cutVal)}%` }}
                             title={`Coupe Vague ${w.index}/${serPlan.waves.length} (${fmtSer(cutVal)})`}
+                          />
+                        );
+                      })}
+                    {liveBatch &&
+                      !isManualEdited &&
+                      liveBatch.batch.length > 1 &&
+                      liveBatch.batch.slice(0, -1).map((w) => {
+                        const baseCut =
+                          liveBatch.dir === 1
+                            ? w.waveInitMin ?? displayedMin
+                            : w.waveInitMax ?? displayedMax;
+                        const liveCut = clamp(baseCut + liveBatch.dir * liveBatch.pts, -5000, 5000);
+                        return (
+                          <div
+                            key={w.id}
+                            className="pointer-events-none absolute top-0.5 bottom-0.5 z-30 border-l-2 border-dashed border-[#0c0d10]/85"
+                            style={{ left: `${serPct(liveCut)}%` }}
+                            title={`Coupe ${w.shortLabel} (${fmtSer(liveCut)})`}
                           />
                         );
                       })}
@@ -1005,8 +1246,27 @@ export const EnclosGaugeCard: React.FC<{
                       step={10}
                       liveCommit
                       ariaLabel={`Sérénité minimum du lot ${gauge.label}`}
-                      value={rawSerMin}
-                      onCommit={(val) => updateSer(gauge.key, 'serMin', val)}
+                      value={
+                        isManualEdited && manualDraft
+                          ? manualDraft.min
+                          : liveBatch
+                          ? liveBatch.liveMin
+                          : rawSerMin
+                      }
+                      onCommit={(val) => {
+                        if (liveBatch && batchAnchorId) {
+                          setManualDraft({
+                            batchAnchorId,
+                            min: val,
+                            max:
+                              isManualEdited && manualDraft
+                                ? manualDraft.max
+                                : liveBatch.liveMax,
+                          });
+                        } else {
+                          updateSer(gauge.key, 'serMin', val);
+                        }
+                      }}
                       className="w-20 bg-transparent text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:outline-none"
                     />
                   </div>
@@ -1022,8 +1282,27 @@ export const EnclosGaugeCard: React.FC<{
                       step={10}
                       liveCommit
                       ariaLabel={`Sérénité maximum du lot ${gauge.label}`}
-                      value={rawSerMax}
-                      onCommit={(val) => updateSer(gauge.key, 'serMax', val)}
+                      value={
+                        isManualEdited && manualDraft
+                          ? manualDraft.max
+                          : liveBatch
+                          ? liveBatch.liveMax
+                          : rawSerMax
+                      }
+                      onCommit={(val) => {
+                        if (liveBatch && batchAnchorId) {
+                          setManualDraft({
+                            batchAnchorId,
+                            min:
+                              isManualEdited && manualDraft
+                                ? manualDraft.min
+                                : liveBatch.liveMin,
+                            max: val,
+                          });
+                        } else {
+                          updateSer(gauge.key, 'serMax', val);
+                        }
+                      }}
                       className="w-20 bg-transparent text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:outline-none"
                     />
                   </div>
@@ -1111,8 +1390,81 @@ export const EnclosGaugeCard: React.FC<{
                   </div>
                 )}
 
-                {/* Plan des vagues (1 ou plusieurs chronos cumulatifs) */}
-                {!serPlan.wrongDir &&
+                {/* Plan des vagues en cours OU prévisualisé */}
+                {liveBatch && !isManualEdited ? (
+                  <div className="space-y-1.5">
+                    <div className="rounded-md border border-white/10 bg-[#0c0d10] divide-y divide-white/[0.06]">
+                      {liveBatch.batch.map((w) => {
+                        const wRemSec = Math.max(0, (w.endAt - nowMs) / 1000);
+                        return (
+                          <div
+                            key={w.id}
+                            className={`px-2.5 py-2 space-y-1 ${
+                              w.done ? 'bg-emerald-500/8' : ''
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-200">
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{
+                                    backgroundColor: w.done ? '#34d399' : textAccentColor,
+                                  }}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {w.waveCount && w.waveCount > 1
+                                    ? `Vague ${w.waveIndex}/${w.waveCount}`
+                                    : '1 seule vague'}
+                                </span>
+                              </span>
+
+                              {w.done ? (
+                                <button
+                                  type="button"
+                                  onClick={() => acknowledgeSerWave(w.id)}
+                                  className="min-h-6 rounded border border-emerald-400/50 bg-[#1a1d24] px-2 py-0.5 text-[0.6875rem] font-bold text-emerald-200 transition hover:bg-emerald-500/20"
+                                >
+                                  Vague retirée
+                                </button>
+                              ) : (
+                                <span className="font-mono font-bold text-zinc-100">
+                                  {fmtEta(wRemSec, true)}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                                {w.mood && (
+                                  <DofusAssetIcon
+                                    src={SERENITY_MOOD_ASSETS[w.mood].src}
+                                    alt={SERENITY_MOOD_ASSETS[w.mood].alt}
+                                    size={14}
+                                    className="h-3.5 w-3.5 shrink-0"
+                                  />
+                                )}
+                                <span>
+                                  {w.actionText}
+                                  {!w.done && (
+                                    <span className="font-mono text-zinc-200 tabular-nums">
+                                      {' '}
+                                      dans {fmtDurationCompact(wRemSec)}
+                                    </span>
+                                  )}
+                                </span>
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      Modifiez Min / Max si de nouvelles montures arrivent après un retrait.
+                    </p>
+                  </div>
+                ) : (
+                  !serPlan.wrongDir &&
                   !serPlan.straddleWrongSide &&
                   !serPlan.hasInZoneMounts &&
                   serPlan.waves.length > 0 && (
@@ -1177,10 +1529,12 @@ export const EnclosGaugeCard: React.FC<{
                         </div>
                       ))}
                     </div>
-                  )}
+                  )
+                )}
 
                 {/* Info discrète sur la marge de sécurité multi-vagues */}
-                {!serPlan.wrongDir &&
+                {(!liveBatch || isManualEdited) &&
+                  !serPlan.wrongDir &&
                   !serPlan.straddleWrongSide &&
                   serPlan.waves.length >= 2 &&
                   (serPlan.effectiveMargin > 0 || serPlan.marginReduced) && (
