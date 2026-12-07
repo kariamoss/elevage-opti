@@ -663,7 +663,12 @@ export const EnclosTimersProvider: React.FC<{
           if (key === 'serNeg' || key === 'serPos') {
             const gs = targetEnc.gauges[key];
             const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin);
-            if (typeof gs.serMin !== 'number' || typeof gs.serMax !== 'number' || plan.wrongDir) {
+            if (
+              typeof gs.serMin !== 'number' ||
+              typeof gs.serMax !== 'number' ||
+              plan.wrongDir ||
+              plan.hasInZoneMounts
+            ) {
               const def = createDefaultGaugeState(key);
               gs.serMin = def.serMin;
               gs.serMax = def.serMax;
@@ -683,7 +688,12 @@ export const EnclosTimersProvider: React.FC<{
           if (key === 'serNeg' || key === 'serPos') {
             const gs = targetEnc.gauges[key];
             const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin);
-            if (typeof gs.serMin !== 'number' || typeof gs.serMax !== 'number' || plan.wrongDir) {
+            if (
+              typeof gs.serMin !== 'number' ||
+              typeof gs.serMax !== 'number' ||
+              plan.wrongDir ||
+              plan.hasInZoneMounts
+            ) {
               const def = createDefaultGaugeState(key);
               gs.serMin = def.serMin;
               gs.serMax = def.serMax;
