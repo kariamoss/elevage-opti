@@ -27,6 +27,7 @@ import {
   computeGaugePointsNeeded,
   computeSerenityPlan,
   createDefaultEnclosState,
+  createDefaultGaugeState,
   fmtNum,
   mergeEnclosState,
   recommendSerenityGauge,
@@ -659,13 +660,38 @@ export const EnclosTimersProvider: React.FC<{
           }
           if (targetEnc.active.length >= 2) targetEnc.active.shift();
           targetEnc.active.push(key);
+          if (key === 'serNeg' || key === 'serPos') {
+            const gs = targetEnc.gauges[key];
+            const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin);
+            if (typeof gs.serMin !== 'number' || typeof gs.serMax !== 'number' || plan.wrongDir) {
+              const def = createDefaultGaugeState(key);
+              gs.serMin = def.serMin;
+              gs.serMax = def.serMax;
+              gs.serZone = def.serZone;
+              gs.serTarget = def.serTarget;
+            }
+          }
         }
       });
     },
     applyCombo: (keys) => {
       const labels = keys.map((k) => GAUGE_MAP[k].shortLabel).join(' + ');
       mutateWithUndo(`Combo ${labels} activé`, (draft) => {
-        draft.enclos[draft.selectedEnclos].active = keys.slice(0, 2);
+        const targetEnc = draft.enclos[draft.selectedEnclos];
+        targetEnc.active = keys.slice(0, 2);
+        for (const key of targetEnc.active) {
+          if (key === 'serNeg' || key === 'serPos') {
+            const gs = targetEnc.gauges[key];
+            const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin);
+            if (typeof gs.serMin !== 'number' || typeof gs.serMax !== 'number' || plan.wrongDir) {
+              const def = createDefaultGaugeState(key);
+              gs.serMin = def.serMin;
+              gs.serMax = def.serMax;
+              gs.serZone = def.serZone;
+              gs.serTarget = def.serTarget;
+            }
+          }
+        }
       });
     },
     updateGaugeFuel: (key, fuel) => {
@@ -743,7 +769,11 @@ export const EnclosTimersProvider: React.FC<{
             dst.serCur = src.serCur;
             dst.serTarget = exactTarget;
             dst.serZone = zone;
-            src.serZone = zone;
+            const srcDef = createDefaultGaugeState(key);
+            src.serMin = srcDef.serMin;
+            src.serMax = srcDef.serMax;
+            src.serZone = srcDef.serZone;
+            src.serTarget = srcDef.serTarget;
             enc.active = enc.active.map((k) => (k === key ? recommended : k));
           }
         );
@@ -805,6 +835,11 @@ export const EnclosTimersProvider: React.FC<{
         enc.gauges[other].serMax = curGs.serMax;
         enc.gauges[other].serZone = curGs.serZone;
         enc.gauges[other].serTarget = curGs.serTarget;
+        const fromDef = createDefaultGaugeState(fromKey);
+        curGs.serMin = fromDef.serMin;
+        curGs.serMax = fromDef.serMax;
+        curGs.serZone = fromDef.serZone;
+        curGs.serTarget = fromDef.serTarget;
         enc.active = enc.active.map((k) => (k === fromKey ? other : k));
       });
     },

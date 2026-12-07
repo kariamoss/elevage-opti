@@ -1169,10 +1169,10 @@ export function formatTimerLiveStatus(timer: EnclosTimerItem, nowMs: number): st
 export function createDefaultGaugeState(key: GaugeKey): GaugeState {
   const base = { fuel: 140000, mode: 'natural' as DrainMode };
   if (key === 'serNeg') {
-    return { ...base, serCur: 1500, serMin: 800, serMax: 4200, serZone: '0_pos2k', serTarget: 0 };
+    return { ...base, serCur: 2000, serMin: 1200, serMax: 2800, serZone: '0_pos2k', serTarget: 0 };
   }
   if (key === 'serPos') {
-    return { ...base, serCur: -3200, serMin: -4600, serMax: -1400, serZone: 'neg2k_0', serTarget: 0 };
+    return { ...base, serCur: -2000, serMin: -2800, serMax: -1200, serZone: 'neg2k_0', serTarget: 0 };
   }
   if (key === 'xp') return { ...base, xpLevel: 1, xpPct: 0, xpTarget: 50 };
   return { ...base, statCur: 0 };
