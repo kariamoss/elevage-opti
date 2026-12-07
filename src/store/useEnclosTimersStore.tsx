@@ -20,12 +20,16 @@ import {
   MAX_FUEL,
   MAX_STAT,
   MassScope,
+  SER_ZONE_META,
+  SerZonePreset,
   calcDrainMeta,
   clamp,
   computeGaugePointsNeeded,
+  computeSerenityPlan,
   createDefaultEnclosState,
   fmtNum,
   mergeEnclosState,
+  recommendSerenityGauge,
   simulatePoints,
   sortGaugeKeys,
 } from '../engine/enclosTimers';
@@ -70,7 +74,19 @@ export interface EnclosTimersContextValue {
   updateGaugeFuel: (key: GaugeKey, fuel: number, recordUndo?: boolean) => void;
   updateGaugeMode: (key: GaugeKey, mode: DrainMode) => void;
   updateStatCur: (key: GaugeKey, val: number) => void;
-  updateSer: (key: GaugeKey, field: 'serCur' | 'serTarget', val: number) => void;
+  updateSer: (
+    key: GaugeKey,
+    field: 'serCur' | 'serMin' | 'serMax' | 'serTarget',
+    val: number
+  ) => void;
+  setSerRange: (key: GaugeKey, serMin: number, serMax: number) => void;
+  selectSerZone: (key: GaugeKey, zone: SerZonePreset) => void;
+  applySerBatchTrim: (
+    key: GaugeKey,
+    field: 'serMin' | 'serMax',
+    val: number,
+    label: string
+  ) => void;
   updateXp: (field: 'xpLevel' | 'xpPct' | 'xpTarget', val: number) => void;
   flipSerenityGauge: (fromKey: GaugeKey) => void;
   setMassScope: (scope: MassScope) => void;
@@ -81,6 +97,7 @@ export interface EnclosTimersContextValue {
   clearDoneTimers: () => void;
   setAlarmMode: (mode: AlarmMode) => void;
   setAlarmVol: (vol: number) => void;
+  setSerSafetyMargin: (margin: number) => void;
   testAlarm: () => void;
   stopAlarmSound: () => void;
   dismissAlarmBanner: () => void;
@@ -387,8 +404,10 @@ export const EnclosTimersProvider: React.FC<{
           const ft = firedTimer as EnclosTimerItem;
           window.setTimeout(() => {
             triggerAlarm(
-              `${ft.enclosName} — ${ft.label}`,
-              `Votre objectif « ${ft.label} » sur ${ft.enclosName} est terminé.`,
+              `${ft.enclosName} — ${ft.shortLabel}`,
+              ft.actionText
+                ? `${ft.actionText} (${ft.enclosName})`
+                : `Votre objectif « ${ft.label} » sur ${ft.enclosName} est terminé.`,
               prev.alarmMode,
               prev.alarmVol
             );
@@ -458,43 +477,90 @@ export const EnclosTimersProvider: React.FC<{
   const activeTimerCount = state.timers.filter((t) => !t.done).length;
   const doneTimerCount = state.timers.filter((t) => t.done).length;
 
-  const buildTimerForGauge = (
+  const buildTimersForGauge = (
     enc: EnclosItem,
     key: GaugeKey,
     kind: 'goal' | 'drop',
     rates10s: [number, number, number, number],
     now: number
-  ): EnclosTimerItem | null => {
+  ): EnclosTimerItem[] => {
     const gs = enc.gauges[key];
     const g = GAUGE_MAP[key];
 
     if (kind === 'drop') {
       const drain = calcDrainMeta(gs.fuel, rates10s);
-      if (!drain.curTier || drain.dropSec <= 0) return null;
-      return {
-        id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
-        enclosId: enc.id,
-        enclosName: enc.name,
-        gaugeKey: key,
-        kind: 'drop',
-        type: 'drop',
-        shortLabel: `Fin ${drain.curTier.code} (${g.shortLabel})`,
-        label: `Fin ${drain.curTier.code} (${g.label})`,
-        color: drain.curTier.color,
-        tierCode: drain.curTier.code,
-        startFuel: gs.fuel,
-        targetFuel: drain.curTier.min,
-        segments: [{ ratePerSec: drain.ratePerSec, pts: drain.ptsInCur, sec: drain.dropSec }],
-        startAt: now,
-        endAt: now + Math.round(drain.dropSec * 1000),
-        done: false,
-      };
+      if (!drain.curTier || drain.dropSec <= 0) return [];
+      return [
+        {
+          id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
+          enclosId: enc.id,
+          enclosName: enc.name,
+          gaugeKey: key,
+          kind: 'drop',
+          type: 'drop',
+          shortLabel: `Fin ${drain.curTier.code} (${g.shortLabel})`,
+          label: `Fin ${drain.curTier.code} (${g.label})`,
+          color: drain.curTier.color,
+          tierCode: drain.curTier.code,
+          startFuel: gs.fuel,
+          targetFuel: drain.curTier.min,
+          segments: [{ ratePerSec: drain.ratePerSec, pts: drain.ptsInCur, sec: drain.dropSec }],
+          startAt: now,
+          endAt: now + Math.round(drain.dropSec * 1000),
+          done: false,
+        },
+      ];
+    }
+
+    if (g.type === 'ser') {
+      const plan = computeSerenityPlan(key, gs, rates10s, state.serSafetyMargin);
+      if (
+        plan.wrongDir ||
+        plan.straddleWrongSide ||
+        plan.hasInZoneMounts ||
+        plan.waves.length === 0 ||
+        !plan.allOk
+      ) {
+        return [];
+      }
+      const batchId = `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`;
+      const waveCount = plan.waves.length;
+      return plan.waves
+        .filter((w) => w.cumSec > 0)
+        .map((w) => ({
+          id: `${batchId}_w${w.index}`,
+          enclosId: enc.id,
+          enclosName: enc.name,
+          gaugeKey: key,
+          kind: 'goal' as const,
+          type: 'ser' as const,
+          shortLabel: waveCount > 1 ? `${g.shortLabel} (${w.index}/${waveCount})` : g.shortLabel,
+          label:
+            waveCount > 1
+              ? `Vague ${w.index}/${waveCount} · ${w.actionText}`
+              : `${g.label} · ${w.actionText}`,
+          color: g.color,
+          startFuel: gs.fuel,
+          targetFuel: w.fuelLeft,
+          segments: w.segments,
+          startAt: now,
+          endAt: now + Math.round(w.cumSec * 1000),
+          done: false,
+          startVal: w.trackStart,
+          targetVal: w.trackTarget,
+          dir: plan.dir,
+          batchId,
+          waveIndex: w.index,
+          waveCount,
+          actionText: w.actionText,
+          mood: w.mood,
+        }));
     }
 
     const calc = computeGaugePointsNeeded(key, gs);
-    if (calc.wrongDir || calc.needed <= 0) return null;
+    if (calc.wrongDir || calc.needed <= 0) return [];
     const sim = simulatePoints(gs.fuel, calc.needed, gs.mode, rates10s);
-    if (!sim.ok || sim.totalSec <= 0) return null;
+    if (!sim.ok || sim.totalSec <= 0) return [];
 
     const base = {
       id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
@@ -514,29 +580,24 @@ export const EnclosTimersProvider: React.FC<{
     };
 
     if (g.type === 'stat') {
-      return {
-        ...base,
-        label: `${g.label} → 20 000`,
-        startVal: gs.statCur ?? 0,
-        targetVal: MAX_STAT,
-      };
+      return [
+        {
+          ...base,
+          label: `${g.label} → 20 000`,
+          startVal: gs.statCur ?? 0,
+          targetVal: MAX_STAT,
+        },
+      ];
     }
-    if (g.type === 'ser') {
-      return {
+    return [
+      {
         ...base,
-        label: `${g.label} → ${fmtNum(gs.serTarget ?? 0)}`,
-        startVal: gs.serCur ?? 0,
-        targetVal: gs.serTarget ?? 0,
-        dir: g.dir,
-      };
-    }
-    return {
-      ...base,
-      label: `XP → Nv. ${gs.xpTarget ?? 50}`,
-      xpStartTotal: calc.curTotalXp,
-      xpTargetTotal: calc.tgtTotalXp,
-      xpTargetLvl: gs.xpTarget ?? 50,
-    };
+        label: `XP → Nv. ${gs.xpTarget ?? 50}`,
+        xpStartTotal: calc.curTotalXp,
+        xpTargetTotal: calc.tgtTotalXp,
+        xpTargetLvl: gs.xpTarget ?? 50,
+      },
+    ];
   };
 
   const value: EnclosTimersContextValue = {
@@ -639,12 +700,81 @@ export const EnclosTimersProvider: React.FC<{
     updateSer: (key, field, val) => {
       setState((prev) => {
         const next = cloneState(prev);
-        next.enclos[next.selectedEnclos].gauges[key][field] = clamp(
-          Math.round(val),
-          -5000,
-          5000
-        );
+        const gs = next.enclos[next.selectedEnclos].gauges[key];
+        const clamped = clamp(Math.round(val), -5000, 5000);
+        gs[field] = clamped;
+        if (field === 'serCur') {
+          gs.serMin = clamped;
+          gs.serMax = clamped;
+        }
         return next;
+      });
+    },
+    setSerRange: (key, serMin, serMax) => {
+      setState((prev) => {
+        const next = cloneState(prev);
+        const gs = next.enclos[next.selectedEnclos].gauges[key];
+        const a = clamp(Math.round(serMin), -5000, 5000);
+        const b = clamp(Math.round(serMax), -5000, 5000);
+        gs.serMin = Math.min(a, b);
+        gs.serMax = Math.max(a, b);
+        return next;
+      });
+    },
+    selectSerZone: (key, zone) => {
+      const gs = currentEnclos.gauges[key];
+      const rawA = gs.serMin ?? gs.serCur ?? 0;
+      const rawB = gs.serMax ?? gs.serCur ?? 0;
+      const serMin = clamp(Math.round(Math.min(rawA, rawB)), -5000, 5000);
+      const serMax = clamp(Math.round(Math.max(rawA, rawB)), -5000, 5000);
+      const exactTarget = clamp(Math.round(gs.serTarget ?? 0), -5000, 5000);
+      const recommended = recommendSerenityGauge(serMin, serMax, zone, exactTarget);
+      const shouldSwitch = recommended !== key && (key === 'serNeg' || key === 'serPos');
+
+      if (shouldSwitch) {
+        mutateWithUndo(
+          `Zone ${SER_ZONE_META[zone].shortLabel} · Basculé sur ${GAUGE_MAP[recommended].label}`,
+          (draft) => {
+            const enc = draft.enclos[draft.selectedEnclos];
+            const src = enc.gauges[key];
+            const dst = enc.gauges[recommended];
+            dst.serMin = serMin;
+            dst.serMax = serMax;
+            dst.serCur = src.serCur;
+            dst.serTarget = exactTarget;
+            dst.serZone = zone;
+            src.serZone = zone;
+            enc.active = enc.active.map((k) => (k === key ? recommended : k));
+          }
+        );
+      } else {
+        setState((prev) => {
+          const next = cloneState(prev);
+          const targetGs = next.enclos[next.selectedEnclos].gauges[key];
+          targetGs.serMin = serMin;
+          targetGs.serMax = serMax;
+          targetGs.serZone = zone;
+          return next;
+        });
+      }
+    },
+    applySerBatchTrim: (key, field, val, label) => {
+      mutateWithUndo(label, (draft) => {
+        const gs = draft.enclos[draft.selectedEnclos].gauges[key];
+        const rawA = gs.serMin ?? gs.serCur ?? 0;
+        const rawB = gs.serMax ?? gs.serCur ?? 0;
+        let lo = clamp(Math.round(Math.min(rawA, rawB)), -5000, 5000);
+        let hi = clamp(Math.round(Math.max(rawA, rawB)), -5000, 5000);
+        const clamped = clamp(Math.round(val), -5000, 5000);
+        if (field === 'serMax') {
+          hi = clamped;
+          if (lo > hi) lo = hi;
+        } else {
+          lo = clamped;
+          if (hi < lo) hi = lo;
+        }
+        gs.serMin = lo;
+        gs.serMax = hi;
       });
     },
     updateXp: (field, val) => {
@@ -671,6 +801,9 @@ export const EnclosTimersProvider: React.FC<{
         const enc = draft.enclos[draft.selectedEnclos];
         const curGs = enc.gauges[fromKey];
         enc.gauges[other].serCur = curGs.serCur;
+        enc.gauges[other].serMin = curGs.serMin;
+        enc.gauges[other].serMax = curGs.serMax;
+        enc.gauges[other].serZone = curGs.serZone;
         enc.gauges[other].serTarget = curGs.serTarget;
         enc.active = enc.active.map((k) => (k === fromKey ? other : k));
       });
@@ -699,47 +832,58 @@ export const EnclosTimersProvider: React.FC<{
     startTimer: (key, kind) => {
       ensureAudioCtx();
       const now = Date.now();
-      const timerObj = buildTimerForGauge(currentEnclos, key, kind, state.rates10s, now);
-      if (!timerObj) return;
+      const created = buildTimersForGauge(currentEnclos, key, kind, state.rates10s, now);
+      if (created.length === 0) return;
+      const isSerGoal = kind === 'goal' && (key === 'serNeg' || key === 'serPos');
       const replaced = state.timers.some(
-        (t) => t.enclosId === currentEnclos.id && t.gaugeKey === key && t.kind === kind
+        (t) =>
+          t.enclosId === currentEnclos.id &&
+          t.kind === kind &&
+          (isSerGoal ? t.gaugeKey === 'serNeg' || t.gaugeKey === 'serPos' : t.gaugeKey === key)
       );
-      const label = replaced
-        ? `Timer remplacé : ${timerObj.label}`
-        : `Timer lancé : ${timerObj.label}`;
+      const first = created[0];
+      const label =
+        created.length > 1
+          ? `${created.length} vagues lancées (${GAUGE_MAP[key].shortLabel})`
+          : replaced
+          ? `Timer remplacé : ${first.label}`
+          : `Timer lancé : ${first.label}`;
       mutateWithUndo(label, (draft) => {
         draft.timers = draft.timers.filter(
           (t) =>
             !(
               t.enclosId === currentEnclos.id &&
-              t.gaugeKey === key &&
-              t.kind === kind
+              t.kind === kind &&
+              (isSerGoal ? t.gaugeKey === 'serNeg' || t.gaugeKey === 'serPos' : t.gaugeKey === key)
             )
         );
-        draft.timers.push(timerObj);
+        draft.timers.push(...created);
       });
     },
     startBothActiveGoalTimers: () => {
       ensureAudioCtx();
       const now = Date.now();
-      const created = sortGaugeKeys(currentEnclos.active)
-        .map((k) => buildTimerForGauge(currentEnclos, k, 'goal', state.rates10s, now))
-        .filter((x): x is EnclosTimerItem => x !== null);
+      const created = sortGaugeKeys(currentEnclos.active).flatMap((k) =>
+        buildTimersForGauge(currentEnclos, k, 'goal', state.rates10s, now)
+      );
       if (created.length === 0) return;
       mutateWithUndo(
         `${created.length} timer${created.length > 1 ? 's' : ''} lancé${created.length > 1 ? 's' : ''} (${currentEnclos.name})`,
         (draft) => {
           created.forEach((timerObj) => {
+            const isSerGoal = timerObj.gaugeKey === 'serNeg' || timerObj.gaugeKey === 'serPos';
             draft.timers = draft.timers.filter(
               (t) =>
                 !(
                   t.enclosId === timerObj.enclosId &&
-                  t.gaugeKey === timerObj.gaugeKey &&
-                  t.kind === 'goal'
+                  t.kind === 'goal' &&
+                  (isSerGoal
+                    ? t.gaugeKey === 'serNeg' || t.gaugeKey === 'serPos'
+                    : t.gaugeKey === timerObj.gaugeKey)
                 )
             );
-            draft.timers.push(timerObj);
           });
+          draft.timers.push(...created);
         }
       );
     },
@@ -758,6 +902,11 @@ export const EnclosTimersProvider: React.FC<{
     setAlarmMode: (alarmMode) => setState((prev) => ({ ...prev, alarmMode })),
     setAlarmVol: (alarmVol) =>
       setState((prev) => ({ ...prev, alarmVol: clamp(alarmVol, 0, 100) })),
+    setSerSafetyMargin: (serSafetyMargin) =>
+      setState((prev) => ({
+        ...prev,
+        serSafetyMargin: clamp(Math.round(serSafetyMargin), 0, 500),
+      })),
     testAlarm: () => {
       ensureAudioCtx();
       triggerAlarm(
@@ -801,6 +950,7 @@ export const EnclosTimersProvider: React.FC<{
         draft.rates10s = def.rates10s;
         draft.alarmMode = def.alarmMode;
         draft.alarmVol = def.alarmVol;
+        draft.serSafetyMargin = def.serSafetyMargin;
         draft.enclos = def.enclos;
         draft.timers = def.timers;
       });

@@ -5,11 +5,13 @@ import {
   GAUGE_MAP,
   MAX_FUEL,
   calcDrainMeta,
+  computeSerenityPlan,
   computeTimerProgressPts,
   createDefaultEnclosState,
   fmtDurationExact,
   levelAndPctFromXp,
   mergeEnclosState,
+  recommendSerenityGauge,
   simulatePoints,
   sortGaugeKeys,
   targetGenChance,
@@ -127,5 +129,212 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
     }
     expect(GAUGE_MAP.serNeg.label).toBe('Sérénité −');
     expect(GAUGE_MAP.serPos.label).toBe('Sérénité +');
+  });
+
+  describe('serenity batch wave planner', () => {
+    it('plans a single wave without safety margin and tracks the controlling bound to 0', () => {
+      // Case from user screenshot: [-650, -344] -> 0..+2k in Ser+ must stop when Min=-650 hits 0
+      const crossSingle = computeSerenityPlan(
+        'serPos',
+        { fuel: 180000, mode: 'natural', serMin: -650, serMax: -344, serZone: '0_pos2k' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(crossSingle.wrongDir).toBe(false);
+      expect(crossSingle.effectiveMargin).toBe(0);
+      expect(crossSingle.waves).toHaveLength(1);
+      expect(crossSingle.waves[0].cumPts).toBe(650);
+      expect(crossSingle.waves[0].arrMin).toBe(0);
+      expect(crossSingle.waves[0].arrMax).toBe(306);
+      expect(crossSingle.waves[0].trackStart).toBe(-650);
+      expect(crossSingle.waves[0].trackTarget).toBe(0);
+      expect(crossSingle.waves[0].mood).toBe(3);
+
+      // Single wave toward 0: [-3800, -2200] -> -2k..0 stops at 0 without safety margin
+      const towardSingle = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -3800, serMax: -2200, serZone: 'neg2k_0' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(towardSingle.effectiveMargin).toBe(0);
+      expect(towardSingle.waves).toHaveLength(1);
+      expect(towardSingle.waves[0].cumPts).toBe(2200);
+      expect(towardSingle.waves[0].arrMin).toBe(-1600);
+      expect(towardSingle.waves[0].arrMax).toBe(0);
+      expect(towardSingle.waves[0].trackStart).toBe(-2200);
+      expect(towardSingle.waves[0].trackTarget).toBe(0);
+      expect(towardSingle.waves[0].mood).toBe(2);
+    });
+
+    it('splits near-limit batches into 2 waves when safety margin is active, and 1 wave when margin is 0', () => {
+      // User screenshot case: [-3500, -1505] -> 0..+2k (spread=1995 > 2000-100=1900) must split into 2 waves
+      const withMargin = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -3500, serMax: -1505, serZone: '0_pos2k' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(withMargin.effectiveMargin).toBe(100);
+      expect(withMargin.waves).toHaveLength(2);
+      expect(withMargin.waves[0].arrMin).toBe(0);
+      expect(withMargin.waves[0].arrMax).toBe(997);
+      expect(withMargin.waves[1].arrMin).toBe(0);
+      expect(withMargin.waves[1].arrMax).toBe(998);
+
+      // With margin=0 in settings, spread=1995 fits in 1 wave
+      const noMargin = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -3500, serMax: -1505, serZone: '0_pos2k' },
+        DEFAULT_RATES_10S,
+        0
+      );
+      expect(noMargin.effectiveMargin).toBe(0);
+      expect(noMargin.waves).toHaveLength(1);
+      expect(noMargin.waves[0].arrMin).toBe(0);
+      expect(noMargin.waves[0].arrMax).toBe(1995);
+    });
+
+    it('slices multi-wave batches without crossing 0 using configured safety margin on intermediate waves and smiley labels', () => {
+      const plan = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -4800, serMax: -2100, serZone: 'neg2k_0' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(plan.effectiveMargin).toBe(100);
+      expect(plan.waves).toHaveLength(2);
+      expect(plan.waves[0].cumPts).toBe(2000);
+      expect(plan.waves[0].arrMin).toBe(-2000);
+      expect(plan.waves[0].arrMax).toBe(-100);
+      expect(plan.waves[0].trackStart).toBe(-2100);
+      expect(plan.waves[0].trackTarget).toBe(-100);
+      expect(plan.waves[0].mood).toBe(2);
+      expect(plan.waves[0].actionText).toBe('Retirer celles en :( [−2\u202f000 .. −100]');
+
+      expect(plan.waves[1].cumPts).toBe(4000);
+      expect(plan.waves[1].arrMin).toBe(-800);
+      expect(plan.waves[1].arrMax).toBe(0);
+      expect(plan.waves[1].trackStart).toBe(-4000);
+      expect(plan.waves[1].trackTarget).toBe(0);
+      expect(plan.waves[1].actionText).toBe('Retirer tout le reste (−800 .. 0)');
+    });
+
+    it('splits crossing-0 multi-wave batches into N equal L/N slices closer to 0 (both directions)', () => {
+      // [-4500, -1000] -> [0, +2000] in Ser+ (L=3500, N=2, slice=1750, tracks Min -> 0)
+      const posPlan = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -4500, serMax: -1000, serZone: '0_pos2k' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(posPlan.effectiveMargin).toBe(100);
+      expect(posPlan.waves).toHaveLength(2);
+      expect(posPlan.waves[0].cumPts).toBe(2750);
+      expect(posPlan.waves[0].arrMin).toBe(0);
+      expect(posPlan.waves[0].arrMax).toBe(1750);
+      expect(posPlan.waves[0].trackStart).toBe(-2750);
+      expect(posPlan.waves[0].trackTarget).toBe(0);
+      expect(posPlan.waves[0].actionText).toBe('Retirer celles en :) [0 .. +1\u202f750]');
+      expect(posPlan.waves[1].cumPts).toBe(4500);
+      expect(posPlan.waves[1].arrMin).toBe(0);
+      expect(posPlan.waves[1].arrMax).toBe(1750);
+      expect(posPlan.waves[1].trackStart).toBe(-4500);
+      expect(posPlan.waves[1].trackTarget).toBe(0);
+
+      // Exact mirror in Ser-: [+1000, +4500] -> [-2000, 0]
+      const negPlan = computeSerenityPlan(
+        'serNeg',
+        { fuel: 140000, mode: 'natural', serMin: 1000, serMax: 4500, serZone: 'neg2k_0' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(negPlan.effectiveMargin).toBe(100);
+      expect(negPlan.waves).toHaveLength(2);
+      expect(negPlan.waves[0].cumPts).toBe(2750);
+      expect(negPlan.waves[0].arrMin).toBe(-1750);
+      expect(negPlan.waves[0].arrMax).toBe(0);
+      expect(negPlan.waves[0].trackStart).toBe(2750);
+      expect(negPlan.waves[0].trackTarget).toBe(0);
+      expect(negPlan.waves[1].cumPts).toBe(4500);
+      expect(negPlan.waves[1].arrMin).toBe(-1750);
+      expect(negPlan.waves[1].arrMax).toBe(0);
+      expect(negPlan.waves[1].trackStart).toBe(4500);
+      expect(negPlan.waves[1].trackTarget).toBe(0);
+    });
+
+    it('flags partial fuel exhaustion on later waves and clamps serSafetyMargin / legacy zones in state', () => {
+      // Fuel = 2500 pts: Wave 1 (2000 pts) succeeds, Wave 2 (4000 pts) runs out of fuel
+      const lowFuelPlan = computeSerenityPlan(
+        'serPos',
+        { fuel: 2500, mode: 'natural', serMin: -4800, serMax: -2100, serZone: 'neg2k_0' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(lowFuelPlan.waves).toHaveLength(2);
+      expect(lowFuelPlan.waves[0].ok).toBe(true);
+      expect(lowFuelPlan.waves[1].ok).toBe(false);
+      expect(lowFuelPlan.allOk).toBe(false);
+      expect(lowFuelPlan.feasibleCount).toBe(1);
+      expect(lowFuelPlan.firstFailIndex).toBe(1);
+      expect(lowFuelPlan.shortage).toBe(1500);
+
+      const mergedMargin = mergeEnclosState({
+        serSafetyMargin: 999,
+        enclos: [{ gauges: { serPos: { serZone: 'neg2k_pos2k' } } }],
+      });
+      expect(mergedMargin.serSafetyMargin).toBe(500);
+      expect(mergedMargin.enclos[0].gauges.serPos.serZone).toBe('neg2k_0');
+      expect(createDefaultEnclosState().serSafetyMargin).toBe(100);
+    });
+
+    it('prompts the user directly to withdraw mounts already inside the target zone and flags wrong-side straddles', () => {
+      const inZonePlan = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -3500, serMax: -500, serZone: 'neg2k_0' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(inZonePlan.hasInZoneMounts).toBe(true);
+      expect(inZonePlan.inZoneFrom).toBe(-2000);
+      expect(inZonePlan.inZoneTo).toBe(-500);
+      expect(inZonePlan.inZoneMood).toBe(2);
+      expect(inZonePlan.trimInZoneField).toBe('serMax');
+      expect(inZonePlan.trimInZoneValue).toBe(-2000);
+      expect(inZonePlan.waves).toHaveLength(0);
+
+      const inZoneHappyPlan = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -1500, serMax: 800, serZone: '0_pos2k' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(inZoneHappyPlan.hasInZoneMounts).toBe(true);
+      expect(inZoneHappyPlan.inZoneFrom).toBe(0);
+      expect(inZoneHappyPlan.inZoneTo).toBe(800);
+      expect(inZoneHappyPlan.inZoneMood).toBe(3);
+      expect(inZoneHappyPlan.trimInZoneField).toBe('serMax');
+      expect(inZoneHappyPlan.trimInZoneValue).toBe(0);
+
+      const straddlePlan = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: -3500, serMax: 800, serZone: 'neg2k_0' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(straddlePlan.straddleWrongSide).toBe(true);
+      expect(straddlePlan.straddleTrimField).toBe('serMax');
+      expect(straddlePlan.straddleTrimValue).toBe(0);
+
+      expect(recommendSerenityGauge(-4500, -1000, '0_pos2k')).toBe('serPos');
+      expect(recommendSerenityGauge(1000, 4500, 'neg2k_0')).toBe('serNeg');
+
+      const legacy = mergeEnclosState({
+        enclos: [{ gauges: { serPos: { serCur: -3200, serTarget: -2000 } } }],
+      });
+      expect(legacy.enclos[0].gauges.serPos.serMin).toBe(-3200);
+      expect(legacy.enclos[0].gauges.serPos.serMax).toBe(-3200);
+      expect(legacy.enclos[0].gauges.serPos.serZone).toBe('exact');
+    });
   });
 });

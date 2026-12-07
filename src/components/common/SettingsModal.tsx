@@ -32,6 +32,7 @@ import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { SpeciesId } from '../../types/breeding';
 import { ConfirmActionButton } from './ConfirmActionButton';
 import { DofusAssetIcon } from './DofusAssetIcon';
+import { NumericDraftInput } from './NumericDraftInput';
 import { EnclosNotifModal } from '../enclos/EnclosModals';
 
 export type SettingsTab = 'elevage' | 'enclos' | 'backup';
@@ -885,6 +886,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onConfirm={enclos.resetAll}
                     className="rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20"
                   />
+                </div>
+              </section>
+
+              {/* Marge de sécurité multi-vagues (Sérénité) */}
+              <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                    <Clock className="h-4 w-4 shrink-0 text-zinc-400" />
+                    <span>Marge de sécurité Sérénité (multi-vagues)</span>
+                  </h3>
+                  <div className="flex items-center gap-1.5">
+                    <NumericDraftInput
+                      id="settings-ser-margin"
+                      min={0}
+                      max={500}
+                      step={10}
+                      liveCommit
+                      ariaLabel="Marge de sécurité multi-vagues en points de sérénité"
+                      value={enclos.state.serSafetyMargin}
+                      onCommit={(val) => enclos.setSerSafetyMargin(val)}
+                      className="w-20 rounded border border-white/15 bg-[#13151a] px-2 py-1 text-right font-mono text-xs font-bold text-[#f4f4f5] tabular-nums focus:border-[#f5b82e] focus:outline-none"
+                    />
+                    <span className="font-mono text-xs text-zinc-400">pts</span>
+                  </div>
+                </div>
+                <p className="text-xs text-[#a1a1aa] leading-relaxed">
+                  Appliquée lorsqu&apos;un lot dépasse la zone utile ou nécessite plusieurs vagues,
+                  pour éviter de franchir −2 000, 0 ou +2 000 entre deux retraits.
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Valeurs rapides de marge de sécurité">
+                  {[0, 50, 100, 200, 300].map((v) => {
+                    const isMatch = enclos.state.serSafetyMargin === v;
+                    return (
+                      <button
+                        key={v}
+                        type="button"
+                        aria-pressed={isMatch}
+                        onClick={() => enclos.setSerSafetyMargin(v)}
+                        className={`min-h-7 rounded border px-2.5 py-1 font-mono text-xs font-bold tabular-nums transition ${
+                          isMatch
+                            ? 'border-white/30 bg-[#27272a] text-[#f4f4f5]'
+                            : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {v === 0 ? '0 (off)' : `${v} pts`}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             </div>

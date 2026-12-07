@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useRef } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -16,16 +16,20 @@ import {
   GaugeKey,
   MAX_FUEL,
   MAX_STAT,
+  SER_ZONE_META,
+  SerZonePreset,
   XP_MILESTONE_META,
   calcDrainMeta,
   clamp,
   computeGaugePointsNeeded,
+  computeSerenityPlan,
   fmtCompactXp,
   fmtDuration,
   fmtDurationCompact,
   fmtEta,
   fmtNum,
   fmtPct,
+  fmtSer,
   simulatePoints,
   targetGenChance,
   xpForLevel,
@@ -68,13 +72,18 @@ const STAT_SNAPS: {
   { value: 15000, ratio: 0.75, label: '15 000', title: 'Monture à 15 000' },
 ];
 
-const SER_PRESETS = [
-  { v: -5000, lbl: '−5 000' },
-  { v: -2000, lbl: '−2 000 (Matu)' },
-  { v: 0, lbl: '0' },
-  { v: 2000, lbl: '+2 000 (Fin Matu)' },
-  { v: 5000, lbl: '+5 000' },
-];
+export const SERENITY_MOOD_ASSETS: Record<1 | 2 | 3 | 4, { src: string; alt: string }> = {
+  1: { src: '/assets/dofus/ui-serenity-1.png', alt: 'Sérénité rouge (−5 000 à −2 001)' },
+  2: { src: '/assets/dofus/ui-serenity-2.png', alt: 'Sérénité :( violet (−2 000 à −1)' },
+  3: { src: '/assets/dofus/ui-serenity-3.png', alt: 'Sérénité :) rose (0 à +2 000)' },
+  4: { src: '/assets/dofus/ui-serenity-4.png', alt: 'Sérénité :D vert (+2 001 à +5 000)' },
+};
+
+const SER_ZONE_ORDER: SerZonePreset[] = ['neg2k_0', '0_pos2k', 'exact'];
+
+function serPct(val: number): number {
+  return clamp(((val + 5000) / 10000) * 100, 0, 100);
+}
 
 function sliderStyle(val: number, min: number, max: number, color: string): React.CSSProperties {
   const pct = max > min ? clamp(((val - min) / (max - min)) * 100, 0, 100).toFixed(2) : '0';
@@ -117,7 +126,7 @@ export const GaugeIcon: React.FC<{ gaugeKey: GaugeKey; className?: string }> = (
 export const EnclosGaugeCard: React.FC<{
   gauge: GaugeDef;
   isPrimaryCta?: boolean;
-}> = ({ gauge, isPrimaryCta = true }) => {
+}> = ({ gauge }) => {
   const {
     state,
     currentEnclos,
@@ -125,21 +134,38 @@ export const EnclosGaugeCard: React.FC<{
     updateGaugeMode,
     updateStatCur,
     updateSer,
+    setSerRange,
+    selectSerZone,
+    applySerBatchTrim,
     updateXp,
     flipSerenityGauge,
     startTimer,
   } = useEnclosTimers();
 
   const uid = useId();
+  const rulerRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    mode: 'edge' | 'move';
+    anchor: number;
+    startVal: number;
+    initMin: number;
+    initMax: number;
+  } | null>(null);
   const gs = currentEnclos.gauges[gauge.key];
   const drain = calcDrainMeta(gs.fuel, state.rates10s);
+  const serPlan =
+    gauge.type === 'ser'
+      ? computeSerenityPlan(gauge.key, gs, state.rates10s, state.serSafetyMargin)
+      : null;
   const calc = computeGaugePointsNeeded(gauge.key, gs);
   const sim = simulatePoints(gs.fuel, calc.needed, gs.mode, state.rates10s);
 
   const fuelPct = clamp((gs.fuel / MAX_FUEL) * 100, 0, 100);
   const statCur = gs.statCur ?? 0;
-  const serCur = gs.serCur ?? 0;
+  const rawSerMin = gs.serMin ?? gs.serCur ?? 0;
+  const rawSerMax = gs.serMax ?? gs.serCur ?? 0;
   const serTarget = gs.serTarget ?? 0;
+  const serZone: SerZonePreset = gs.serZone ?? 'neg2k_0';
   const xpLevel = gs.xpLevel ?? 1;
   const xpPct = Math.round(gs.xpPct ?? 0);
   const xpTarget = gs.xpTarget ?? 50;
@@ -153,6 +179,61 @@ export const EnclosGaugeCard: React.FC<{
   const xpRawChance = targetGenChance(xpTarget, false);
   const xpOptiChance = targetGenChance(xpTarget, true);
   const textAccentColor = gauge.key === 'serNeg' ? '#f0abfc' : gauge.color;
+
+  const clientXToSer = (clientX: number): number => {
+    const el = rulerRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
+    return Math.round((-5000 + ratio * 10000) / 10) * 10;
+  };
+
+  const startEdgeDrag = (e: React.PointerEvent<HTMLElement>, anchor: number) => {
+    e.stopPropagation();
+    dragRef.current = {
+      mode: 'edge',
+      anchor,
+      startVal: anchor,
+      initMin: anchor,
+      initMax: anchor,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const startBodyDrag = (e: React.PointerEvent<HTMLElement>) => {
+    if (!serPlan) return;
+    e.stopPropagation();
+    dragRef.current = {
+      mode: 'move',
+      anchor: 0,
+      startVal: clientXToSer(e.clientX),
+      initMin: serPlan.serMin,
+      initMax: serPlan.serMax,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleDragMove = (e: React.PointerEvent<HTMLElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const v = clientXToSer(e.clientX);
+    if (d.mode === 'edge') {
+      setSerRange(gauge.key, v, d.anchor);
+    } else {
+      const rawDelta = v - d.startVal;
+      const delta = clamp(rawDelta, -5000 - d.initMin, 5000 - d.initMax);
+      setSerRange(gauge.key, d.initMin + delta, d.initMax + delta);
+    }
+  };
+
+  const handleDragEnd = (e: React.PointerEvent<HTMLElement>) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
 
   return (
     <article
@@ -199,122 +280,340 @@ export const EnclosGaugeCard: React.FC<{
       </div>
 
       <div className="bg-[#0c0d10]/60 px-4 py-3 space-y-2.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div
-            className={`font-mono text-2xl leading-[1.1] font-bold tracking-tight tabular-nums ${
-              calc.wrongDir || !sim.ok
-                ? 'text-rose-400'
-                : calc.needed === 0
-                ? 'text-emerald-400'
-                : 'text-zinc-100'
-            }`}
-          >
-            {calc.wrongDir
-              ? 'Mauvais sens'
-              : calc.needed === 0
-              ? 'Objectif atteint'
-              : !sim.ok
-              ? 'Carburant insuffisant'
-              : fmtDuration(sim.totalSec)}
-          </div>
-          <div
-            className={`font-mono text-sm font-bold tabular-nums ${
-              calc.wrongDir || !sim.ok
-                ? 'text-rose-300'
-                : calc.needed === 0
-                ? 'text-emerald-400'
-                : 'text-zinc-200'
-            }`}
-          >
-            {calc.wrongDir
-              ? 'Inversez de jauge'
-              : calc.needed === 0
-              ? 'Prêt'
-              : !sim.ok
-              ? gs.fuel > 0
-                ? `Panne après ${fmtDuration(sim.totalSec)}`
-                : 'Jauge vide'
-              : fmtEta(sim.totalSec)}
-          </div>
-        </div>
+        {serPlan ? (
+          <>
+            {(() => {
+              const firstWave = serPlan.waves[0];
+              const hasBlockedIssue =
+                serPlan.wrongDir || serPlan.straddleWrongSide || serPlan.hasInZoneMounts;
+              const isReady = serPlan.alreadyInZone && serPlan.waves.length === 0;
+              const hasFuelError = !hasBlockedIssue && !isReady && !serPlan.allOk;
+              const otherKey: GaugeKey = gauge.key === 'serPos' ? 'serNeg' : 'serPos';
+              const otherLabel = otherKey === 'serPos' ? 'Sérénité +' : 'Sérénité −';
+              const recLabel = serPlan.recommendedKey === 'serPos' ? 'Sérénité +' : 'Sérénité −';
+              const inZoneMoodText = serPlan.inZoneMood === 2 ? ':(' : ':)';
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-          <div>
-            <span className="text-zinc-400">
-              {!sim.ok && !calc.wrongDir ? 'Manque : ' : 'Conso : '}
-            </span>
-            <strong className="font-mono tabular-nums text-rose-400">
-              {calc.wrongDir
-                ? '—'
-                : calc.needed === 0
-                ? '0 pts'
-                : !sim.ok
-                ? `${fmtNum(sim.shortage)} pts`
-                : `−${fmtNum(sim.fuelUsed)} pts`}
-            </strong>
-          </div>
-          <div>
-            <span className="text-zinc-400">
-              {gs.mode === 'maintained' && sim.ok && calc.needed > 0
-                ? 'Mode : '
-                : !sim.ok && !calc.wrongDir
-                ? 'Gain avant panne : '
-                : 'Reste jauge : '}
-            </span>
-            <strong className="font-mono tabular-nums text-emerald-400">
-              {gs.mode === 'maintained' && sim.ok && calc.needed > 0 && drain.curTier
-                ? `${drain.curTier.code} maintenu`
-                : !sim.ok && !calc.wrongDir
-                ? `+${fmtNum(sim.fuelUsed)} pts`
-                : `${fmtNum(sim.fuelLeft)} pts`}
-            </strong>
-          </div>
-        </div>
+              return (
+                <>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div
+                      className={`font-mono text-2xl leading-[1.1] font-bold tracking-tight tabular-nums ${
+                        serPlan.wrongDir || serPlan.straddleWrongSide || hasFuelError
+                          ? 'text-rose-400'
+                          : serPlan.hasInZoneMounts
+                          ? 'text-amber-300'
+                          : isReady
+                          ? 'text-emerald-400'
+                          : 'text-zinc-100'
+                      }`}
+                    >
+                      {serPlan.wrongDir
+                        ? 'Mauvais sens'
+                        : serPlan.straddleWrongSide
+                        ? 'Borne dépassée'
+                        : serPlan.hasInZoneMounts
+                        ? `Retirer déjà en ${inZoneMoodText}`
+                        : isReady
+                        ? 'Objectif atteint'
+                        : hasFuelError
+                        ? 'Carburant insuffisant'
+                        : fmtDuration(firstWave.cumSec)}
+                    </div>
+                    <div
+                      className={`font-mono text-sm font-bold tabular-nums ${
+                        serPlan.wrongDir || serPlan.straddleWrongSide || hasFuelError
+                          ? 'text-rose-300'
+                          : serPlan.hasInZoneMounts
+                          ? 'text-amber-200'
+                          : isReady
+                          ? 'text-emerald-400'
+                          : 'text-zinc-200'
+                      }`}
+                    >
+                      {serPlan.wrongDir
+                        ? 'Inversez de jauge'
+                        : serPlan.straddleWrongSide
+                        ? 'Lot à cheval'
+                        : serPlan.hasInZoneMounts &&
+                          serPlan.inZoneFrom !== null &&
+                          serPlan.inZoneTo !== null
+                        ? `${fmtSer(serPlan.inZoneFrom)} .. ${fmtSer(serPlan.inZoneTo)}`
+                        : isReady
+                        ? 'Prêt'
+                        : hasFuelError
+                        ? serPlan.waves.length > 1 && serPlan.firstFailIndex !== null
+                          ? `Panne avant Vague ${serPlan.firstFailIndex + 1}`
+                          : gs.fuel > 0
+                          ? `Panne après ${fmtDuration(
+                              simulatePoints(gs.fuel, serPlan.totalPts, gs.mode, state.rates10s)
+                                .totalSec
+                            )}`
+                          : 'Jauge vide'
+                        : serPlan.waves.length > 1
+                        ? `Vague 1/${serPlan.waves.length} · ${fmtEta(firstWave.cumSec, true)}`
+                        : fmtEta(firstWave.cumSec)}
+                    </div>
+                  </div>
 
-        {calc.wrongDir && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-            <span className="flex items-center gap-1.5">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-              Pour {fmtNum(serCur)} → {fmtNum(serTarget)}, utilisez la jauge{' '}
-              {gauge.key === 'serPos' ? 'Perte de sérénité (−)' : 'Gain de sérénité (+)'}.
-            </span>
-            <button
-              type="button"
-              onClick={() => flipSerenityGauge(gauge.key)}
-              className="rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
-            >
-              Passer sur {gauge.key === 'serPos' ? 'Sérénité −' : 'Sérénité +'}
-            </button>
-          </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                    <div>
+                      <span className="text-zinc-400">
+                        {hasFuelError ? 'Manque : ' : serPlan.waves.length > 1 ? 'Conso totale : ' : 'Conso : '}
+                      </span>
+                      <strong className="font-mono tabular-nums text-rose-400">
+                        {hasBlockedIssue
+                          ? '—'
+                          : isReady
+                          ? '0 pts'
+                          : hasFuelError
+                          ? `${fmtNum(serPlan.shortage)} pts`
+                          : `−${fmtNum(serPlan.totalFuelUsed)} pts`}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-zinc-400">
+                        {gs.mode === 'maintained' && !hasBlockedIssue && !hasFuelError && !isReady
+                          ? 'Mode : '
+                          : hasFuelError
+                          ? serPlan.waves.length > 1
+                            ? 'Vagues faisables : '
+                            : 'Gain avant panne : '
+                          : 'Reste jauge : '}
+                      </span>
+                      <strong className="font-mono tabular-nums text-emerald-400">
+                        {gs.mode === 'maintained' &&
+                        !hasBlockedIssue &&
+                        !hasFuelError &&
+                        !isReady &&
+                        drain.curTier
+                          ? `${drain.curTier.code} maintenu`
+                          : hasFuelError
+                          ? serPlan.waves.length > 1
+                            ? `${serPlan.feasibleCount}/${serPlan.waves.length}`
+                            : `+${fmtNum(serPlan.totalFuelUsed)} pts`
+                          : `${fmtNum(serPlan.finalFuelLeft)} pts`}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {serPlan.wrongDir && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                        Pour amener [{fmtSer(serPlan.serMin)} .. {fmtSer(serPlan.serMax)}] vers{' '}
+                        {SER_ZONE_META[serPlan.zone].shortLabel}, utilisez {recLabel}.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => flipSerenityGauge(gauge.key)}
+                        className="min-h-7 rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
+                      >
+                        Passer sur {otherLabel}
+                      </button>
+                    </div>
+                  )}
+
+                  {serPlan.straddleWrongSide &&
+                    serPlan.straddleTrimField &&
+                    serPlan.straddleTrimValue !== null && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                        <span className="flex items-center gap-1.5">
+                          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                          Les montures {serPlan.dir === 1 ? '>' : '<'}{' '}
+                          {fmtSer(serPlan.straddleTrimValue)} s&apos;éloignent de la cible en{' '}
+                          {gauge.label}.
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applySerBatchTrim(
+                                gauge.key,
+                                serPlan.straddleTrimField!,
+                                serPlan.straddleTrimValue!,
+                                `Borne ajustée (${serPlan.straddleTrimField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.straddleTrimValue!)})`
+                              )
+                            }
+                            className="min-h-7 rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
+                          >
+                            {serPlan.straddleTrimField === 'serMax' ? 'Max' : 'Min'} →{' '}
+                            {fmtSer(serPlan.straddleTrimValue)}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => flipSerenityGauge(gauge.key)}
+                            className="min-h-7 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 whitespace-nowrap transition hover:border-white/30"
+                          >
+                            {otherLabel}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                  {serPlan.hasInZoneMounts &&
+                    serPlan.inZoneFrom !== null &&
+                    serPlan.inZoneTo !== null &&
+                    serPlan.trimInZoneField &&
+                    serPlan.trimInZoneValue !== null && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#f5b82e]/40 bg-[#f5b82e]/10 px-3 py-2 text-xs text-amber-100">
+                        <span className="flex items-center gap-1.5">
+                          {serPlan.inZoneMood && (
+                            <DofusAssetIcon
+                              src={SERENITY_MOOD_ASSETS[serPlan.inZoneMood].src}
+                              alt={SERENITY_MOOD_ASSETS[serPlan.inZoneMood].alt}
+                              size={15}
+                              className="h-4 w-4 shrink-0"
+                            />
+                          )}
+                          <span>
+                            Les montures entre{' '}
+                            <strong className="font-mono tabular-nums">
+                              {fmtSer(serPlan.inZoneFrom)} et {fmtSer(serPlan.inZoneTo)}
+                            </strong>{' '}
+                            sont déjà en <strong>{inZoneMoodText}</strong> : retirez-les
+                            d&apos;abord en jeu.
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applySerBatchTrim(
+                              gauge.key,
+                              serPlan.trimInZoneField!,
+                              serPlan.trimInZoneValue!,
+                              `Montures déjà en ${inZoneMoodText} retirées (${serPlan.trimInZoneField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.trimInZoneValue!)})`
+                            )
+                          }
+                          className="min-h-7 rounded-md border border-[#f5b82e]/50 bg-[#1a1d24] px-2.5 py-1 font-mono text-xs font-bold text-amber-100 whitespace-nowrap transition hover:bg-[#f5b82e]/20"
+                        >
+                          Retirées ({serPlan.trimInZoneField === 'serMax' ? 'Max' : 'Min'} →{' '}
+                          {fmtSer(serPlan.trimInZoneValue)})
+                        </button>
+                      </div>
+                    )}
+
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={
+                        hasBlockedIssue || serPlan.waves.length === 0 || !serPlan.allOk
+                      }
+                      onClick={() => startTimer(gauge.key, 'goal')}
+                      className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      {serPlan.waves.length > 1
+                        ? `Lancer les ${serPlan.waves.length} vagues`
+                        : 'Lancer timer (Objectif)'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!drain.curTier}
+                      onClick={() => startTimer(gauge.key, 'drop')}
+                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Bell className="h-3.5 w-3.5 text-zinc-400" />
+                      {drain.curTier
+                        ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
+                        : 'Fin palier'}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div
+                className={`font-mono text-2xl leading-[1.1] font-bold tracking-tight tabular-nums ${
+                  !sim.ok
+                    ? 'text-rose-400'
+                    : calc.needed === 0
+                    ? 'text-emerald-400'
+                    : 'text-zinc-100'
+                }`}
+              >
+                {calc.needed === 0
+                  ? 'Objectif atteint'
+                  : !sim.ok
+                  ? 'Carburant insuffisant'
+                  : fmtDuration(sim.totalSec)}
+              </div>
+              <div
+                className={`font-mono text-sm font-bold tabular-nums ${
+                  !sim.ok
+                    ? 'text-rose-300'
+                    : calc.needed === 0
+                    ? 'text-emerald-400'
+                    : 'text-zinc-200'
+                }`}
+              >
+                {calc.needed === 0
+                  ? 'Prêt'
+                  : !sim.ok
+                  ? gs.fuel > 0
+                    ? `Panne après ${fmtDuration(sim.totalSec)}`
+                    : 'Jauge vide'
+                  : fmtEta(sim.totalSec)}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+              <div>
+                <span className="text-zinc-400">{!sim.ok ? 'Manque : ' : 'Conso : '}</span>
+                <strong className="font-mono tabular-nums text-rose-400">
+                  {calc.needed === 0
+                    ? '0 pts'
+                    : !sim.ok
+                    ? `${fmtNum(sim.shortage)} pts`
+                    : `−${fmtNum(sim.fuelUsed)} pts`}
+                </strong>
+              </div>
+              <div>
+                <span className="text-zinc-400">
+                  {gs.mode === 'maintained' && sim.ok && calc.needed > 0
+                    ? 'Mode : '
+                    : !sim.ok
+                    ? 'Gain avant panne : '
+                    : 'Reste jauge : '}
+                </span>
+                <strong className="font-mono tabular-nums text-emerald-400">
+                  {gs.mode === 'maintained' && sim.ok && calc.needed > 0 && drain.curTier
+                    ? `${drain.curTier.code} maintenu`
+                    : !sim.ok
+                    ? `+${fmtNum(sim.fuelUsed)} pts`
+                    : `${fmtNum(sim.fuelLeft)} pts`}
+                </strong>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={calc.needed === 0 || !sim.ok}
+                onClick={() => startTimer(gauge.key, 'goal')}
+                className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Lancer timer (Objectif)
+              </button>
+
+              <button
+                type="button"
+                disabled={!drain.curTier}
+                onClick={() => startTimer(gauge.key, 'drop')}
+                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Bell className="h-3.5 w-3.5 text-zinc-400" />
+                {drain.curTier
+                  ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
+                  : 'Fin palier'}
+              </button>
+            </div>
+          </>
         )}
-
-        <div className="flex flex-wrap gap-2 pt-0.5">
-          <button
-            type="button"
-            disabled={calc.wrongDir || calc.needed === 0 || !sim.ok}
-            onClick={() => startTimer(gauge.key, 'goal')}
-            className={`flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40 ${
-              isPrimaryCta
-                ? 'bg-[#f5b82e] text-[#0c0d10] hover:bg-[#fbbf24]'
-                : 'border border-white/15 bg-[#1a1d24] text-zinc-100 hover:border-white/30 hover:bg-[#27272a]'
-            }`}
-          >
-            <Play className={`h-4 w-4 fill-current ${isPrimaryCta ? '' : 'text-zinc-300'}`} />
-            Lancer timer (Objectif)
-          </button>
-
-          <button
-            type="button"
-            disabled={!drain.curTier}
-            onClick={() => startTimer(gauge.key, 'drop')}
-            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Bell className="h-3.5 w-3.5 text-zinc-400" />
-            {drain.curTier
-              ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
-              : 'Fin palier'}
-          </button>
-        </div>
       </div>
 
       {/* ===================================================================
@@ -528,123 +827,369 @@ export const EnclosGaugeCard: React.FC<{
               </div>
             )}
 
-            {gauge.type === 'ser' && (
+            {gauge.type === 'ser' && serPlan && (
               <div className="border-t border-white/10 pt-3 space-y-2.5">
-                <div className="text-sm font-semibold text-zinc-300">Sérénité</div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-zinc-300">Sérénité du lot</span>
+                  <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                    {serPlan.spread > 0 ? `Écart ${fmtNum(serPlan.spread)}` : '1 valeur'}
+                  </span>
+                </div>
 
-                {/* Barre 4 zones intégrée avec repères Actuelle / Cible */}
-                <div className="relative flex h-6 overflow-hidden rounded border border-white/10 select-none">
-                  <div className="w-[30%] border-r border-[#0c0d10] bg-yellow-300/15 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-200 whitespace-nowrap">
-                    Endu
-                  </div>
-                  <div className="w-[20%] border-r border-[#0c0d10] bg-sky-400/20 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-100 whitespace-nowrap">
-                    Endu+Matu
-                  </div>
-                  <div className="w-[20%] border-r border-[#0c0d10] bg-rose-400/20 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-100 whitespace-nowrap">
-                    Amour+Matu
-                  </div>
-                  <div className="w-[30%] bg-rose-500/15 flex items-center justify-center text-[0.625rem] sm:text-xs font-bold text-zinc-200 whitespace-nowrap">
-                    Amour
-                  </div>
+                {/* Frise visuelle interactive [-5000 .. +5000] : curseur neutre hors barre, glisser les bords pour redimensionner, glisser la barre pour déplacer */}
+                <div className="space-y-1">
                   <div
-                    className="pointer-events-none absolute top-0 bottom-0 z-10 w-[2px] -translate-x-1/2"
-                    style={{
-                      left: `${((serCur + 5000) / 10000) * 100}%`,
-                      backgroundColor: gauge.color,
-                    }}
-                    title="Sérénité actuelle"
-                  />
-                  <div
-                    className="pointer-events-none absolute top-0 bottom-0 z-10 w-[2px] -translate-x-1/2 bg-white"
-                    style={{ left: `${((serTarget + 5000) / 10000) * 100}%` }}
-                    title="Sérénité cible"
-                  />
-                </div>
-
-                {/* Ligne 1 : Actuelle */}
-                <div className="flex items-center gap-2.5">
-                  <label
-                    htmlFor={`${uid}-sercur`}
-                    className="w-16 shrink-0 text-xs text-zinc-400"
+                    ref={rulerRef}
+                    className="relative h-9 touch-none cursor-default rounded border border-white/15 select-none"
                   >
-                    Actuelle
-                  </label>
-                  <input
-                    type="range"
-                    min={-5000}
-                    max={5000}
-                    step={10}
-                    value={serCur}
-                    aria-label={`Sérénité actuelle ${gauge.label}`}
-                    onChange={(e) => updateSer(gauge.key, 'serCur', Number(e.target.value))}
-                    className="dofus-slider flex-1"
-                    style={sliderStyle(serCur, -5000, 5000, gauge.color)}
-                  />
-                  <NumericDraftInput
-                    id={`${uid}-sercur`}
-                    min={-5000}
-                    max={5000}
-                    step={10}
-                    liveCommit
-                    ariaLabel={`Sérénité actuelle ${gauge.label} (nombre)`}
-                    value={serCur}
-                    onCommit={(val) => updateSer(gauge.key, 'serCur', val)}
-                    className="w-20 shrink-0 rounded border border-white/10 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
-                  />
+                    <div className="flex h-full w-full overflow-hidden rounded">
+                      <div
+                        className="w-[30%] border-r border-[#0c0d10] bg-rose-500/12 flex items-center justify-center"
+                        title="Endurance seule (−5 000 à −2 001)"
+                      >
+                        <DofusAssetIcon
+                          src={SERENITY_MOOD_ASSETS[1].src}
+                          alt={SERENITY_MOOD_ASSETS[1].alt}
+                          size={16}
+                          className="h-4 w-4 opacity-85"
+                          fallback={<span className="font-mono text-[0.625rem] font-bold text-rose-300">:(</span>}
+                        />
+                      </div>
+                      <div
+                        className="w-[20%] border-r border-[#0c0d10] bg-indigo-400/18 flex items-center justify-center"
+                        title="État :( violet — Endurance + Maturité (−2 000 à −1)"
+                      >
+                        <DofusAssetIcon
+                          src={SERENITY_MOOD_ASSETS[2].src}
+                          alt={SERENITY_MOOD_ASSETS[2].alt}
+                          size={16}
+                          className="h-4 w-4"
+                          fallback={<span className="font-mono text-[0.625rem] font-bold text-indigo-300">:(</span>}
+                        />
+                      </div>
+                      <div
+                        className="w-[20%] border-r border-[#0c0d10] bg-fuchsia-400/18 flex items-center justify-center"
+                        title="État :) rose — Amour + Maturité (0 à +2 000)"
+                      >
+                        <DofusAssetIcon
+                          src={SERENITY_MOOD_ASSETS[3].src}
+                          alt={SERENITY_MOOD_ASSETS[3].alt}
+                          size={16}
+                          className="h-4 w-4"
+                          fallback={<span className="font-mono text-[0.625rem] font-bold text-fuchsia-300">:)</span>}
+                        />
+                      </div>
+                      <div
+                        className="w-[30%] bg-emerald-500/12 flex items-center justify-center"
+                        title="État :D vert — Amour seul (+2 001 à +5 000)"
+                      >
+                        <DofusAssetIcon
+                          src={SERENITY_MOOD_ASSETS[4].src}
+                          alt={SERENITY_MOOD_ASSETS[4].alt}
+                          size={16}
+                          className="h-4 w-4 opacity-85"
+                          fallback={<span className="font-mono text-[0.625rem] font-bold text-emerald-300">:D</span>}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Zone cible surlignée */}
+                    {serZone === 'exact' ? (
+                      <div
+                        className="pointer-events-none absolute top-0 bottom-0 z-10 w-[2px] -translate-x-1/2 bg-white"
+                        style={{ left: `${serPct(serTarget)}%` }}
+                        title={`Cible : ${fmtSer(serTarget)}`}
+                      />
+                    ) : (
+                      <div
+                        className="pointer-events-none absolute top-0 bottom-0 z-10 border-x border-white/55 bg-white/[0.08]"
+                        style={{
+                          left: `${serPct(serPlan.rawTgtMin)}%`,
+                          width: `${Math.max(
+                            0.5,
+                            serPct(serPlan.rawTgtMax) - serPct(serPlan.rawTgtMin)
+                          )}%`,
+                        }}
+                        title={`Zone cible : ${SER_ZONE_META[serZone].label}`}
+                      />
+                    )}
+
+                    {/* Barre de plage actuelle [serMin .. serMax] en ambre : corps = main (déplacer), bords = click (redimensionner / inverser) */}
+                    <div
+                      onPointerDown={startBodyDrag}
+                      onPointerMove={handleDragMove}
+                      onPointerUp={handleDragEnd}
+                      onPointerCancel={handleDragEnd}
+                      title="Glissez la barre pour déplacer le lot"
+                      className="absolute top-0.5 bottom-0.5 z-20 cursor-grab active:cursor-grabbing rounded-sm border-y border-[#f5b82e] bg-[#f5b82e]/32 shadow-[0_0_0_1px_rgba(12,13,16,0.45)]"
+                      style={{
+                        left: `${serPct(serPlan.serMin)}%`,
+                        width: `${Math.max(
+                          1.4,
+                          serPct(serPlan.serMax) - serPct(serPlan.serMin)
+                        )}%`,
+                      }}
+                    >
+                      {/* Poignée gauche (curseur click, peut traverser la borne opposée) */}
+                      <div
+                        role="slider"
+                        aria-label={`Poignée Min (${fmtSer(serPlan.serMin)})`}
+                        aria-valuemin={-5000}
+                        aria-valuemax={5000}
+                        aria-valuenow={serPlan.serMin}
+                        onPointerDown={(e) => startEdgeDrag(e, serPlan.serMax)}
+                        onPointerMove={handleDragMove}
+                        onPointerUp={handleDragEnd}
+                        onPointerCancel={handleDragEnd}
+                        title="Glissez pour ajuster la borne Min"
+                        className="absolute -left-1.5 top-0 bottom-0 z-30 flex w-3 cursor-pointer items-center justify-start"
+                      >
+                        <span className="ml-1.5 h-full w-1.5 rounded-l-sm bg-[#f5b82e]" />
+                      </div>
+
+                      {/* Poignée droite (curseur click, peut traverser la borne opposée) */}
+                      <div
+                        role="slider"
+                        aria-label={`Poignée Max (${fmtSer(serPlan.serMax)})`}
+                        aria-valuemin={-5000}
+                        aria-valuemax={5000}
+                        aria-valuenow={serPlan.serMax}
+                        onPointerDown={(e) => startEdgeDrag(e, serPlan.serMin)}
+                        onPointerMove={handleDragMove}
+                        onPointerUp={handleDragEnd}
+                        onPointerCancel={handleDragEnd}
+                        title="Glissez pour ajuster la borne Max"
+                        className="absolute -right-1.5 top-0 bottom-0 z-30 flex w-3 cursor-pointer items-center justify-end"
+                      >
+                        <span className="mr-1.5 h-full w-1.5 rounded-r-sm bg-[#f5b82e]" />
+                      </div>
+                    </div>
+
+                    {/* Repères de découpe entre les vagues */}
+                    {serPlan.waves.length > 1 &&
+                      serPlan.waves.slice(0, -1).map((w) => {
+                        const cutVal = serPlan.dir === 1 ? w.initMin : w.initMax;
+                        return (
+                          <div
+                            key={w.index}
+                            className="pointer-events-none absolute top-0.5 bottom-0.5 z-30 border-l-2 border-dashed border-[#0c0d10]/85"
+                            style={{ left: `${serPct(cutVal)}%` }}
+                            title={`Coupe Vague ${w.index}/${serPlan.waves.length} (${fmtSer(cutVal)})`}
+                          />
+                        );
+                      })}
+                  </div>
+
+                  {/* Graduations -5k / -2k / 0 / +2k / +5k */}
+                  <div className="relative h-4 select-none font-mono text-[0.6875rem] text-zinc-400 tabular-nums">
+                    <span className="absolute left-0">−5k</span>
+                    <span className="absolute left-[30%] -translate-x-1/2">−2k</span>
+                    <span className="absolute left-[50%] -translate-x-1/2 font-bold text-zinc-300">
+                      0
+                    </span>
+                    <span className="absolute left-[70%] -translate-x-1/2">+2k</span>
+                    <span className="absolute right-0">+5k</span>
+                  </div>
                 </div>
 
-                {/* Ligne 2 : Cible */}
-                <div className="flex items-center gap-2.5">
-                  <label
-                    htmlFor={`${uid}-sertgt`}
-                    className="w-16 shrink-0 text-xs text-zinc-300 font-semibold"
-                  >
-                    Cible
-                  </label>
-                  <input
-                    type="range"
-                    min={-5000}
-                    max={5000}
-                    step={10}
-                    value={serTarget}
-                    aria-label={`Sérénité cible ${gauge.label}`}
-                    onChange={(e) => updateSer(gauge.key, 'serTarget', Number(e.target.value))}
-                    className="dofus-slider flex-1"
-                    style={sliderStyle(serTarget, -5000, 5000, '#e4e4e7')}
-                  />
-                  <NumericDraftInput
-                    id={`${uid}-sertgt`}
-                    min={-5000}
-                    max={5000}
-                    step={10}
-                    liveCommit
-                    ariaLabel={`Sérénité cible ${gauge.label} (nombre)`}
-                    value={serTarget}
-                    onCommit={(val) => updateSer(gauge.key, 'serTarget', val)}
-                    className="w-20 shrink-0 rounded border border-white/20 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
-                  />
+                {/* Saisie Min / Max côte à côte */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-2.5 py-1.5">
+                    <label htmlFor={`${uid}-sermin`} className="text-xs font-semibold text-zinc-400">
+                      Min
+                    </label>
+                    <NumericDraftInput
+                      id={`${uid}-sermin`}
+                      min={-5000}
+                      max={5000}
+                      step={10}
+                      liveCommit
+                      ariaLabel={`Sérénité minimum du lot ${gauge.label}`}
+                      value={rawSerMin}
+                      onCommit={(val) => updateSer(gauge.key, 'serMin', val)}
+                      className="w-20 bg-transparent text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-2.5 py-1.5">
+                    <label htmlFor={`${uid}-sermax`} className="text-xs font-semibold text-zinc-400">
+                      Max
+                    </label>
+                    <NumericDraftInput
+                      id={`${uid}-sermax`}
+                      min={-5000}
+                      max={5000}
+                      step={10}
+                      liveCommit
+                      ariaLabel={`Sérénité maximum du lot ${gauge.label}`}
+                      value={rawSerMax}
+                      onCommit={(val) => updateSer(gauge.key, 'serMax', val)}
+                      className="w-20 bg-transparent text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:outline-none"
+                    />
+                  </div>
                 </div>
 
-                {/* Presets cibles directement accessibles */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  {SER_PRESETS.map((p) => {
-                    const isMatch = serTarget === p.v;
+                {/* 3 zones cibles (auto-bascule Sér−/Sér+ au clic) */}
+                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Zone cible de sérénité">
+                  {SER_ZONE_ORDER.map((zk) => {
+                    const meta = SER_ZONE_META[zk];
+                    const isMatch = serZone === zk;
                     return (
                       <button
-                        key={p.v}
+                        key={zk}
                         type="button"
-                        onClick={() => updateSer(gauge.key, 'serTarget', p.v)}
-                        className={`inline-flex min-h-7 min-w-7 items-center justify-center rounded border px-2.5 py-1 font-mono text-xs font-bold tabular-nums transition ${
+                        aria-pressed={isMatch}
+                        title={meta.tooltip}
+                        onClick={() => selectSerZone(gauge.key, zk)}
+                        className={`flex min-h-9 flex-col items-center justify-center gap-0.5 rounded border px-1.5 py-1 text-center transition ${
                           isMatch
                             ? 'border-white/30 bg-[#27272a] text-zinc-100'
-                            : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25'
+                            : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-white'
                         }`}
                       >
-                        {p.lbl}
+                        <span className="font-mono text-xs font-bold leading-tight tabular-nums whitespace-nowrap">
+                          {meta.shortLabel}
+                        </span>
+                        {meta.moods.length > 0 ? (
+                          <span className="inline-flex items-center gap-1">
+                            {meta.moods.map((m) => (
+                              <DofusAssetIcon
+                                key={m}
+                                src={SERENITY_MOOD_ASSETS[m].src}
+                                alt={SERENITY_MOOD_ASSETS[m].alt}
+                                size={13}
+                                className="h-3.5 w-3.5"
+                                fallback={
+                                  <span className="font-mono text-[0.6875rem] text-zinc-300">
+                                    {m === 2 ? ':(' : ':)'}
+                                  </span>
+                                }
+                              />
+                            ))}
+                          </span>
+                        ) : (
+                          <span className="text-[0.6875rem] leading-tight text-zinc-400 whitespace-nowrap">
+                            {meta.hint}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
+
+                {/* Slider + valeur cible uniquement en mode Exact */}
+                {serZone === 'exact' && (
+                  <div className="flex items-center gap-2.5">
+                    <label
+                      htmlFor={`${uid}-sertgt`}
+                      className="w-12 shrink-0 text-xs font-semibold text-zinc-300"
+                    >
+                      Cible
+                    </label>
+                    <input
+                      type="range"
+                      min={-5000}
+                      max={5000}
+                      step={10}
+                      value={serTarget}
+                      aria-label={`Sérénité cible exacte ${gauge.label}`}
+                      onChange={(e) => updateSer(gauge.key, 'serTarget', Number(e.target.value))}
+                      className="dofus-slider flex-1"
+                      style={sliderStyle(serTarget, -5000, 5000, '#e4e4e7')}
+                    />
+                    <NumericDraftInput
+                      id={`${uid}-sertgt`}
+                      min={-5000}
+                      max={5000}
+                      step={10}
+                      liveCommit
+                      ariaLabel={`Sérénité cible exacte ${gauge.label} (nombre)`}
+                      value={serTarget}
+                      onCommit={(val) => updateSer(gauge.key, 'serTarget', val)}
+                      className="w-20 shrink-0 rounded border border-white/20 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {/* Plan des vagues (1 ou plusieurs chronos cumulatifs) */}
+                {!serPlan.wrongDir &&
+                  !serPlan.straddleWrongSide &&
+                  !serPlan.hasInZoneMounts &&
+                  serPlan.waves.length > 0 && (
+                    <div className="rounded-md border border-white/10 bg-[#0c0d10] divide-y divide-white/[0.06]">
+                      {serPlan.waves.map((w) => (
+                        <div key={w.index} className="px-2.5 py-2 space-y-0.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-200">
+                              <span
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: textAccentColor }}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {serPlan.waves.length > 1
+                                  ? `Vague ${w.index}/${serPlan.waves.length}`
+                                  : '1 seule vague'}
+                              </span>
+                              <span className="font-mono text-zinc-400">
+                                {serPlan.dir > 0 ? '+' : '−'}
+                                {fmtNum(w.cumPts)} pts
+                              </span>
+                            </span>
+
+                            {w.ok ? (
+                              <span className="font-mono font-bold text-zinc-100">
+                                {fmtEta(w.cumSec, true)}
+                              </span>
+                            ) : (
+                              <span className="font-mono font-bold text-rose-400">
+                                Panne (−{fmtNum(w.shortage)} pts)
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                              {w.mood && (
+                                <DofusAssetIcon
+                                  src={SERENITY_MOOD_ASSETS[w.mood].src}
+                                  alt={SERENITY_MOOD_ASSETS[w.mood].alt}
+                                  size={14}
+                                  className="h-3.5 w-3.5 shrink-0"
+                                />
+                              )}
+                              <span>
+                                {w.actionText}
+                                {w.ok ? (
+                                  <span className="font-mono text-zinc-200 tabular-nums">
+                                    {' '}
+                                    dans {fmtDurationCompact(w.cumSec)}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </span>
+                            {w.index > 1 && w.ok && (
+                              <span className="font-mono text-zinc-400 tabular-nums">
+                                +{fmtDurationCompact(w.stepSec)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                {/* Info discrète sur la marge de sécurité multi-vagues */}
+                {!serPlan.wrongDir &&
+                  !serPlan.straddleWrongSide &&
+                  serPlan.waves.length >= 2 &&
+                  (serPlan.effectiveMargin > 0 || serPlan.marginReduced) && (
+                    <p className="text-xs text-zinc-400">
+                      {serPlan.marginReduced
+                        ? `Marge de ${state.serSafetyMargin} pts désactivée (ajouterait 1 vague).`
+                        : `Marge multi-vagues ±${serPlan.effectiveMargin} pts incluse (Réglages).`}
+                    </p>
+                  )}
               </div>
             )}
 

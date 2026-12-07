@@ -8,20 +8,26 @@ import {
   X,
 } from 'lucide-react';
 import {
+  EnclosTimerItem,
   GAUGE_DEFS,
   GAUGE_MAP,
   GaugeKey,
   MAX_FUEL,
   TIERS,
+  computeGaugePointsNeeded,
+  computeSerenityPlan,
   fmtDuration,
+  fmtDurationCompact,
   fmtDurationExact,
   formatTimerLiveStatus,
   getTierForFuel,
+  simulatePoints,
   sortGaugeKeys,
 } from '../../engine/enclosTimers';
 import { useEnclosTimers } from '../../store/useEnclosTimersStore';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
-import { EnclosGaugeCard, GaugeIcon } from './EnclosGaugeCard';
+import { DofusAssetIcon } from '../common/DofusAssetIcon';
+import { EnclosGaugeCard, GaugeIcon, SERENITY_MOOD_ASSETS } from './EnclosGaugeCard';
 import { EnclosRenameModal } from './EnclosModals';
 
 const MASS_PRESETS = [
@@ -40,6 +46,41 @@ const COMBOS: [GaugeKey, GaugeKey, string][] = [
   ['serNeg', 'xp', 'Sér− + XP'],
   ['serPos', 'xp', 'Sér+ + XP'],
 ];
+
+interface TimerDisplayEntry {
+  headline: EnclosTimerItem;
+  rest: EnclosTimerItem[];
+  batchKey: string;
+}
+
+function groupTimersForRail(timers: EnclosTimerItem[]): TimerDisplayEntry[] {
+  const sorted = [...timers].sort((a, b) => a.endAt - b.endAt);
+  const batches = new Map<string, EnclosTimerItem[]>();
+  const entries: TimerDisplayEntry[] = [];
+
+  for (const t of sorted) {
+    if (t.batchId && (t.waveCount ?? 1) > 1) {
+      const list = batches.get(t.batchId);
+      if (list) {
+        list.push(t);
+      } else {
+        const arr = [t];
+        batches.set(t.batchId, arr);
+        entries.push({ headline: t, rest: [], batchKey: t.batchId });
+      }
+    } else {
+      entries.push({ headline: t, rest: [], batchKey: t.id });
+    }
+  }
+
+  return entries.map((entry) => {
+    const group = batches.get(entry.batchKey);
+    if (!group || group.length <= 1) return entry;
+    const headline = group.find((w) => w.done) ?? group[0];
+    const rest = group.filter((w) => w.id !== headline.id);
+    return { headline, rest, batchKey: entry.batchKey };
+  });
+}
 
 export const EnclosTimersView: React.FC = () => {
   const {
@@ -63,6 +104,7 @@ export const EnclosTimersView: React.FC = () => {
   const [massPresetId, setMassPresetId] = useState('set_140000');
   const [batchOpen, setBatchOpen] = useState(false);
   const [renameIdx, setRenameIdx] = useState<number | null>(null);
+  const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
   const batchRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -90,6 +132,20 @@ export const EnclosTimersView: React.FC = () => {
     (sum, t) => sum + (t.max - t.min) / (state.rates10s[t.idx] / 10),
     0
   );
+
+  const launchableTimerCount = sortGaugeKeys(currentEnclos.active).reduce((sum, key) => {
+    const g = GAUGE_MAP[key];
+    const gs = currentEnclos.gauges[key];
+    if (g.type === 'ser') {
+      const plan = computeSerenityPlan(key, gs, state.rates10s, state.serSafetyMargin);
+      if (plan.wrongDir || plan.straddleWrongSide || plan.hasInZoneMounts || !plan.allOk) return sum;
+      return sum + plan.waves.length;
+    }
+    const calc = computeGaugePointsNeeded(key, gs);
+    if (calc.wrongDir || calc.needed <= 0) return sum;
+    const sim = simulatePoints(gs.fuel, calc.needed, gs.mode, state.rates10s);
+    return sim.ok && sim.totalSec > 0 ? sum + 1 : sum;
+  }, 0);
 
   return (
     <div className="space-y-4">
@@ -340,7 +396,7 @@ export const EnclosTimersView: React.FC = () => {
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    {encTimers.map((t) => {
+                    {groupTimersForRail(encTimers).map(({ headline: t, rest, batchKey }) => {
                       const remSec = Math.max(0, (t.endAt - nowMs) / 1000);
                       const totalMs = Math.max(1000, t.endAt - t.startAt);
                       const pct = Math.max(
@@ -352,10 +408,11 @@ export const EnclosTimersView: React.FC = () => {
                         endDate.getMinutes()
                       ).padStart(2, '0')}`;
                       const liveText = formatTimerLiveStatus(t, nowMs);
+                      const isExpanded = Boolean(expandedBatches[batchKey]);
 
                       return (
                         <div
-                          key={t.id}
+                          key={batchKey}
                           className={`rounded border px-2.5 py-2 space-y-1 ${
                             t.done
                               ? 'border-emerald-400/60 bg-emerald-500/12'
@@ -372,19 +429,58 @@ export const EnclosTimersView: React.FC = () => {
                                 {t.shortLabel || t.label}
                               </span>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => deleteTimer(t.id)}
-                              aria-label={`Supprimer le timer ${t.shortLabel}`}
-                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {rest.length > 0 && (
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  title={`${isExpanded ? 'Masquer' : 'Afficher'} les ${rest.length} autre${rest.length > 1 ? 's' : ''} vague${rest.length > 1 ? 's' : ''}`}
+                                  onClick={() =>
+                                    setExpandedBatches((prev) => ({
+                                      ...prev,
+                                      [batchKey]: !prev[batchKey],
+                                    }))
+                                  }
+                                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded border px-1.5 font-mono text-[0.6875rem] font-bold tabular-nums transition ${
+                                    isExpanded
+                                      ? 'border-white/30 bg-[#27272a] text-zinc-100'
+                                      : 'border-white/15 bg-[#1a1d24] text-zinc-300 hover:border-white/30 hover:text-white'
+                                  }`}
+                                >
+                                  +{rest.length}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => deleteTimer(t.id)}
+                                aria-label={`Supprimer le timer ${t.shortLabel}`}
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
 
                           <div className="flex items-baseline justify-between gap-1.5 text-xs tabular-nums">
-                            <span className="min-w-0 flex-1 truncate text-zinc-300" title={liveText}>
-                              {liveText}
+                            <span
+                              className={`min-w-0 flex-1 inline-flex items-center gap-1 ${
+                                t.done && t.actionText
+                                  ? 'font-medium text-emerald-200 leading-snug'
+                                  : 'truncate text-zinc-300'
+                              }`}
+                              title={liveText}
+                            >
+                              {t.done && t.mood && (
+                                <DofusAssetIcon
+                                  src={SERENITY_MOOD_ASSETS[t.mood].src}
+                                  alt={SERENITY_MOOD_ASSETS[t.mood].alt}
+                                  size={13}
+                                  className="h-3.5 w-3.5 shrink-0"
+                                />
+                              )}
+                              <span className={t.done && t.actionText ? '' : 'truncate'}>
+                                {liveText}
+                              </span>
                             </span>
                             <strong
                               className={`shrink-0 font-mono tabular-nums whitespace-nowrap ${
@@ -409,6 +505,58 @@ export const EnclosTimersView: React.FC = () => {
                             <span>Fin {endStr}</span>
                             <span>{Math.round(pct)} %</span>
                           </div>
+
+                          {isExpanded && rest.length > 0 && (
+                            <div className="mt-1.5 space-y-1 border-t border-white/10 pt-1.5">
+                              {rest.map((w) => {
+                                const wRemSec = Math.max(0, (w.endAt - nowMs) / 1000);
+                                const wEnd = new Date(w.endAt);
+                                const wEndStr = `${String(wEnd.getHours()).padStart(2, '0')}:${String(
+                                  wEnd.getMinutes()
+                                ).padStart(2, '0')}`;
+                                return (
+                                  <div
+                                    key={w.id}
+                                    className="flex items-start justify-between gap-1.5 rounded bg-[#0c0d10]/70 px-1.5 py-1 text-[0.6875rem]"
+                                  >
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <div className="flex items-center justify-between gap-1.5 font-mono tabular-nums whitespace-nowrap">
+                                        <span className="font-bold text-zinc-200">
+                                          Vague {w.waveIndex}/{w.waveCount}
+                                        </span>
+                                        <span className="text-zinc-300">
+                                          {w.done ? 'TERMINÉ' : `${fmtDurationCompact(wRemSec)}`}
+                                        </span>
+                                      </div>
+                                      <div className="inline-flex items-center gap-1 text-zinc-400 leading-tight">
+                                        {w.mood && (
+                                          <DofusAssetIcon
+                                            src={SERENITY_MOOD_ASSETS[w.mood].src}
+                                            alt={SERENITY_MOOD_ASSETS[w.mood].alt}
+                                            size={12}
+                                            className="h-3 w-3 shrink-0"
+                                          />
+                                        )}
+                                        <span>
+                                          {w.actionText
+                                            ? `${w.actionText}${w.done ? '' : ` · ${wEndStr}`}`
+                                            : `Fin ${wEndStr}`}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteTimer(w.id)}
+                                      aria-label={`Supprimer ${w.shortLabel}`}
+                                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -532,25 +680,17 @@ export const EnclosTimersView: React.FC = () => {
             </div>
           </div>
 
-          {/* CTA principal ambre quand >= 2 jauges actives, sinon neutre (Single-CTA Amber Rule) */}
+          {/* CTA secondaire global à gauche (les cartes portent les boutons ambre principaux) */}
           <button
             type="button"
-            disabled={currentEnclos.active.length === 0}
+            disabled={currentEnclos.active.length === 0 || launchableTimerCount === 0}
             onClick={startBothActiveGoalTimers}
-            className={`flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              currentEnclos.active.length >= 2
-                ? 'bg-[#f5b82e] text-[#0c0d10] hover:bg-[#fbbf24]'
-                : 'border border-white/15 bg-[#1a1d24] text-zinc-100 hover:border-white/30 hover:bg-[#27272a]'
-            }`}
+            className="flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-bold text-zinc-100 transition hover:border-white/30 hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Play
-              className={`h-4 w-4 fill-current ${
-                currentEnclos.active.length >= 2 ? '' : 'text-zinc-300'
-              }`}
-            />
-            Lancer les {currentEnclos.active.length} timer
-            {currentEnclos.active.length > 1 ? 's' : ''} actif
-            {currentEnclos.active.length > 1 ? 's' : ''}
+            <Play className="h-4 w-4 fill-current text-zinc-300" />
+            {launchableTimerCount > 0
+              ? `Lancer ${launchableTimerCount > 1 ? `les ${launchableTimerCount} timers` : 'le timer actif'}`
+              : `Lancer les ${currentEnclos.active.length} timer${currentEnclos.active.length > 1 ? 's' : ''} actif${currentEnclos.active.length > 1 ? 's' : ''}`}
           </button>
         </aside>
 
