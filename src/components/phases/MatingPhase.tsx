@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   Sparkles,
@@ -18,6 +18,7 @@ import { MountBadge } from '../common/MountBadge';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { SexIcon } from '../common/SexIcon';
 import { createMountSearchMatcher } from '../../utils/search';
+import { resolveMatingLineTransition } from '../../utils/matingSelection';
 
 function getMatingAnchor(
   lineId: string,
@@ -73,11 +74,12 @@ export const MatingPhase: React.FC = () => {
   const [pendingFailBabies, setPendingFailBabies] = useState<
     { nodeId: string; sex: Sex }[]
   >([]);
-  const [reproBonusByLine, setReproBonusByLine] = useState<Record<string, Sex | null>>({});
   const [selectedKeyboardLineId, setSelectedKeyboardLineId] = useState<string | null>(null);
   const [completedOpen, setCompletedOpen] = useState(false);
   const [highlightedLineIds, setHighlightedLineIds] = useState<Set<string>>(() => new Set());
-  const prevPlannedReadyIdsRef = useRef<Set<string>>(new Set());
+  const prevPlannedReadyOrderRef = useRef<string[]>([]);
+  const prevSpeciesRef = useRef(sp);
+  const prevOpenFailLineIdRef = useRef<string | null>(null);
 
   const isBeginnerStep2 =
     state.onboarding.mode === 'beginner_guide' &&
@@ -94,22 +96,19 @@ export const MatingPhase: React.FC = () => {
 
   const closeFailDrawer = () => {
     setFailDrawerPinned(false);
-    setFailSearch('');
-    setFailShowAllAncestors(false);
-    setFailReproMode(false);
-    setPendingFailBabies([]);
+    resetFailDrawerState();
   };
 
-  const toggleFailDrawer = () => {
-    if (failDrawerPinned) {
+  const toggleFailDrawer = (lineId: string, canSelect: boolean) => {
+    if (failDrawerPinned && activeKeyboardLine?.id === lineId) {
       closeFailDrawer();
-    } else {
-      setFailDrawerPinned(true);
-      setFailSearch('');
-      setFailShowAllAncestors(false);
-      setFailReproMode(false);
-      setPendingFailBabies([]);
+      return;
     }
+    if (canSelect) {
+      setSelectedKeyboardLineId(lineId);
+    }
+    setFailDrawerPinned(true);
+    resetFailDrawerState();
   };
 
   const hasEstimatedFecond = useMemo(
@@ -223,18 +222,34 @@ export const MatingPhase: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [lastReoptimizeEvent, sp]);
 
-  // Move keyboard selection cleanly to the first uncompleted line when current line completes or reoptimizes
-  useEffect(() => {
-    const nextReadySet = new Set(plannedReady.map((l) => l.id));
-    if (selectedKeyboardLineId && !nextReadySet.has(selectedKeyboardLineId)) {
-      const wasActiveBefore = prevPlannedReadyIdsRef.current.has(selectedKeyboardLineId);
-      const isVisibleOverflow = overflowReady.some((l) => l.id === selectedKeyboardLineId);
-      if (wasActiveBefore || !isVisibleOverflow) {
-        setSelectedKeyboardLineId(plannedReady[0]?.id ?? null);
-      }
+  // Move keyboard selection & pinned failure drawer cleanly to the next line when current line finishes or reoptimizes
+  useLayoutEffect(() => {
+    const speciesChanged = prevSpeciesRef.current !== sp;
+    const plannedReadyIds = plannedReady.map((l) => l.id);
+    const overflowReadyIds = overflowReady.map((l) => l.id);
+
+    const transition = resolveMatingLineTransition({
+      speciesChanged,
+      selectedLineId: selectedKeyboardLineId,
+      failDrawerPinned,
+      prevPlannedReadyIds: prevPlannedReadyOrderRef.current,
+      plannedReadyIds,
+      overflowReadyIds,
+    });
+
+    if (transition.nextSelectedLineId !== selectedKeyboardLineId) {
+      setSelectedKeyboardLineId(transition.nextSelectedLineId);
     }
-    prevPlannedReadyIdsRef.current = nextReadySet;
-  }, [plannedReady, overflowReady, selectedKeyboardLineId]);
+    if (transition.nextFailDrawerPinned !== failDrawerPinned) {
+      setFailDrawerPinned(transition.nextFailDrawerPinned);
+    }
+    if (transition.shouldResetFailInputs) {
+      resetFailDrawerState();
+    }
+
+    prevSpeciesRef.current = sp;
+    prevPlannedReadyOrderRef.current = plannedReadyIds;
+  }, [sp, plannedReady, overflowReady, selectedKeyboardLineId, failDrawerPinned]);
 
   const activeKeyboardLine = useMemo(() => {
     if (actionableLines.length === 0) return null;
@@ -244,6 +259,18 @@ export const MatingPhase: React.FC = () => {
     }
     return actionableLines[0];
   }, [actionableLines, selectedKeyboardLineId]);
+
+  const openFailLineId =
+    failDrawerPinned && activeKeyboardLine ? activeKeyboardLine.id : null;
+
+  useLayoutEffect(() => {
+    if (prevOpenFailLineIdRef.current !== openFailLineId) {
+      if (openFailLineId !== null) {
+        resetFailDrawerState();
+      }
+      prevOpenFailLineIdRef.current = openFailLineId;
+    }
+  }, [openFailLineId]);
 
   // Close failure drawer on Escape
   useEffect(() => {
@@ -288,25 +315,29 @@ export const MatingPhase: React.FC = () => {
       }
 
       const lineId = activeKeyboardLine.id;
-      const repro = reproBonusByLine[lineId] ?? null;
 
-      if (e.key === '1') {
+      if (e.key === '1' || e.key === '2') {
         e.preventDefault();
-        recordMatingAttempt(lineId, 'target_M', {
-          reproducteurBonusSex: repro,
-          anchor: getMatingAnchor(lineId, null, 'M'),
-        });
-        if (repro) setReproBonusByLine((p) => ({ ...p, [lineId]: null }));
-      } else if (e.key === '2') {
-        e.preventDefault();
-        recordMatingAttempt(lineId, 'target_F', {
-          reproducteurBonusSex: repro,
-          anchor: getMatingAnchor(lineId, null, 'F'),
-        });
-        if (repro) setReproBonusByLine((p) => ({ ...p, [lineId]: null }));
+        const sex: Sex = e.key === '1' ? 'M' : 'F';
+        const anchor = getMatingAnchor(lineId, null, sex);
+        if (failDrawerPinned && failReproMode) {
+          const next = [...pendingFailBabies, { nodeId: activeKeyboardLine.targetId, sex }];
+          if (next.length >= 2) {
+            commitBabiesForLine(activeKeyboardLine, next, anchor);
+          } else {
+            setPendingFailBabies(next);
+          }
+        } else {
+          recordMatingAttempt(lineId, sex === 'M' ? 'target_M' : 'target_F', {
+            anchor,
+          });
+        }
       } else if (e.key === '3') {
         e.preventDefault();
         recordMatingAttempt(lineId, 'fail');
+        if (failDrawerPinned) {
+          resetFailDrawerState();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -314,10 +345,47 @@ export const MatingPhase: React.FC = () => {
   }, [
     activeKeyboardLine,
     actionableLines,
-    reproBonusByLine,
+    failDrawerPinned,
+    failReproMode,
+    pendingFailBabies,
     recordMatingAttempt,
     recalculateMatingWave,
   ]);
+
+  const commitBabiesForLine = (
+    line: MatingLine,
+    babies: { nodeId: string; sex: Sex }[],
+    anchor?: CelebrationAnchor
+  ) => {
+    if (babies.length === 0) {
+      recordMatingAttempt(line.id, 'fail', { anchor });
+      resetFailDrawerState();
+      return;
+    }
+    const targetIdx = babies.findIndex((b) => b.nodeId === line.targetId);
+    if (targetIdx === -1) {
+      if (babies.length === 1) {
+        recordMatingAttempt(line.id, 'fail', { fallbackBaby: babies[0], anchor });
+      } else {
+        recordMatingAttempt(line.id, 'fail', { fallbackBabies: babies, anchor });
+      }
+      resetFailDrawerState();
+      return;
+    }
+
+    const primary = babies[targetIdx];
+    const others = babies.filter((_, i) => i !== targetIdx);
+    const outcome = primary.sex === 'M' ? 'target_M' : 'target_F';
+    const extraTarget = others.find((b) => b.nodeId === line.targetId);
+    const nonTargets = others.filter((b) => b.nodeId !== line.targetId);
+
+    recordMatingAttempt(line.id, outcome, {
+      reproducteurBonusSex: extraTarget?.sex ?? null,
+      fallbackBabies: nonTargets.length > 0 ? nonTargets : undefined,
+      anchor,
+    });
+    resetFailDrawerState();
+  };
 
   const renderMakinaBadge = (line: MatingLine) => {
     const { makina } = line;
@@ -433,12 +501,12 @@ export const MatingPhase: React.FC = () => {
     const isCompletedByCount = line.completedCount >= line.plannedCount;
     const lineDone = isCompletedByCount || !canMateNow;
     const totalTargetBorn = line.targetSuccessesM + line.targetSuccessesF;
-    const reproBonus = reproBonusByLine[line.id] ?? null;
     const hasMakinaAdvice = line.makina.type !== 'none';
     const canTargetKeyboard = canMateNow && (!isCompletedByCount || completedOpen);
     const isKeyboardTarget = activeKeyboardLine?.id === line.id;
     const isRecentlyChanged = highlightedLineIds.has(line.id);
-    const isFailOpen = failDrawerPinned && canMateNow;
+    const isFailOpen =
+      failDrawerPinned && activeKeyboardLine?.id === line.id && canMateNow;
     const failureOutcomes = isFailOpen
       ? getPossibleFailureOutcomes(
           sp,
@@ -455,24 +523,33 @@ export const MatingPhase: React.FC = () => {
             .slice(0, 12)
         : [];
 
-    const handlePickFailBaby = (
+    const handlePickBaby = (
       nodeId: string,
       sex: Sex,
       sourceEl?: HTMLElement | null
     ) => {
-      const anchor = getMatingAnchor(line.id, sourceEl);
-      if (!failReproMode) {
-        recordMatingAttempt(line.id, 'fail', {
-          fallbackBaby: { nodeId, sex },
-          anchor,
-        });
-        resetFailDrawerState();
+      const anchor = getMatingAnchor(
+        line.id,
+        sourceEl,
+        nodeId === line.targetId ? sex : undefined
+      );
+      if (!(isFailOpen && failReproMode)) {
+        if (nodeId === line.targetId) {
+          recordMatingAttempt(line.id, sex === 'M' ? 'target_M' : 'target_F', {
+            anchor,
+          });
+        } else {
+          recordMatingAttempt(line.id, 'fail', {
+            fallbackBaby: { nodeId, sex },
+            anchor,
+          });
+          resetFailDrawerState();
+        }
         return;
       }
       const next = [...pendingFailBabies, { nodeId, sex }];
       if (next.length >= 2) {
-        recordMatingAttempt(line.id, 'fail', { fallbackBabies: next, anchor });
-        resetFailDrawerState();
+        commitBabiesForLine(line, next, anchor);
       } else {
         setPendingFailBabies(next);
       }
@@ -487,7 +564,7 @@ export const MatingPhase: React.FC = () => {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={(e) => handlePickFailBaby(node.id, 'M', e.currentTarget)}
+            onClick={(e) => handlePickBaby(node.id, 'M', e.currentTarget)}
             aria-label={`Échec avec naissance ${node.name} mâle`}
             title={`Ajouter ${node.name} ♂ en enclos`}
             className="inline-flex items-center justify-center rounded border border-sky-400/35 bg-[#1a1d24] px-2 py-1 text-sky-200 transition hover:border-sky-400/60 hover:bg-sky-500/15"
@@ -496,7 +573,7 @@ export const MatingPhase: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={(e) => handlePickFailBaby(node.id, 'F', e.currentTarget)}
+            onClick={(e) => handlePickBaby(node.id, 'F', e.currentTarget)}
             aria-label={`Échec avec naissance ${node.name} femelle`}
             title={`Ajouter ${node.name} ♀ en enclos`}
             className="inline-flex items-center justify-center rounded border border-pink-400/35 bg-[#1a1d24] px-2 py-1 text-pink-200 transition hover:border-pink-400/60 hover:bg-pink-500/15"
@@ -633,15 +710,7 @@ export const MatingPhase: React.FC = () => {
                 disabled={!canMateNow}
                 aria-label="Enregistrer +1 cible mâle"
                 title="Enregistrer +1 cible mâle (touche 1)"
-                onClick={(e) => {
-                  recordMatingAttempt(line.id, 'target_M', {
-                    reproducteurBonusSex: reproBonus,
-                    anchor: getMatingAnchor(line.id, e.currentTarget),
-                  });
-                  if (reproBonus) {
-                    setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
-                  }
-                }}
+                onClick={(e) => handlePickBaby(line.targetId, 'M', e.currentTarget)}
                 className={`inline-flex min-h-9 sm:min-h-8 flex-1 sm:flex-none sm:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 sm:px-3 py-1.5 text-sm font-semibold transition ${
                   canMateNow
                     ? `border-sky-400/35 bg-[#1a1d24] text-sky-100 hover:border-sky-400/60 hover:bg-sky-500/15 active:scale-[0.98] ${
@@ -667,15 +736,7 @@ export const MatingPhase: React.FC = () => {
                 disabled={!canMateNow}
                 aria-label="Enregistrer +1 cible femelle"
                 title="Enregistrer +1 cible femelle (touche 2)"
-                onClick={(e) => {
-                  recordMatingAttempt(line.id, 'target_F', {
-                    reproducteurBonusSex: reproBonus,
-                    anchor: getMatingAnchor(line.id, e.currentTarget),
-                  });
-                  if (reproBonus) {
-                    setReproBonusByLine((p) => ({ ...p, [line.id]: null }));
-                  }
-                }}
+                onClick={(e) => handlePickBaby(line.targetId, 'F', e.currentTarget)}
                 className={`inline-flex min-h-9 sm:min-h-8 flex-1 sm:flex-none sm:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 sm:px-3 py-1.5 text-sm font-semibold transition ${
                   canMateNow
                     ? 'border-pink-400/35 bg-[#1a1d24] text-pink-100 hover:border-pink-400/60 hover:bg-pink-500/15 active:scale-[0.98]'
@@ -698,7 +759,10 @@ export const MatingPhase: React.FC = () => {
                 <button
                   type="button"
                   disabled={!canMateNow}
-                  onClick={() => recordMatingAttempt(line.id, 'fail')}
+                  onClick={() => {
+                    recordMatingAttempt(line.id, 'fail');
+                    if (isFailOpen) resetFailDrawerState();
+                  }}
                   title="Échec rapide sans garder le bébé : les 2 parents passent en Stériles"
                   className={`inline-flex min-h-9 sm:min-h-8 sm:min-w-[6.75rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-l-md border px-2.5 sm:px-3 py-1.5 text-sm font-semibold transition ${
                     canMateNow
@@ -717,23 +781,17 @@ export const MatingPhase: React.FC = () => {
                   type="button"
                   disabled={!canMateNow}
                   aria-expanded={isFailOpen}
-                  aria-label="Options avancées : bonus Reproducteur ou bébé né lors de l'échec"
-                  title="Options avancées : bonus Reproducteur (+2e bébé) ou préciser le bébé né lors de l'échec"
-                  onClick={() => toggleFailDrawer()}
+                  aria-label="Options avancées : jumeaux Repro ou bébé né lors de l'échec"
+                  title="Options avancées : enregistrer 2 bébés (Repro) ou préciser le bébé né lors de l'échec"
+                  onClick={() => toggleFailDrawer(line.id, canTargetKeyboard)}
                   className={`inline-flex min-h-9 sm:min-h-8 items-center gap-1 rounded-r-md border-y border-r px-2 sm:px-2.5 py-1.5 text-sm font-semibold transition ${
                     !canMateNow
                       ? 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
-                      : isFailOpen || reproBonus
+                      : isFailOpen
                       ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
                       : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:bg-zinc-800'
                   }`}
                 >
-                  {reproBonus && (
-                    <span className="inline-flex items-center gap-0.5 font-mono text-xs text-zinc-100 tabular-nums">
-                      <span>+2e</span>
-                      <SexIcon sex={reproBonus} className="h-3 w-3" />
-                    </span>
-                  )}
                   <ChevronDown
                     className={`h-4 w-4 transition-transform ${
                       isFailOpen ? 'rotate-180' : ''
@@ -745,121 +803,69 @@ export const MatingPhase: React.FC = () => {
           </div>
         </div>
 
-        {/* Inline Options Drawer: Repro (+2e cible) & Failure Outcomes */}
+        {/* Inline Options Drawer: Baby Count Switch (1 vs 2 Repro) & Failure Outcomes */}
         {isFailOpen && failureOutcomes && (
           <div className="mt-3.5 rounded-lg border border-white/15 bg-[#0c0d10] p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-zinc-200">
-                  Repro (+2e bébé cible au prochain 1 / 2) :
-                </span>
-                <div className="inline-flex items-center gap-1.5">
-                  {(['M', 'F'] as Sex[]).map((sx) => {
-                    const active = reproBonus === sx;
-                    return (
-                      <button
-                        key={sx}
-                        type="button"
-                        disabled={!canMateNow}
-                        aria-pressed={active}
-                        title="Capacité Reproducteur (3%) : ajoute un 2e bébé cible pour le prochain clic Cible"
-                        onClick={() =>
-                          setReproBonusByLine((p) => ({
-                            ...p,
-                            [line.id]: p[line.id] === sx ? null : sx,
-                          }))
-                        }
-                        className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-mono text-xs font-bold transition ${
-                          active
-                            ? sx === 'M'
-                              ? 'border-sky-400/60 bg-[#27272a] text-sky-200'
-                              : 'border-pink-400/60 bg-[#27272a] text-pink-200'
-                            : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-zinc-100'
-                        }`}
-                      >
-                        <span>+2e</span>
-                        <SexIcon sex={sx} className="h-3 w-3" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {reproBonus && (
-                <span className="inline-flex items-center gap-1 text-xs text-zinc-300">
-                  <span>Armé : +2e</span>
-                  <SexIcon sex={reproBonus} className="h-3.5 w-3.5" />
-                  <span>au prochain clic cible</span>
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-bold text-zinc-100">
-                  Bébé né lors de l’échec (ajouté en Enclos) :
+                  Bébé(s) gardé(s) en Enclos :
                 </span>
-                <button
-                  type="button"
-                  aria-pressed={failReproMode}
-                  onClick={() => {
-                    setFailReproMode((v) => !v);
-                    setPendingFailBabies([]);
-                  }}
-                  className={`rounded border px-2.5 py-1 text-xs font-bold transition ${
-                    failReproMode
-                      ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
-                      : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25'
-                  }`}
+                <div
+                  role="group"
+                  aria-label="Nombre de bébés à enregistrer"
+                  className="inline-flex items-center rounded-md border border-white/10 bg-[#13151a] p-0.5"
                 >
-                  Repro (2 bébés)
-                </button>
+                  <button
+                    type="button"
+                    aria-pressed={!failReproMode}
+                    onClick={() => {
+                      setFailReproMode(false);
+                      setPendingFailBabies([]);
+                    }}
+                    className={`rounded-[4px] border px-2.5 py-1 text-xs font-semibold transition ${
+                      !failReproMode
+                        ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                        : 'border-transparent bg-transparent text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    1 bébé
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={failReproMode}
+                    onClick={() => {
+                      setFailReproMode(true);
+                      setPendingFailBabies([]);
+                    }}
+                    className={`rounded-[4px] border px-2.5 py-1 text-xs font-semibold transition ${
+                      failReproMode
+                        ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                        : 'border-transparent bg-transparent text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    2 bébés (Repro)
+                  </button>
+                </div>
                 {failReproMode && (
-                  <span className="text-xs text-zinc-300">
+                  <span className="text-xs text-zinc-300 tabular-nums">
                     {pendingFailBabies.length === 0
-                      ? 'Cliquez le 1er bébé'
+                      ? 'Clique le 1er bébé (0/2)'
                       : `1/2 : ${meta.byId[pendingFailBabies[0].nodeId]?.name} ${
                           pendingFailBabies[0].sex === 'M' ? '♂' : '♀'
-                        } — cliquez le 2e bébé`}
+                        } — clique le 2e bébé`}
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
-                {failReproMode && pendingFailBabies.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      recordMatingAttempt(line.id, 'fail', {
-                        fallbackBabies: pendingFailBabies,
-                        anchor: getMatingAnchor(line.id, e.currentTarget),
-                      });
-                      resetFailDrawerState();
-                    }}
-                    className="rounded border border-emerald-400/35 bg-[#1a1d24] px-3 py-1 text-xs font-bold text-emerald-200 hover:border-emerald-400/60 hover:bg-emerald-500/15"
-                  >
-                    Valider ({pendingFailBabies.length})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    recordMatingAttempt(line.id, 'fail');
-                    resetFailDrawerState();
-                  }}
-                  className="rounded border border-white/10 bg-[#1a1d24] px-3 py-1 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
-                >
-                  Échec sans garder
-                </button>
-                <button
-                  type="button"
-                  onClick={closeFailDrawer}
-                  aria-label="Fermer les options de croisement"
-                  className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={closeFailDrawer}
+                aria-label="Fermer les options de croisement"
+                className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
             {qFail ? (

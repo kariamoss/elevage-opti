@@ -354,4 +354,62 @@ describe('Anchored mating reoptimization', () => {
     expect(reopt.lines[1].plannedCount).toBe(2);
     expect(reopt.diffSummary.hasBetterPlan).toBe(true);
   });
+
+  it('records both babies when Repro produces 1 target + 1 non-target or 2 targets', () => {
+    const draft = makeDraft({
+      autoReoptimizeMating: false,
+      stocks: {
+        dragodinde: {
+          amande: { fecond: { M: 3, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
+          doree: { fecond: { M: 0, F: 3 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
+        },
+        muldo: {},
+        volkorne: {},
+      },
+      sessionLines: {
+        dragodinde: [
+          {
+            id: 'amande__M__doree__F__amande_doree',
+            maleId: 'amande',
+            femaleId: 'doree',
+            targetId: 'amande_doree',
+            targetGeneration: 2,
+            plannedCount: 3,
+            completedCount: 0,
+            targetSuccessesM: 0,
+            targetSuccessesF: 0,
+            failuresCount: 0,
+            isMissingAchievement: true,
+            unlockedTargets: [],
+            makina: {
+              type: 'none',
+              minMakinaGen: 7,
+              effectiveRate: 42,
+              baseRate: 42,
+              reason: '',
+              optimalLevelFor100: 167,
+            },
+            expectedGenetonsPerSuccess: 1,
+          },
+        ],
+        muldo: null,
+        volkorne: null,
+      },
+    });
+
+    applyMatingAttemptToDraft(draft, 'dragodinde', 'amande__M__doree__F__amande_doree', 'target_M', {
+      fallbackBabies: [{ nodeId: 'amande', sex: 'F' }],
+    });
+    expect(draft.stocks.dragodinde.amande_doree?.fertile.M).toBe(1);
+    expect(draft.stocks.dragodinde.amande?.fertile.F).toBe(1);
+    expect(draft.achievements.dragodinde.births.amande_doree).toBe(true);
+    expect(draft.sessionLines.dragodinde?.[0].targetSuccessesM).toBe(1);
+    expect(draft.sessionLines.dragodinde?.[0].failuresCount).toBe(0);
+
+    applyMatingAttemptToDraft(draft, 'dragodinde', 'amande__M__doree__F__amande_doree', 'target_M', {
+      reproducteurBonusSex: 'F',
+    });
+    expect(draft.stocks.dragodinde.amande_doree?.fertile.M).toBe(2);
+    expect(draft.stocks.dragodinde.amande_doree?.fertile.F).toBe(1);
+  });
 });

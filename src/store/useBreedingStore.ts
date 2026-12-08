@@ -736,6 +736,19 @@ export function applyMatingAttemptToDraft(
       tCounts.fertile[options.reproducteurBonusSex] += 1;
     }
 
+    const extraNonTargets = [
+      ...(options?.fallbackBabies ?? []),
+      ...(options?.fallbackBaby ? [options.fallbackBaby] : []),
+    ];
+    for (const baby of extraNonTargets) {
+      const fbCounts = ensureNodeInStock(draft.stocks[species], baby.nodeId);
+      fbCounts.fertile[baby.sex] += 1;
+      const babyNode = meta.byId[baby.nodeId];
+      if (babyNode && babyNode.generation >= 2) {
+        draft.achievements[species].births[baby.nodeId] = true;
+      }
+    }
+
     if (babySex === 'M') line.targetSuccessesM += 1;
     else line.targetSuccessesF += 1;
 
@@ -1705,12 +1718,24 @@ export const BreedingProvider: React.FC<{
               )
               .join(' + ')})`
           : 'Autre/Échec';
-      const outcomeLabel =
-        outcome === 'target_M'
-          ? `${targetName} ♂`
-          : outcome === 'target_F'
-          ? `${targetName} ♀`
-          : failLabel;
+      const primarySex: Sex | null =
+        outcome === 'target_M' ? 'M' : outcome === 'target_F' ? 'F' : null;
+      const extraLabelParts: string[] = [];
+      if (options?.reproducteurBonusSex) {
+        extraLabelParts.push(
+          `${targetName} ${options.reproducteurBonusSex === 'M' ? '♂' : '♀'}`
+        );
+      }
+      for (const b of failBabies) {
+        extraLabelParts.push(
+          `${meta.byId[b.nodeId]?.name ?? b.nodeId} ${b.sex === 'M' ? '♂' : '♀'}`
+        );
+      }
+      const outcomeLabel = primarySex
+        ? extraLabelParts.length > 0
+          ? `${targetName} ${primarySex === 'M' ? '♂' : '♀'} + ${extraLabelParts.join(' + ')}`
+          : `${targetName} ${primarySex === 'M' ? '♂' : '♀'}`
+        : failLabel;
 
       mutateWithUndo(
         `Accouplement → ${outcomeLabel}`,
