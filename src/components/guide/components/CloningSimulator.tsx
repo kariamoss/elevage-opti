@@ -11,10 +11,31 @@ interface CloningSimulatorProps {
 
 type Sex = 'M' | 'F';
 
-interface Outcome {
+export interface CloningOutcome {
   nodeId: string;
   sex: Sex;
   probability: number;
+}
+
+/**
+ * Compute Dofus 3.7 cloning outcomes (2 sterile mounts -> 1 non-fertile copy).
+ * Cloning preserves one of the two chosen mounts verbatim (color, sex, genealogy):
+ * 100% if both parents are identical, otherwise 50/50 between parent A and parent B.
+ */
+export function getCloningOutcomes(
+  parentAId: string,
+  parentASex: Sex,
+  parentBId: string,
+  parentBSex: Sex
+): CloningOutcome[] {
+  if (!parentAId || !parentBId) return [];
+  if (parentAId === parentBId && parentASex === parentBSex) {
+    return [{ nodeId: parentAId, sex: parentASex, probability: 100 }];
+  }
+  return [
+    { nodeId: parentAId, sex: parentASex, probability: 50 },
+    { nodeId: parentBId, sex: parentBSex, probability: 50 },
+  ];
 }
 
 export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) => {
@@ -32,19 +53,13 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
   const nodeA = SPECIES_REGISTRY[species].byId[parentAId] ?? g1Nodes[0];
   const nodeB = SPECIES_REGISTRY[species].byId[parentBId] ?? g1Nodes[0];
 
-  const outcomes = useMemo<Outcome[]>(() => {
-    if (!nodeA || !nodeB) return [];
-    const colors = nodeA.id === nodeB.id ? [nodeA.id] : [nodeA.id, nodeB.id];
-    const sexes: Sex[] = parentASex === parentBSex ? [parentASex] : ['M', 'F'];
-    const prob = 100 / (colors.length * sexes.length);
-    const list: Outcome[] = [];
-    for (const nodeId of colors) {
-      for (const sex of sexes) {
-        list.push({ nodeId, sex, probability: prob });
-      }
-    }
-    return list;
-  }, [nodeA, nodeB, parentASex, parentBSex]);
+  const outcomes = useMemo<CloningOutcome[]>(
+    () =>
+      nodeA && nodeB
+        ? getCloningOutcomes(nodeA.id, parentASex, nodeB.id, parentBSex)
+        : [],
+    [nodeA, nodeB, parentASex, parentBSex]
+  );
 
   const rollClone = () => {
     if (outcomes.length === 0) return;
@@ -65,8 +80,9 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
           Labo de clonage 2 → 1
         </h2>
         <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
-          Teste différentes paires de montures <strong className="text-[#f4f4f5]">Stériles</strong> de
-          même génération : plus elles se ressemblent, moins le hasard a son mot à dire.
+          Le clonage garde une copie exacte (couleur, sexe et généalogie) d&apos;une des deux
+          montures <strong className="text-[#f4f4f5]">Stériles</strong> choisies : 100 % si elles
+          sont identiques, sinon 50/50 entre les deux.
         </p>
       </div>
 
@@ -84,6 +100,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                   <button
                     key={n.id}
                     type="button"
+                    aria-pressed={p.id === n.id}
                     onClick={() => p.setId(n.id)}
                     className={`rounded border px-2 py-0.5 text-xs transition ${
                       p.id === n.id
@@ -100,6 +117,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                   <button
                     key={s}
                     type="button"
+                    aria-pressed={p.sex === s}
                     onClick={() => p.setSex(s)}
                     className={`flex-1 inline-flex items-center justify-center gap-1 rounded border py-1 font-mono text-xs font-bold transition ${
                       p.sex === s
@@ -153,7 +171,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                       o.probability === 100 ? 'text-emerald-300' : 'text-zinc-200'
                     }`}
                   >
-                    {o.probability}%
+                    {o.probability} %
                   </span>
                 </div>
               );
