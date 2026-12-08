@@ -430,7 +430,7 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
           >
             ×{ext.count}
           </span>
-          <MountBadge node={node} sex={ext.sex} showGen={false} compact />
+          <MountBadge node={node} sex={ext.sex} showGen compact />
           {isFertile ? (
             <span
               title="Filtre en jeu : Non féconde — à vendre ou extraire, ne pas mettre en enclos"
@@ -446,7 +446,7 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
               Stérile
             </span>
           )}
-          {ext.expectedResources > 0 && (
+          {ext.expectedResources > 0 ? (
             <span className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400 tabular-nums">
               <DofusAssetIcon
                 src={`/assets/dofus/ressource-${node.species}.png`}
@@ -457,6 +457,10 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
               <span>
                 +{ext.expectedResources} {resourceName}
               </span>
+            </span>
+          ) : (
+            <span className="font-mono text-xs text-zinc-500 tabular-nums">
+              0 ressource (libérer / vendre)
             </span>
           )}
         </div>
@@ -495,7 +499,9 @@ export const CloningPhase: React.FC = () => {
     state,
     cloningPlans,
     confirmExtractionItem,
-    confirmAllExtractionsForGen,
+    confirmAllExtractions,
+    confirmAllSterileExtractions,
+    confirmAllFertileExtractions,
     resolveCloningPair,
     confirmSterileSexSplit,
     cloneEstimatedSameColor,
@@ -580,6 +586,29 @@ export const CloningPhase: React.FC = () => {
       (acc, g) => acc + g.pairs.reduce((s, p) => s + p.repeatCount, 0),
       0
     ) + totalEstimatedCloneOps;
+
+  const allSterileExtractions = useMemo(
+    () => cloningPlans.flatMap((g) => g.extractions),
+    [cloningPlans]
+  );
+  const allFertileExtractions = useMemo(
+    () => cloningPlans.flatMap((g) => g.fertileExtractions),
+    [cloningPlans]
+  );
+  const cloningGenPlans = useMemo(
+    () =>
+      cloningPlans.filter(
+        (g) =>
+          g.pairs.length > 0 ||
+          g.estimatedSteriles.length > 0 ||
+          g.heldForNextCycle.length > 0
+      ),
+    [cloningPlans]
+  );
+  const firstPairsGen = useMemo(
+    () => cloningGenPlans.find((g) => g.pairs.length > 0)?.generation ?? null,
+    [cloningGenPlans]
+  );
 
   const histClones = state.stats[sp].totalClones;
   const histResources = state.stats[sp].totalExtractedResources;
@@ -712,7 +741,7 @@ export const CloningPhase: React.FC = () => {
         )}
       </section>
 
-      {/* Per-Generation Plans */}
+      {/* Grouped Extractions + Per-Generation Cloning Plans */}
       {cloningPlans.length === 0 ? (
         <section className="rounded-xl border border-dashed border-white/10 bg-[#13151a] p-10 text-center space-y-3">
           <p className="text-base font-semibold text-zinc-200">
@@ -751,289 +780,312 @@ export const CloningPhase: React.FC = () => {
           </div>
         </section>
       ) : (
-        cloningPlans.map((genPlan, genIdx) => {
-          const gen = genPlan.generation;
-          const totalSterileDestroy = genPlan.extractions.reduce((s, e) => s + e.count, 0);
-          const totalFertileDestroy = genPlan.fertileExtractions.reduce(
-            (s, e) => s + e.count,
-            0
-          );
-          const totalGenDestroy = totalSterileDestroy + totalFertileDestroy;
-          const totalGenPairs = genPlan.pairs.reduce((s, p) => s + p.repeatCount, 0);
-          const totalGenEstClones = genPlan.estimatedSteriles.reduce(
-            (s, item) => s + Math.floor(item.total / 2),
-            0
-          );
-          const hasSterileExtractions = genPlan.extractions.length > 0;
-          const hasFertileExtractions = genPlan.fertileExtractions.length > 0;
-          const hasExtractions = hasSterileExtractions || hasFertileExtractions;
-          const hasPairs = genPlan.pairs.length > 0;
-          const hasEstimated = genPlan.estimatedSteriles.length > 0;
-          const isSplit = hasExtractions && (hasPairs || hasEstimated);
-
-          if (!hasExtractions && !hasPairs && totalGenEstClones === 0) {
-            return (
-              <section
-                key={gen}
-                className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#13151a] px-4 py-3"
-              >
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
-                    Génération {gen}
-                  </span>
-                  <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                    · {genPlan.totalSterile} stérile{genPlan.totalSterile > 1 ? 's' : ''} · Aucun
-                    clonage
-                  </span>
-                </div>
-
-                {(genPlan.heldForNextCycle.length > 0 || genPlan.estimatedSteriles.length > 0) && (
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="text-xs text-zinc-400">En attente (ne pas cloner) :</span>
-                    {genPlan.heldForNextCycle.map((held, idx) => (
-                      <MountBadge
-                        key={`${held.nodeId}_${held.sex}_${idx}`}
-                        node={meta.byId[held.nodeId]}
-                        sex={held.sex}
-                        showGen={false}
-                        compact
-                      />
-                    ))}
-                    {genPlan.estimatedSteriles.map((est) => {
-                      const estNode = meta.byId[est.nodeId];
-                      return (
-                        <div
-                          key={est.nodeId}
-                          className="inline-flex flex-wrap items-center gap-1.5"
-                        >
-                          <MountBadge node={estNode} showGen={false} compact />
-                          <button
-                            type="button"
-                            onClick={() => confirmSterileSexSplit(sp, est.nodeId, 1)}
-                            title={`Confirmer ${estNode.name} comme mâle (♂)`}
-                            aria-label={`Confirmer ${estNode.name} mâle`}
-                            className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-sky-300 transition hover:border-sky-400/50 hover:bg-sky-500/15"
-                          >
-                            <SexIcon sex="M" className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => confirmSterileSexSplit(sp, est.nodeId, 0)}
-                            title={`Confirmer ${estNode.name} comme femelle (♀)`}
-                            aria-label={`Confirmer ${estNode.name} femelle`}
-                            className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-pink-300 transition hover:border-pink-400/50 hover:bg-pink-500/15"
-                          >
-                            <SexIcon sex="F" className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            );
-          }
-
-          return (
+        <div className="space-y-4">
+          {/* 1. ALL DESTRUCTIONS / EXTRACTIONS GROUPED TOGETHER */}
+          {totalToDestroy > 0 && (
             <section
-              key={gen}
-              data-tutorial={genIdx === 0 ? 'cloning-first-gen' : undefined}
-              className="rounded-xl border border-white/10 bg-[#13151a] overflow-hidden"
+              data-tutorial="cloning-first-gen-destroy"
+              className="rounded-xl border border-rose-400/30 bg-[#13151a] overflow-hidden"
             >
-              <div
-                data-tutorial={genIdx === 0 ? 'cloning-first-gen-header' : undefined}
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0c0d10] px-4 py-2.5"
-              >
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 bg-[#0c0d10] px-4 py-2.5">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
-                    Génération {gen}
-                  </span>
-                  {genPlan.totalSterile > 0 && (
-                    <span className="font-mono text-sm text-zinc-400 tabular-nums">
-                      {genPlan.totalSterile} stérile{genPlan.totalSterile > 1 ? 's' : ''}
+                  <h2 className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-zinc-100 tabular-nums">
+                    <span className="h-2 w-2 rounded-full bg-rose-400" aria-hidden="true" />
+                    <span>
+                      {cloningGenPlans.length > 0 ? '1. ' : ''}À détruire / extraire ({totalToDestroy})
+                    </span>
+                  </h2>
+                  {totalExpectedRes > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-semibold text-zinc-200 tabular-nums">
+                      <DofusAssetIcon
+                        src={`/assets/dofus/ressource-${sp}.png`}
+                        alt=""
+                        size={14}
+                        className="h-3.5 w-3.5"
+                      />
+                      <span>
+                        +{totalExpectedRes} {resourceName}
+                      </span>
                     </span>
                   )}
-                  {totalFertileDestroy > 0 && (
-                    <span className="font-mono text-sm text-sky-300/90 tabular-nums">
-                      {genPlan.totalSterile > 0 ? '· ' : ''}
-                      {totalFertileDestroy} non féconde{totalFertileDestroy > 1 ? 's' : ''} terminée
-                      {totalFertileDestroy > 1 ? 's' : ''}
-                    </span>
-                  )}
-                  {!hasExtractions && (
-                    <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                      · 0 à détruire
-                    </span>
-                  )}
-                  {!hasPairs && totalGenEstClones === 0 && (
-                    <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                      · 0 à cloner
+                  {totalSterileToDestroy > 0 && totalFertileToDestroy > 0 && (
+                    <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                      {totalSterileToDestroy} stérile{totalSterileToDestroy > 1 ? 's' : ''} ·{' '}
+                      {totalFertileToDestroy} non féconde{totalFertileToDestroy > 1 ? 's' : ''}
                     </span>
                   )}
                 </div>
 
-                {gen === 1 && hasExtractions && (
-                  <span className="text-xs text-zinc-400">
-                    G1 : pas de ressource à l’extraction (libérer ou vendre si à purger).
-                  </span>
-                )}
+                <ConfirmActionButton
+                  label={`Tout retirer (${totalToDestroy})`}
+                  confirmLabel={`Retirer ${totalToDestroy}`}
+                  title="Retirer toutes les montures à détruire / extraire de toutes les générations (annulable avec Ctrl+Z)"
+                  onConfirm={confirmAllExtractions}
+                  className="rounded-md border border-rose-400/35 bg-[#1a1d24] px-3 py-1 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/15"
+                />
               </div>
 
-              <div className={`grid gap-4 p-4 sm:p-5 ${isSplit ? 'lg:grid-cols-2' : ''}`}>
-                {/* TO DESTROY / EXTRACT FIRST */}
-                {hasExtractions && (
-                  <div
-                    data-tutorial={genIdx === 0 ? 'cloning-first-gen-destroy' : undefined}
-                    className="border border-white/10 border-t-2 border-t-rose-400/80 bg-[#13151a] p-3.5 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                      <h3 className="text-sm font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
-                        {hasPairs ? '1. ' : ''}À détruire / extraire ({totalGenDestroy})
-                      </h3>
-
-                      <ConfirmActionButton
-                        label={`Tout retirer (G${gen})`}
-                        confirmLabel={`Retirer ${totalGenDestroy} (G${gen})`}
-                        onConfirm={() => confirmAllExtractionsForGen(gen)}
-                        className="rounded-md border border-rose-400/35 bg-[#1a1d24] px-3 py-1 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/15"
-                      />
+              <div className="p-4 sm:p-5 space-y-4">
+                {allSterileExtractions.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-rose-300/90 tabular-nums">
+                        Filtre « Stérile » — à purger AVANT clonage ({totalSterileToDestroy})
+                      </p>
+                      {allFertileExtractions.length > 0 && (
+                        <ConfirmActionButton
+                          label={`Retirer stériles (${totalSterileToDestroy})`}
+                          confirmLabel={`Retirer ${totalSterileToDestroy}`}
+                          tone="danger"
+                          title="Retirer toutes les montures stériles à purger (annulable avec Ctrl+Z)"
+                          onConfirm={confirmAllSterileExtractions}
+                          className="rounded-md border border-rose-400/35 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/15"
+                        />
+                      )}
                     </div>
-
-                    {hasSterileExtractions && (
-                      <div className="space-y-2.5">
-                        {hasFertileExtractions && (
-                          <p className="text-xs font-semibold text-rose-300/90">
-                            Filtre « Stérile » — à purger AVANT clonage ({totalSterileDestroy})
-                          </p>
-                        )}
-                        <div className={isSplit ? 'space-y-2.5' : 'grid gap-2.5 lg:grid-cols-2'}>
-                          {genPlan.extractions.map((ext, extIdx) => (
-                            <ExtractionItemRow
-                              key={`sterile_${ext.nodeId}_${ext.sex}`}
-                              ext={ext}
-                              node={meta.byId[ext.nodeId]}
-                              resourceName={resourceName}
-                              onExtract={confirmExtractionItem}
-                              highlightBeginnerCue={isBeginnerStep3 && genIdx === 0 && extIdx === 0}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {hasFertileExtractions && (
-                      <div
-                        className={`space-y-2.5 ${
-                          hasSterileExtractions ? 'border-t border-white/10 pt-3' : ''
-                        }`}
-                      >
-                        <p className="text-xs font-semibold text-sky-300/90">
-                          Filtre « Non féconde » — à vendre / extraire, hors enclos (
-                          {totalFertileDestroy})
-                        </p>
-                        <div className={isSplit ? 'space-y-2.5' : 'grid gap-2.5 lg:grid-cols-2'}>
-                          {genPlan.fertileExtractions.map((ext, extIdx) => (
-                            <ExtractionItemRow
-                              key={`fertile_${ext.nodeId}_${ext.sex}`}
-                              ext={ext}
-                              node={meta.byId[ext.nodeId]}
-                              resourceName={resourceName}
-                              onExtract={confirmExtractionItem}
-                              highlightBeginnerCue={
-                                isBeginnerStep3 &&
-                                genIdx === 0 &&
-                                !hasSterileExtractions &&
-                                extIdx === 0
-                              }
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    <div className="grid gap-2.5 lg:grid-cols-2">
+                      {allSterileExtractions.map((ext, extIdx) => (
+                        <ExtractionItemRow
+                          key={`sterile_${ext.generation}_${ext.nodeId}_${ext.sex}`}
+                          ext={ext}
+                          node={meta.byId[ext.nodeId]}
+                          resourceName={resourceName}
+                          onExtract={confirmExtractionItem}
+                          highlightBeginnerCue={isBeginnerStep3 && extIdx === 0}
+                        />
+                      ))}
+                    </div>
                   </div>
                 )}
 
-                {/* TO CLONE & KEEP + ESTIMATED STERILES */}
-                {(hasPairs || hasEstimated || genPlan.heldForNextCycle.length > 0) && (
-                  <div className="space-y-3">
-                    {hasPairs && (
-                      <div
-                        data-tutorial={genIdx === 0 ? 'cloning-first-gen-pairs' : undefined}
-                        className="border border-white/10 border-t-2 border-t-emerald-400/80 bg-[#13151a] p-3.5 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                          <h3 className="text-sm font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
-                            {hasExtractions ? '2. ' : ''}Paires à cloner ({totalGenPairs})
-                          </h3>
-                          <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                            2 stériles → 1 non féconde
-                          </span>
-                        </div>
-
-                        <div className={isSplit ? 'space-y-2.5' : 'grid gap-2.5 lg:grid-cols-2'}>
-                          {(stabilizedPairsByGen[gen]?.orderedPairs ?? genPlan.pairs).map(
-                            (pair, pairIdx) => (
-                              <CloningPairRow
-                                key={pair.id}
-                                pair={pair}
-                                byId={meta.byId}
-                                onResolve={(p, chosen) => resolveCloningPair(p, chosen)}
-                                highlightBeginnerCue={
-                                  isBeginnerStep3 &&
-                                  genIdx === 0 &&
-                                  !hasExtractions &&
-                                  pairIdx === 0
-                                }
-                              />
-                            )
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {hasEstimated && (
-                      <div className="rounded-lg border border-white/10 bg-[#13151a] p-3.5 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                          <h3 className="text-sm font-bold text-zinc-200">
-                            Sexes estimés (import sans filtre ♂)
-                          </h3>
-                          <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                            {genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0)} stérile
-                            {genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0) > 1
-                              ? 's'
-                              : ''}
-                          </span>
-                        </div>
-
-                        <div className={isSplit ? 'space-y-2.5' : 'grid gap-2.5 lg:grid-cols-2'}>
-                          {genPlan.estimatedSteriles.map((item) => (
-                            <EstimatedSterileRow
-                              key={item.nodeId}
-                              item={item}
-                              node={meta.byId[item.nodeId]}
-                              onConfirmSplit={(males) =>
-                                confirmSterileSexSplit(sp, item.nodeId, males)
-                              }
-                              onCloneSameColor={(outcomeSex) =>
-                                cloneEstimatedSameColor(sp, item.nodeId, outcomeSex)
-                              }
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <HeldMountsLine
-                      held={genPlan.heldForNextCycle}
-                      byId={meta.byId}
-                      label="En attente (prochain cycle, ne pas cloner) :"
-                    />
+                {allFertileExtractions.length > 0 && (
+                  <div
+                    className={`space-y-2.5 ${
+                      allSterileExtractions.length > 0 ? 'border-t border-white/10 pt-4' : ''
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-sky-300/90 tabular-nums">
+                        Filtre « Non féconde » — à vendre / extraire, hors enclos (
+                        {totalFertileToDestroy})
+                      </p>
+                      {allSterileExtractions.length > 0 && (
+                        <ConfirmActionButton
+                          label={`Retirer non fécondes (${totalFertileToDestroy})`}
+                          confirmLabel={`Retirer ${totalFertileToDestroy}`}
+                          tone="neutral"
+                          title="Retirer toutes les montures non fécondes terminées (annulable avec Ctrl+Z)"
+                          onConfirm={confirmAllFertileExtractions}
+                          className="rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-zinc-800"
+                        />
+                      )}
+                    </div>
+                    <div className="grid gap-2.5 lg:grid-cols-2">
+                      {allFertileExtractions.map((ext, extIdx) => (
+                        <ExtractionItemRow
+                          key={`fertile_${ext.generation}_${ext.nodeId}_${ext.sex}`}
+                          ext={ext}
+                          node={meta.byId[ext.nodeId]}
+                          resourceName={resourceName}
+                          onExtract={confirmExtractionItem}
+                          highlightBeginnerCue={
+                            isBeginnerStep3 && allSterileExtractions.length === 0 && extIdx === 0
+                          }
+                        />
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
             </section>
-          );
-        })
+          )}
+
+          {/* 2. CLONING & HELD MOUNTS BY GENERATION */}
+          {totalToDestroy > 0 && cloningGenPlans.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <h2 className="text-sm font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
+                2. Paires à cloner{totalCloneOperations > 0 ? ` (${totalCloneOperations})` : ''}
+              </h2>
+              <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                2 stériles de même génération → 1 non féconde
+              </span>
+            </div>
+          )}
+
+          {cloningGenPlans.map((genPlan) => {
+            const gen = genPlan.generation;
+            const totalGenPairs = genPlan.pairs.reduce((s, p) => s + p.repeatCount, 0);
+            const totalGenEstClones = genPlan.estimatedSteriles.reduce(
+              (s, item) => s + Math.floor(item.total / 2),
+              0
+            );
+            const hasPairs = genPlan.pairs.length > 0;
+            const hasEstimated = genPlan.estimatedSteriles.length > 0;
+
+            if (!hasPairs && totalGenEstClones === 0) {
+              return (
+                <section
+                  key={gen}
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#13151a] px-4 py-3"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
+                      Génération {gen}
+                    </span>
+                    <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                      · Aucun clonage
+                    </span>
+                  </div>
+
+                  {(genPlan.heldForNextCycle.length > 0 || genPlan.estimatedSteriles.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="text-xs text-zinc-400">En attente (ne pas cloner) :</span>
+                      {genPlan.heldForNextCycle.map((held, idx) => (
+                        <MountBadge
+                          key={`${held.nodeId}_${held.sex}_${idx}`}
+                          node={meta.byId[held.nodeId]}
+                          sex={held.sex}
+                          showGen={false}
+                          compact
+                        />
+                      ))}
+                      {genPlan.estimatedSteriles.map((est) => {
+                        const estNode = meta.byId[est.nodeId];
+                        return (
+                          <div
+                            key={est.nodeId}
+                            className="inline-flex flex-wrap items-center gap-1.5"
+                          >
+                            <MountBadge node={estNode} showGen={false} compact />
+                            <button
+                              type="button"
+                              onClick={() => confirmSterileSexSplit(sp, est.nodeId, 1)}
+                              title={`Confirmer ${estNode.name} comme mâle (♂)`}
+                              aria-label={`Confirmer ${estNode.name} mâle`}
+                              className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-sky-300 transition hover:border-sky-400/50 hover:bg-sky-500/15"
+                            >
+                              <SexIcon sex="M" className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => confirmSterileSexSplit(sp, est.nodeId, 0)}
+                              title={`Confirmer ${estNode.name} comme femelle (♀)`}
+                              aria-label={`Confirmer ${estNode.name} femelle`}
+                              className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-pink-300 transition hover:border-pink-400/50 hover:bg-pink-500/15"
+                            >
+                              <SexIcon sex="F" className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            return (
+              <section
+                key={gen}
+                className="rounded-xl border border-emerald-400/25 bg-[#13151a] overflow-hidden"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0c0d10] px-4 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+                    <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
+                      Génération {gen}
+                    </span>
+                    {totalGenPairs > 0 && (
+                      <span className="font-mono text-sm text-zinc-300 tabular-nums">
+                        {totalGenPairs} paire{totalGenPairs > 1 ? 's' : ''} à cloner
+                      </span>
+                    )}
+                    {totalGenEstClones > 0 && (
+                      <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                        {totalGenPairs > 0 ? '· ' : ''}
+                        +{totalGenEstClones} à confirmer
+                      </span>
+                    )}
+                  </div>
+
+                  {totalToDestroy === 0 && gen === firstPairsGen && (
+                    <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                      2 stériles → 1 non féconde
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-4 sm:p-5 space-y-3">
+                  {hasPairs && (
+                    <div
+                      data-tutorial={gen === firstPairsGen ? 'cloning-first-gen-pairs' : undefined}
+                      className="grid gap-2.5 lg:grid-cols-2"
+                    >
+                      {(stabilizedPairsByGen[gen]?.orderedPairs ?? genPlan.pairs).map(
+                        (pair, pairIdx) => (
+                          <CloningPairRow
+                            key={pair.id}
+                            pair={pair}
+                            byId={meta.byId}
+                            onResolve={(p, chosen) => resolveCloningPair(p, chosen)}
+                            highlightBeginnerCue={
+                              isBeginnerStep3 &&
+                              totalToDestroy === 0 &&
+                              gen === firstPairsGen &&
+                              pairIdx === 0
+                            }
+                          />
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  {hasEstimated && (
+                    <div
+                      className={`space-y-3 ${
+                        hasPairs ? 'border-t border-white/10 pt-3' : ''
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-zinc-200">
+                          Sexes estimés (import sans filtre ♂)
+                        </h3>
+                        <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                          {genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0)} stérile
+                          {genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0) > 1
+                            ? 's'
+                            : ''}
+                        </span>
+                      </div>
+
+                      <div className="grid gap-2.5 lg:grid-cols-2">
+                        {genPlan.estimatedSteriles.map((item) => (
+                          <EstimatedSterileRow
+                            key={item.nodeId}
+                            item={item}
+                            node={meta.byId[item.nodeId]}
+                            onConfirmSplit={(males) =>
+                              confirmSterileSexSplit(sp, item.nodeId, males)
+                            }
+                            onCloneSameColor={(outcomeSex) =>
+                              cloneEstimatedSameColor(sp, item.nodeId, outcomeSex)
+                            }
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <HeldMountsLine
+                    held={genPlan.heldForNextCycle}
+                    byId={meta.byId}
+                    label="En attente (prochain cycle, ne pas cloner) :"
+                  />
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
     </div>
   );

@@ -1312,7 +1312,9 @@ export interface BreedingStoreValue {
   ) => void;
   confirmExtractionItem: (item: ExtractionItem) => void;
   confirmAllExtractionsForGen: (generation: number) => void;
+  confirmAllSterileExtractions: () => void;
   confirmAllFertileExtractions: () => void;
+  confirmAllExtractions: () => void;
   resolveCloningPair: (
     pair: CloningPairPlan,
     chosen: 'left' | 'right' | 'all_identical'
@@ -1589,6 +1591,15 @@ export const BreedingProvider: React.FC<{
   const ensureNode = (stock: SpeciesStock, nodeId: string): StockCounts =>
     ensureNodeInStock(stock, nodeId);
 
+  const applyExtractionsBatch = (label: string, items: ExtractionItem[]) => {
+    if (items.length === 0) return;
+    mutateWithUndo(label, (draft) => {
+      for (const item of items) {
+        applyExtractionItemToDraft(draft, sp, item);
+      }
+    });
+  };
+
   const value: BreedingStoreValue = {
     state,
     computedPlan,
@@ -1772,26 +1783,40 @@ export const BreedingProvider: React.FC<{
     confirmAllExtractionsForGen: (generation) => {
       const planForGen = cloningPlans.find((p) => p.generation === generation);
       if (!planForGen) return;
-      const allItems = [...planForGen.extractions, ...planForGen.fertileExtractions];
-      if (allItems.length === 0) return;
+      applyExtractionsBatch(`Purge montures inutiles G${generation}`, [
+        ...planForGen.extractions,
+        ...planForGen.fertileExtractions,
+      ]);
+    },
 
-      mutateWithUndo(`Purge montures inutiles G${generation}`, (draft) => {
-        for (const item of allItems) {
-          applyExtractionItemToDraft(draft, sp, item);
-        }
-      });
+    confirmAllSterileExtractions: () => {
+      const sterileItems = cloningPlans.flatMap((p) => p.extractions);
+      const total = sterileItems.reduce((s, e) => s + e.count, 0);
+      applyExtractionsBatch(
+        `Destruction ${total} stérile${total > 1 ? 's' : ''} inutile${total > 1 ? 's' : ''}`,
+        sterileItems
+      );
     },
 
     confirmAllFertileExtractions: () => {
       const fertileItems = cloningPlans.flatMap((p) => p.fertileExtractions);
-      if (fertileItems.length === 0) return;
       const total = fertileItems.reduce((s, e) => s + e.count, 0);
+      applyExtractionsBatch(
+        `Retrait ${total} non féconde${total > 1 ? 's' : ''} terminée${total > 1 ? 's' : ''}`,
+        fertileItems
+      );
+    },
 
-      mutateWithUndo(`Retrait ${total} non féconde${total > 1 ? 's' : ''} terminée${total > 1 ? 's' : ''}`, (draft) => {
-        for (const item of fertileItems) {
-          applyExtractionItemToDraft(draft, sp, item);
-        }
-      });
+    confirmAllExtractions: () => {
+      const allItems = cloningPlans.flatMap((p) => [
+        ...p.extractions,
+        ...p.fertileExtractions,
+      ]);
+      const total = allItems.reduce((s, e) => s + e.count, 0);
+      applyExtractionsBatch(
+        `Purge ${total} monture${total > 1 ? 's' : ''} inutile${total > 1 ? 's' : ''}`,
+        allItems
+      );
     },
 
     resolveCloningPair: (pair, chosen) => {

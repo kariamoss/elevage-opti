@@ -127,7 +127,7 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
     title: '4. Cloner — À détruire / extraire (rouge)',
     body: 'Une fois accouplées, tes montures deviennent stériles. Retire d’abord celles en rouge qui ne servent plus à aucun croisement pour récupérer leurs ressources.',
     targetSelector: '[data-tutorial="cloning-first-gen-destroy"]',
-    mobileTargetSelector: '[data-tutorial="cloning-first-gen-header"], [data-tutorial="cloning-first-gen-destroy"]',
+    mobileTargetSelector: '[data-tutorial="cloning-first-gen-destroy"]',
     requiredWorkspace: 'elevage',
     requiredTab: 'cloning',
   },
