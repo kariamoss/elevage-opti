@@ -6,6 +6,8 @@ import {
   MatingLine,
   MountNode,
   RestingMountInfo,
+  RestingPartnerDiagnostic,
+  RestingUnblockAction,
   Sex,
   SpeciesAchievements,
   SpeciesId,
@@ -308,40 +310,6 @@ export function buildMatingPlan(
       return b.plannedCount - a.plannedCount;
     });
 
-  // Compute Resting Mounts (leftover fecond mounts that did not mate this wave)
-  const restingMounts: RestingMountInfo[] = [];
-  for (const node of meta.nodes) {
-    const leftM = remM[node.id] ?? 0;
-    const leftF = remF[node.id] ?? 0;
-    const dInfo = demand.byNode[node.id];
-
-    const buildReason = (sex: Sex): string => {
-      if (node.generation === 10 || (dInfo?.downstreamGrossNeed ?? 0) === 0) {
-        return 'Branche terminée (aucun croisement supérieur restant à débloquer).';
-      }
-      return sex === 'M'
-        ? 'Aucune femelle féconde compatible disponible ce tour.'
-        : 'Aucun mâle fécond compatible disponible ce tour.';
-    };
-
-    if (leftM > 0) {
-      restingMounts.push({
-        nodeId: node.id,
-        sex: 'M',
-        count: leftM,
-        reason: buildReason('M'),
-      });
-    }
-    if (leftF > 0) {
-      restingMounts.push({
-        nodeId: node.id,
-        sex: 'F',
-        count: leftF,
-        reason: buildReason('F'),
-      });
-    }
-  }
-
   const captureSuggestions = buildCaptureSuggestions({
     species,
     stock,
@@ -350,6 +318,44 @@ export function buildMatingPlan(
     remF,
     approxRate,
   });
+
+  // Compute Resting Mounts (leftover fecond mounts that did not mate this wave)
+  const restingMounts: RestingMountInfo[] = [];
+  for (const node of meta.nodes) {
+    const leftM = remM[node.id] ?? 0;
+    const leftF = remF[node.id] ?? 0;
+
+    if (leftM > 0) {
+      restingMounts.push(
+        buildRestingMountInfo({
+          species,
+          node,
+          sex: 'M',
+          count: leftM,
+          stock,
+          demand,
+          remM,
+          remF,
+          captureSuggestions,
+        })
+      );
+    }
+    if (leftF > 0) {
+      restingMounts.push(
+        buildRestingMountInfo({
+          species,
+          node,
+          sex: 'F',
+          count: leftF,
+          stock,
+          demand,
+          remM,
+          remF,
+          captureSuggestions,
+        })
+      );
+    }
+  }
 
   return {
     demand,
@@ -558,11 +564,297 @@ interface WaitingSource {
   weight: number;
 }
 
+interface Pipeline2aWaitingBlock {
+  partnerNode: MountNode;
+  partnerSex: Sex;
+  waitingCount: number;
+  missingG2Sex: Sex;
+}
+
 interface Pipeline2aSource {
   g2Node: MountNode;
   g3ChildNode: MountNode | undefined;
   shortfall: number;
   score: number;
+  waitingBlock?: Pipeline2aWaitingBlock;
+}
+
+function formatFecondCount(count: number): string {
+  return `${count} ${count > 1 ? 'féconds' : 'fécond'}`;
+}
+
+function formatSterileCount(count: number): string {
+  return `${count} ${count > 1 ? 'stériles' : 'stérile'}`;
+}
+
+function resolveRestingUnblockAction(
+  species: SpeciesId,
+  partnerNode: MountNode,
+  fertileCount: number,
+  sterileCount: number,
+  oppSterileCount: number,
+  stock: SpeciesStock,
+  demand: DemandAnalysis,
+  captureSuggestions: CaptureSuggestion[]
+): RestingUnblockAction {
+  if (fertileCount > 0) return 'enclosure';
+  if (sterileCount >= 2 || (sterileCount === 1 && oppSterileCount >= 1)) {
+    return 'cloning';
+  }
+  if (partnerNode.generation === 1) return 'captures';
+
+  const meta = SPECIES_REGISTRY[species];
+  const recipe =
+    demand.byNode[partnerNode.id]?.chosenRecipe ?? partnerNode.recipes[0];
+
+  if (partnerNode.generation === 2) {
+    if (recipe) {
+      const hasCaptureForRecipe = recipe.some((pId) =>
+        captureSuggestions.some(
+          (cap) =>
+            cap.nodeId === pId &&
+            (cap.urgency === 'immediate' || cap.urgency === 'pipeline')
+        )
+      );
+      if (hasCaptureForRecipe) return 'captures';
+
+      const hasParentFertile = recipe.some((pId) => {
+        const sc = getStockForNode(stock, pId);
+        return sc.fertile.M + sc.fertile.F > 0;
+      });
+      if (hasParentFertile) return 'enclosure';
+
+      const hasParentSterilePair = recipe.some((pId) => {
+        const sc = getStockForNode(stock, pId);
+        return sc.sterile.M + sc.sterile.F >= 2;
+      });
+      if (hasParentSterilePair) return 'cloning';
+    }
+    return 'captures';
+  }
+
+  if (recipe) {
+    const hasParentFertile = recipe.some((pId) => {
+      const sc = getStockForNode(stock, pId);
+      return sc.fertile.M + sc.fertile.F > 0;
+    });
+    if (hasParentFertile) return 'enclosure';
+
+    const hasParentSterilePair = recipe.some((pId) => {
+      const sc = getStockForNode(stock, pId);
+      return sc.sterile.M + sc.sterile.F >= 2;
+    });
+    if (hasParentSterilePair) return 'cloning';
+  }
+
+  // Fallback: check any direct recipe parent in stock if chosenRecipe was empty
+  for (const r of partnerNode.recipes) {
+    for (const pId of r) {
+      if (!meta.byId[pId]) continue;
+      const sc = getStockForNode(stock, pId);
+      if (sc.fertile.M + sc.fertile.F > 0) return 'enclosure';
+      if (sc.sterile.M + sc.sterile.F >= 2) return 'cloning';
+    }
+  }
+  return 'none';
+}
+
+function buildRestingMountInfo(params: {
+  species: SpeciesId;
+  node: MountNode;
+  sex: Sex;
+  count: number;
+  stock: SpeciesStock;
+  demand: DemandAnalysis;
+  remM: Record<string, number>;
+  remF: Record<string, number>;
+  captureSuggestions: CaptureSuggestion[];
+}): RestingMountInfo {
+  const {
+    species,
+    node,
+    sex,
+    count,
+    stock,
+    demand,
+    remM,
+    remF,
+    captureSuggestions,
+  } = params;
+  const meta = SPECIES_REGISTRY[species];
+  const dInfo = demand.byNode[node.id];
+
+  if (node.generation === 10 || (dInfo?.downstreamGrossNeed ?? 0) === 0) {
+    return {
+      nodeId: node.id,
+      sex,
+      count,
+      reason: 'Branche terminée (aucun croisement supérieur restant à débloquer).',
+    };
+  }
+
+  const neededSex: Sex = sex === 'M' ? 'F' : 'M';
+
+  interface PartnerCandidate {
+    partnerNode: MountNode;
+    primaryTargetId?: string;
+    priorityScore: number;
+    freeFecond: number;
+    engagedFecond: number;
+    fertileCount: number;
+    sterileCount: number;
+    oppSterileCount: number;
+    isReachableTier1: boolean;
+  }
+
+  const candidates: PartnerCandidate[] = [];
+  for (const [pairKey, info] of Object.entries(demand.activePairPriorities)) {
+    const [p1, p2] = pairKey.split('|');
+    const partnerId = p1 === node.id ? p2 : p2 === node.id ? p1 : null;
+    if (!partnerId) continue;
+    const partnerNode = meta.byId[partnerId];
+    if (!partnerNode) continue;
+
+    const partnerSc = getStockForNode(stock, partnerId);
+    const freeFecond =
+      neededSex === 'M' ? remM[partnerId] ?? 0 : remF[partnerId] ?? 0;
+    const engagedFecond = Math.max(0, partnerSc.fecond[neededSex] - freeFecond);
+    const fertileCount = partnerSc.fertile[neededSex];
+    const sterileCount = partnerSc.sterile[neededSex];
+    const oppSterileCount = partnerSc.sterile[sex];
+    const partnerTotalStock =
+      partnerSc.fecond.M +
+      partnerSc.fecond.F +
+      partnerSc.fertile.M +
+      partnerSc.fertile.F +
+      partnerSc.sterile.M +
+      partnerSc.sterile.F;
+    const isReachableTier1 =
+      partnerNode.generation <= node.generation ||
+      partnerTotalStock > 0 ||
+      partnerNode.generation === 1;
+
+    candidates.push({
+      partnerNode,
+      primaryTargetId: pickPrimaryTargetId(info.targetIds, demand),
+      priorityScore: info.priorityScore,
+      freeFecond,
+      engagedFecond,
+      fertileCount,
+      sterileCount,
+      oppSterileCount,
+      isReachableTier1,
+    });
+  }
+
+  const tier1 = candidates.filter((c) => c.isReachableTier1);
+  const useTier1 = tier1.length > 0;
+  const pool = useTier1 ? tier1 : candidates;
+
+  if (pool.length === 0) {
+    return {
+      nodeId: node.id,
+      sex,
+      count,
+      reason:
+        sex === 'M'
+          ? 'Aucune femelle féconde compatible disponible ce tour.'
+          : 'Aucun mâle fécond compatible disponible ce tour.',
+    };
+  }
+
+  const missingPool = pool.filter((c) => c.freeFecond === 0);
+  if (missingPool.length === 0) {
+    return {
+      nodeId: node.id,
+      sex,
+      count,
+      reason:
+        'Quota d’essais déjà atteint ce tour pour ses croisements prioritaires.',
+    };
+  }
+
+  missingPool.sort((a, b) => {
+    if (!useTier1 && a.partnerNode.generation !== b.partnerNode.generation) {
+      return a.partnerNode.generation - b.partnerNode.generation;
+    }
+    const hasPipelineA =
+      a.fertileCount > 0 ||
+      a.sterileCount >= 2 ||
+      (a.sterileCount === 1 && a.oppSterileCount >= 1);
+    const hasPipelineB =
+      b.fertileCount > 0 ||
+      b.sterileCount >= 2 ||
+      (b.sterileCount === 1 && b.oppSterileCount >= 1);
+    const scoreA = a.priorityScore + (useTier1 && hasPipelineA ? 120 : 0);
+    const scoreB = b.priorityScore + (useTier1 && hasPipelineB ? 120 : 0);
+    if (scoreB !== scoreA) {
+      return scoreB - scoreA;
+    }
+    const pipeA = a.fertileCount + a.sterileCount;
+    const pipeB = b.fertileCount + b.sterileCount;
+    if (pipeB !== pipeA) return pipeB - pipeA;
+    if (a.partnerNode.generation !== b.partnerNode.generation) {
+      return a.partnerNode.generation - b.partnerNode.generation;
+    }
+    return a.partnerNode.name.localeCompare(b.partnerNode.name, 'fr');
+  });
+
+  const top = missingPool[0];
+  const unblockAction = resolveRestingUnblockAction(
+    species,
+    top.partnerNode,
+    top.fertileCount,
+    top.sterileCount,
+    top.oppSterileCount,
+    stock,
+    demand,
+    captureSuggestions
+  );
+
+  const partnerTitle = `G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(neededSex)}`;
+  let reason: string;
+  if (
+    top.partnerNode.generation === 1 &&
+    top.freeFecond === 0 &&
+    top.engagedFecond === 0 &&
+    top.fertileCount === 0 &&
+    top.sterileCount === 0
+  ) {
+    reason = `Attend ${partnerTitle} → à capturer`;
+  } else if (
+    top.partnerNode.generation === 1 &&
+    top.freeFecond === 0 &&
+    top.engagedFecond === 0 &&
+    top.fertileCount === 0 &&
+    top.sterileCount === 1 &&
+    top.oppSterileCount === 0
+  ) {
+    reason = `Attend ${partnerTitle} — 0 fécond · 0 en enclos · 1 stérile → à capturer`;
+  } else if (top.engagedFecond > 0 && top.freeFecond === 0) {
+    reason = `Attend ${partnerTitle} — 0 fécond libre (${top.engagedFecond} engagé${top.engagedFecond > 1 ? 's' : ''}) · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
+  } else {
+    reason = `Attend ${partnerTitle} — ${formatFecondCount(top.freeFecond)} · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
+  }
+
+  const diagnostic: RestingPartnerDiagnostic = {
+    partnerNodeId: top.partnerNode.id,
+    partnerSex: neededSex,
+    targetNodeId: top.primaryTargetId,
+    fecondCount: top.freeFecond,
+    engagedFecondCount: top.engagedFecond,
+    fertileCount: top.fertileCount,
+    sterileCount: top.sterileCount,
+    unblockAction,
+  };
+
+  return {
+    nodeId: node.id,
+    sex,
+    count,
+    reason,
+    diagnostic,
+  };
 }
 
 interface Pipeline2bSource {
@@ -685,7 +977,7 @@ function buildCaptureSuggestions({
 
       sources.sort((a, b) => b.weight - a.weight || b.count - a.count);
       const rawTotal = sources.reduce((acc, s) => acc + s.count, 0);
-      const inPipeline = sc.fertile[sex] + Math.floor(sc.sterile[sex] / 2);
+      const inPipeline = sc.fertile[sex];
       immediateNeed[g1.id][sex] = Math.max(0, rawTotal - inPipeline);
 
       // Consume inPipeline from highest-priority sources first and deduct engaged mounts from availableProjected
@@ -723,6 +1015,17 @@ function buildCaptureSuggestions({
     bestG3ChildIsGoal: boolean;
     recipe: [string, string];
     pairScore: number;
+    quantitativeDeficit: number;
+    waitingBlock?: Pipeline2aWaitingBlock;
+  }
+
+  interface WaitingBlockCandidate {
+    partnerNode: MountNode;
+    partnerSex: Sex;
+    waitingCount: number;
+    missingG2Sex: Sex;
+    g3TargetNode: MountNode | undefined;
+    pairPriority: number;
   }
 
   const g2Entries: G2PipelineEntry[] = [];
@@ -730,7 +1033,12 @@ function buildCaptureSuggestions({
   for (const g2 of meta.nodes) {
     if (g2.generation !== 2) continue;
     const g2Demand = demand.byNode[g2.id];
-    if (!g2Demand || g2Demand.netBirthsToProduce <= 0) continue;
+    if (
+      !g2Demand ||
+      (g2Demand.netBirthsToProduce <= 0 && g2Demand.downstreamGrossNeed <= 0)
+    ) {
+      continue;
+    }
 
     const g2ProjM = getProjected(g2.id, 'M');
     const g2ProjF = getProjected(g2.id, 'F');
@@ -738,6 +1046,9 @@ function buildCaptureSuggestions({
 
     let bestG3Child: MountNode | undefined;
     let isSexImbalancedForG3 = false;
+    let waitingPartnersNeedM = 0;
+    let waitingPartnersNeedF = 0;
+    const waitingCandidates: WaitingBlockCandidate[] = [];
 
     for (const [pairKey, info] of Object.entries(demand.activePairPriorities)) {
       const [p1, p2] = pairKey.split('|');
@@ -760,6 +1071,64 @@ function buildCaptureSuggestions({
         isSexImbalancedForG3 = true;
         bestG3Child = meta.byId[g3TargetId];
       }
+
+      const partnerNode = meta.byId[partnerId];
+      if (!partnerNode) continue;
+      const partnerWaitM = getRem(partnerId, 'M');
+      const partnerWaitF = getRem(partnerId, 'F');
+      waitingPartnersNeedM += partnerWaitF;
+      waitingPartnersNeedF += partnerWaitM;
+
+      if (partnerWaitF > 0) {
+        waitingCandidates.push({
+          partnerNode,
+          partnerSex: 'F',
+          waitingCount: partnerWaitF,
+          missingG2Sex: 'M',
+          g3TargetNode: meta.byId[g3TargetId],
+          pairPriority: info.priorityScore,
+        });
+      }
+      if (partnerWaitM > 0) {
+        waitingCandidates.push({
+          partnerNode,
+          partnerSex: 'M',
+          waitingCount: partnerWaitM,
+          missingG2Sex: 'F',
+          g3TargetNode: meta.byId[g3TargetId],
+          pairPriority: info.priorityScore,
+        });
+      }
+    }
+
+    const deficitM = Math.max(0, waitingPartnersNeedM - g2ProjM);
+    const deficitF = Math.max(0, waitingPartnersNeedF - g2ProjF);
+    const quantitativeDeficit = deficitM + deficitF;
+
+    const matchingWait = waitingCandidates
+      .filter(
+        (c) =>
+          (c.missingG2Sex === 'M' && deficitM > 0) ||
+          (c.missingG2Sex === 'F' && deficitF > 0)
+      )
+      .sort(
+        (a, b) =>
+          b.waitingCount - a.waitingCount ||
+          b.pairPriority - a.pairPriority ||
+          a.partnerNode.name.localeCompare(b.partnerNode.name, 'fr')
+      );
+
+    const topWait = matchingWait[0];
+    const waitingBlock: Pipeline2aWaitingBlock | undefined = topWait
+      ? {
+          partnerNode: topWait.partnerNode,
+          partnerSex: topWait.partnerSex,
+          waitingCount: topWait.waitingCount,
+          missingG2Sex: topWait.missingG2Sex,
+        }
+      : undefined;
+    if (topWait?.g3TargetNode) {
+      bestG3Child = topWait.g3TargetNode;
     }
 
     if (!bestG3Child) {
@@ -777,7 +1146,12 @@ function buildCaptureSuggestions({
       }
     }
 
-    if (!isTotalShortage && !isSexImbalancedForG3) continue;
+    if (!isTotalShortage && !isSexImbalancedForG3 && quantitativeDeficit <= 0) {
+      continue;
+    }
+    if (g2Demand.netBirthsToProduce <= 0 && quantitativeDeficit <= 0) {
+      continue;
+    }
 
     const recipe = g2Demand.chosenRecipe ?? g2.recipes[0];
     if (!recipe) continue;
@@ -795,7 +1169,8 @@ function buildCaptureSuggestions({
     const pairScore =
       (bestG3Child ? 950 : 700) +
       (g2Demand.isGoalBirth ? 150 : 0) +
-      g2Demand.unlockedTargets.length * 20;
+      g2Demand.unlockedTargets.length * 20 +
+      Math.min(300, quantitativeDeficit * 35);
 
     g2Entries.push({
       g2,
@@ -804,6 +1179,8 @@ function buildCaptureSuggestions({
       bestG3ChildIsGoal,
       recipe,
       pairScore,
+      quantitativeDeficit,
+      waitingBlock,
     });
   }
 
@@ -812,7 +1189,16 @@ function buildCaptureSuggestions({
   );
 
   for (const entry of g2Entries) {
-    const { g2, g2Demand, bestG3Child, bestG3ChildIsGoal, recipe, pairScore } = entry;
+    const {
+      g2,
+      g2Demand,
+      bestG3Child,
+      bestG3ChildIsGoal,
+      recipe,
+      pairScore,
+      quantitativeDeficit,
+      waitingBlock,
+    } = entry;
     const [g1A, g1B] = recipe;
 
     const availAM = availableProjected[g1A].M;
@@ -826,8 +1212,11 @@ function buildCaptureSuggestions({
 
     const pairKey = [g1A, g1B].sort().join('|');
     const neededAttempts = Math.ceil(g2Demand.netBirthsToProduce / approxRate);
+    const deficitAttempts =
+      quantitativeDeficit > 0 ? Math.ceil(quantitativeDeficit / approxRate) : 0;
+    const effectiveNeededAttempts = Math.max(neededAttempts, deficitAttempts);
     const l1Engaged = l1EngagedPairs[pairKey] ?? 0;
-    const remainingAttempts = Math.max(0, neededAttempts - l1Engaged);
+    const remainingAttempts = Math.max(0, effectiveNeededAttempts - l1Engaged);
 
     // Deduct capacity consumed by this G2 from availableProjected
     let toConsume = Math.min(remainingAttempts, capacity);
@@ -839,8 +1228,12 @@ function buildCaptureSuggestions({
     availableProjected[g1A].F = Math.max(0, availableProjected[g1A].F - consumeDir2);
     availableProjected[g1B].M = Math.max(0, availableProjected[g1B].M - consumeDir2);
 
-    const cycleTargetCap = g2Demand.isGoalBirth || bestG3ChildIsGoal ? 4 : 3;
-    const cycleTarget = Math.min(cycleTargetCap, neededAttempts);
+    const baseCap = g2Demand.isGoalBirth || bestG3ChildIsGoal ? 4 : 3;
+    const cycleTargetCap =
+      quantitativeDeficit > 0
+        ? Math.min(6, Math.max(baseCap, deficitAttempts))
+        : baseCap;
+    const cycleTarget = Math.min(cycleTargetCap, effectiveNeededAttempts);
     let remaining = Math.max(0, cycleTarget - l1Engaged - capacity);
     if (remaining <= 0) continue;
 
@@ -886,6 +1279,7 @@ function buildCaptureSuggestions({
         g3ChildNode: bestG3Child,
         shortfall: take,
         score: pairScore,
+        waitingBlock,
       });
       remaining -= take;
     }
@@ -909,6 +1303,7 @@ function buildCaptureSuggestions({
           g3ChildNode: bestG3Child,
           shortfall: alloc.count,
           score: pairScore,
+          waitingBlock,
         });
       }
     }
@@ -1043,7 +1438,13 @@ function buildCaptureSuggestions({
         if (s2a.length > 0 && (s2b.length === 0 || s2a[0].score >= s2b[0].score)) {
           const top2a = s2a[0];
           priorityScore = top2a.score + immediateCount * 30;
-          if (top2a.g3ChildNode) {
+          if (top2a.waitingBlock) {
+            const wb = top2a.waitingBlock;
+            impactLabel = top2a.g3ChildNode
+              ? `Relais G2 ${top2a.g2Node.name} → G3`
+              : `Relais G2 ${top2a.g2Node.name}`;
+            reason = `Débloque ${wb.waitingCount} G${wb.partnerNode.generation} ${wb.partnerNode.name} ${sexSymbol(wb.partnerSex)} — manque G2 ${top2a.g2Node.name} ${sexSymbol(wb.missingG2Sex)}`;
+          } else if (top2a.g3ChildNode) {
             const g3Node = top2a.g3ChildNode;
             const isG3Goal = demand.byNode[g3Node.id]?.isGoalBirth ?? false;
             impactLabel = `Relais G2 ${top2a.g2Node.name} → G3`;

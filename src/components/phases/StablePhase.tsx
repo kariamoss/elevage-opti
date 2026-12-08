@@ -961,7 +961,15 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                         <p className="font-mono text-xs text-zinc-400 tabular-nums">
                           ~{cap.recommendedCount} à terme · {cap.proportionPercent}%
                         </p>
-                        <p className="text-xs text-zinc-400">{cap.reason}</p>
+                        <p
+                          className={`text-xs leading-snug tabular-nums ${
+                            cap.urgency === 'immediate' || cap.urgency === 'pipeline'
+                              ? 'text-zinc-300'
+                              : 'text-zinc-400'
+                          }`}
+                        >
+                          {cap.reason}
+                        </p>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">

@@ -46,6 +46,14 @@ export function getEffectiveOwned(sc: StockCounts): number {
   return getActiveTotal(sc) + Math.floor((sc.sterile.M + sc.sterile.F) / 2);
 }
 
+export function computeStockScarcityAdjustment(owned: number): number {
+  if (owned <= 0) return 180;
+  if (owned === 1) return 100;
+  if (owned === 2) return 40;
+  if (owned === 3) return 0;
+  return -Math.min(360, (owned - 3) * 45);
+}
+
 /**
  * Returns direct G+1 children of `parentId` that currently need to be bred
  * (`netBirthsToProduce > 0`), preferring children whose chosen recipe uses `parentId`
@@ -216,16 +224,18 @@ export function analyzeSpeciesDemand(
 
           // Register all recipes of a needed node as valid mating pair candidates
           // (with highest priority on the chosen recipe, and slightly lower on alternate recipes if player happens to hold them!)
-          const scarcityBonus = owned === 0 ? 180 : owned === 1 ? 90 : 0;
+          const scarcityBonus = computeStockScarcityAdjustment(owned);
           scored.forEach((entry, idx) => {
             const [rA, rB] = entry.recipe;
             const pairKey = [rA, rB].sort().join('|');
-            const basePrio =
+            const basePrio = Math.max(
+              10,
               (isGoal ? 1000 : 400) +
-              gen * 40 +
-              myTargets.size * 15 +
-              scarcityBonus -
-              idx * 35;
+                gen * 40 +
+                myTargets.size * 15 +
+                scarcityBonus -
+                idx * 35
+            );
 
             const existing = activePairPriorities[pairKey];
             if (!existing) {

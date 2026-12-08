@@ -177,6 +177,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
   if (pair.kind === 'same_color') {
     const maleSide: 'left' | 'right' = pair.left.sex === 'M' ? 'left' : 'right';
     const femaleSide: 'left' | 'right' = pair.left.sex === 'F' ? 'left' : 'right';
+    const priorityLabel = formatNeutralPriorityLabel(pair.priorityHint);
 
     return (
       <div
@@ -196,6 +197,11 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           <span className="shrink-0 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-300 tabular-nums">
             50/50
           </span>
+          {priorityLabel && (
+            <span className="shrink-0 text-xs text-zinc-400 tabular-nums">
+              {priorityLabel}
+            </span>
+          )}
         </div>
 
         <div
@@ -230,6 +236,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
   }
 
   const badgeLabel = pair.kind === 'salvage_50_50' ? 'Sauvetage 50/50' : '50/50';
+  const priorityLabel = formatNeutralPriorityLabel(pair.priorityHint);
 
   return (
     <div
@@ -245,6 +252,11 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
         <span className="text-sm text-zinc-400">
           Cloner les 2 · Cliquer l’obtenue
         </span>
+        {priorityLabel && (
+          <span className="shrink-0 text-xs text-zinc-400 tabular-nums">
+            {priorityLabel}
+          </span>
+        )}
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">

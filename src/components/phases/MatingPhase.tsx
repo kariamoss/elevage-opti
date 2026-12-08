@@ -13,7 +13,13 @@ import { SPECIES_REGISTRY } from '../../data';
 import { getDirectDependentChildren } from '../../engine/demandSolver';
 import { getPossibleFailureOutcomes } from '../../engine/matingOutcomes';
 import { useBreedingStore, CelebrationAnchor } from '../../store/useBreedingStore';
-import { MatingLine, MountNode, Sex } from '../../types/breeding';
+import {
+  MatingLine,
+  MountNode,
+  RestingMountInfo,
+  RestingUnblockAction,
+  Sex,
+} from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { SexIcon } from '../common/SexIcon';
@@ -76,6 +82,9 @@ export const MatingPhase: React.FC = () => {
   >([]);
   const [selectedKeyboardLineId, setSelectedKeyboardLineId] = useState<string | null>(null);
   const [completedOpen, setCompletedOpen] = useState(false);
+  const [restingOpen, setRestingOpen] = useState(
+    () => activeMatingLines.length === 0
+  );
   const [highlightedLineIds, setHighlightedLineIds] = useState<Set<string>>(() => new Set());
   const prevPlannedReadyOrderRef = useRef<string[]>([]);
   const prevSpeciesRef = useRef(sp);
@@ -221,6 +230,36 @@ export const MatingPhase: React.FC = () => {
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [lastReoptimizeEvent, sp]);
+
+  useEffect(() => {
+    if (activeMatingLines.length === 0) {
+      setRestingOpen(true);
+    }
+  }, [activeMatingLines.length]);
+
+  const restingSummary = useMemo(() => {
+    const order: RestingUnblockAction[] = ['enclosure', 'cloning', 'captures', 'none'];
+    const byAction: Record<RestingUnblockAction, RestingMountInfo[]> = {
+      enclosure: [],
+      cloning: [],
+      captures: [],
+      none: [],
+    };
+    let total = 0;
+    for (const r of computedPlan.restingMounts) {
+      const action: RestingUnblockAction = r.diagnostic?.unblockAction ?? 'none';
+      byAction[action].push(r);
+      total += r.count;
+    }
+    const groups = order
+      .map((action) => ({
+        action,
+        items: byAction[action],
+        count: byAction[action].reduce((sum, item) => sum + item.count, 0),
+      }))
+      .filter((g) => g.items.length > 0);
+    return { total, groups };
+  }, [computedPlan.restingMounts]);
 
   // Move keyboard selection & pinned failure drawer cleanly to the next line when current line finishes or reoptimizes
   useLayoutEffect(() => {
@@ -1237,28 +1276,108 @@ export const MatingPhase: React.FC = () => {
 
       {/* Resting Fecond Mounts */}
       {computedPlan.restingMounts.length > 0 && (
-        <details className="rounded-xl border border-white/10 bg-[#13151a] p-4">
-          <summary className="cursor-pointer text-sm font-semibold text-zinc-300 tabular-nums">
-            Montures fécondes au repos ce tour (
-            {computedPlan.restingMounts.reduce((a, r) => a + r.count, 0)} sans partenaire immédiat)
+        <details
+          open={restingOpen}
+          onToggle={(e) => setRestingOpen(e.currentTarget.open)}
+          className="rounded-xl border border-white/10 bg-[#13151a] p-4"
+        >
+          <summary className="cursor-pointer text-sm font-semibold text-zinc-300 tabular-nums select-none hover:text-zinc-100">
+            <span>
+              Montures fécondes au repos ce tour ({restingSummary.total} sans partenaire immédiat)
+            </span>
+            {restingSummary.groups.some((g) => g.action !== 'none') && (
+              <span className="ml-1.5 font-mono text-xs font-normal text-zinc-400">
+                {restingSummary.groups
+                  .filter((g) => g.action !== 'none')
+                  .map((g) => {
+                    const label =
+                      g.action === 'enclosure'
+                        ? '2 Enclos'
+                        : g.action === 'cloning'
+                        ? '4 Cloner'
+                        : 'Captures G1';
+                    return `· ${g.count} → ${label}`;
+                  })
+                  .join(' ')}
+              </span>
+            )}
           </summary>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {computedPlan.restingMounts.map((r, i) => {
-              const node = meta.byId[r.nodeId];
+
+          <div className="mt-3 space-y-3.5">
+            {restingSummary.groups.map((group) => {
+              const groupMeta =
+                group.action === 'enclosure'
+                  ? {
+                      title: 'Débloquer via 2 Enclos',
+                      actionLabel: '2 Enclos',
+                      onAction: () => setActiveTab('enclosure'),
+                    }
+                  : group.action === 'cloning'
+                  ? {
+                      title: 'Débloquer via 4 Cloner',
+                      actionLabel: '4 Cloner',
+                      onAction: () => setActiveTab('cloning'),
+                    }
+                  : group.action === 'captures'
+                  ? {
+                      title: 'Débloquer via Captures G1',
+                      actionLabel: 'Captures G1',
+                      onAction: () => openStableCaptures(),
+                    }
+                  : {
+                      title: 'Branches terminées / quota atteint',
+                      actionLabel: null,
+                      onAction: null,
+                    };
+
               return (
-                <div
-                  key={`${r.nodeId}_${r.sex}_${i}`}
-                  className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-3 py-2.5 text-sm"
-                >
-                  <div className="min-w-0">
-                    <MountBadge node={node} sex={r.sex} compact />
-                    <p className="mt-1 truncate text-xs text-zinc-400" title={r.reason}>
-                      {r.reason}
-                    </p>
+                <div key={group.action} className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-3 py-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-300 tabular-nums">
+                      <span>{groupMeta.title}</span>
+                      <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-zinc-200">
+                        {group.count}
+                      </span>
+                    </div>
+                    {groupMeta.actionLabel && groupMeta.onAction && (
+                      <button
+                        type="button"
+                        onClick={groupMeta.onAction}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-zinc-100"
+                      >
+                        <span>{groupMeta.actionLabel}</span>
+                        <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
+                      </button>
+                    )}
                   </div>
-                  <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-200 tabular-nums">
-                    ×{r.count}
-                  </span>
+
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {group.items.map((r, i) => {
+                      const node = meta.byId[r.nodeId];
+                      return (
+                        <div
+                          key={`${r.nodeId}_${r.sex}_${i}`}
+                          className="flex items-start justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-3 py-2.5 text-sm"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <MountBadge node={node} sex={r.sex} compact />
+                            <p
+                              className={`mt-1.5 text-xs leading-snug tabular-nums ${
+                                group.action === 'none'
+                                  ? 'text-zinc-400'
+                                  : 'text-zinc-300'
+                              }`}
+                            >
+                              {r.reason}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-200 tabular-nums">
+                            ×{r.count}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })}

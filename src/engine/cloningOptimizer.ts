@@ -51,30 +51,83 @@ export function buildCloningPlan(
   const meta = SPECIES_REGISTRY[species];
   const plans: GenerationCloningPlan[] = [];
 
+  const getPartnerActiveCount = (nodeId: string, partnerSex: Sex): number => {
+    let total = 0;
+    const seen = new Set<string>();
+    for (const pairKey of Object.keys(demand.activePairPriorities)) {
+      const [p1, p2] = pairKey.split('|');
+      const partnerId = p1 === nodeId ? p2 : p2 === nodeId ? p1 : null;
+      if (!partnerId || seen.has(partnerId)) continue;
+      seen.add(partnerId);
+      const pSc = getStockForNode(stock, partnerId);
+      total += pSc.fecond[partnerSex] + pSc.fertile[partnerSex];
+    }
+    return total;
+  };
+
+  const computeEffectiveCloningIdeal = (
+    nodeId: string,
+    sex: Sex
+  ): {
+    ideal: number;
+    effectiveIdeal: number;
+    partnerActiveOpp: number;
+    totalActive: number;
+  } => {
+    const node = meta.byId[nodeId];
+    const gen = node?.generation ?? 1;
+    const sc = getStockForNode(stock, nodeId);
+    const activeM = sc.fecond.M + sc.fertile.M;
+    const activeF = sc.fecond.F + sc.fertile.F;
+    const totalActive = activeM + activeF;
+    const oppSex: Sex = sex === 'M' ? 'F' : 'M';
+    const partnerActiveOpp = getPartnerActiveCount(nodeId, oppSex);
+    const ideal = demand.byNode[nodeId]?.idealUsefulSex[sex] ?? 1;
+
+    if (gen >= 2) {
+      const isColorSaturated = totalActive >= 6;
+      const saturationCap = isColorSaturated
+        ? Math.max(2, partnerActiveOpp)
+        : Math.max(4, partnerActiveOpp + 2);
+      const effectiveIdeal = Math.min(ideal, saturationCap);
+      return { ideal, effectiveIdeal, partnerActiveOpp, totalActive };
+    }
+
+    return { ideal, effectiveIdeal: ideal, partnerActiveOpp, totalActive };
+  };
+
   const getSideMetrics = (side: CloningSide) => {
     const sc = getStockForNode(stock, side.nodeId);
     const active = sc.fecond[side.sex] + sc.fertile[side.sex];
     const oppSex: Sex = side.sex === 'M' ? 'F' : 'M';
     const oppActive = sc.fecond[oppSex] + sc.fertile[oppSex];
     const dInfo = demand.byNode[side.nodeId];
-    const ideal = dInfo?.idealUsefulSex[side.sex] ?? 1;
-    const deficit = Math.max(0, ideal - active);
+    const { ideal, effectiveIdeal, partnerActiveOpp } = computeEffectiveCloningIdeal(
+      side.nodeId,
+      side.sex
+    );
+    const deficit = Math.max(0, effectiveIdeal - active);
     const unlockedTargets = dInfo?.unlockedTargets ?? [];
     const unlockedCount = unlockedTargets.length;
 
-    const hasZeroActive = active === 0 && ideal > 0;
-    const hasSevereImbalance = oppActive - active >= 3 && ideal > 0;
+    const hasZeroActive = active === 0 && effectiveIdeal > 0;
+    const hasSevereImbalance = oppActive - active >= 3 && effectiveIdeal > 0;
+    const partnerShortfall =
+      effectiveIdeal > 0 ? Math.max(0, partnerActiveOpp - active) : 0;
     const urgency =
       (hasZeroActive ? 3000 : 0) +
-      (active === 0 && oppActive >= 2 && ideal > 0 ? 200 : 0) +
+      (active === 0 && oppActive >= 2 && effectiveIdeal > 0 ? 200 : 0) +
       (hasSevereImbalance ? 1000 : 0) +
+      Math.min(800, partnerShortfall * 80) +
       deficit * 20 +
       Math.min(50, unlockedCount);
 
     return {
       active,
       oppActive,
-      ideal,
+      ideal: effectiveIdeal,
+      rawIdeal: ideal,
+      partnerActiveOpp,
       deficit,
       unlockedTargets,
       hasZeroActive,
@@ -276,8 +329,10 @@ export function buildCloningPlan(
       // Case B: Node still has downstream demand! Keep only steriles needed to cover sex deficits.
       const activeM = sc.fecond.M + sc.fertile.M;
       const activeF = sc.fecond.F + sc.fertile.F;
-      const idealM = dInfo?.idealUsefulSex.M ?? 1;
-      const idealF = dInfo?.idealUsefulSex.F ?? 1;
+      const mIdealInfo = computeEffectiveCloningIdeal(node.id, 'M');
+      const fIdealInfo = computeEffectiveCloningIdeal(node.id, 'F');
+      const idealM = mIdealInfo.effectiveIdeal;
+      const idealF = fIdealInfo.effectiveIdeal;
 
       const deficitM = Math.max(0, idealM - activeM);
       const deficitF = Math.max(0, idealF - activeF);
@@ -295,6 +350,9 @@ export function buildCloningPlan(
         sex: Sex,
         active: number,
         ideal: number,
+        rawIdeal: number,
+        totalActive: number,
+        partnerActiveOpp: number,
         keep: number,
         deficit: number
       ): string => {
@@ -302,6 +360,9 @@ export function buildCloningPlan(
         const oppIcon = sex === 'M' ? '♀' : '♂';
         if (ideal === 0) {
           return `Sexe non requis : partenaire déjà couvert en ${oppIcon} (besoin 0 ${sexIcon}).`;
+        }
+        if (active >= ideal && active < rawIdeal) {
+          return `Couleur déjà en excédent (${active} ${sexIcon} non stérile${active > 1 ? 's' : ''}, ${totalActive} au total pour ${partnerActiveOpp} partenaire${partnerActiveOpp > 1 ? 's' : ''} actif${partnerActiveOpp > 1 ? 's' : ''}).`;
         }
         if (active >= ideal) {
           return `Quota déjà couvert (${active} ${sexIcon} non stérile${active > 1 ? 's' : ''} pour un besoin de ${ideal}).`;
@@ -316,7 +377,16 @@ export function buildCloningPlan(
           gen,
           'sterile',
           'sex_surplus',
-          buildSurplusReason('M', activeM, idealM, keepM, deficitM),
+          buildSurplusReason(
+            'M',
+            activeM,
+            idealM,
+            mIdealInfo.ideal,
+            mIdealInfo.totalActive,
+            mIdealInfo.partnerActiveOpp,
+            keepM,
+            deficitM
+          ),
           trashM,
           0
         );
@@ -328,7 +398,16 @@ export function buildCloningPlan(
           gen,
           'sterile',
           'sex_surplus',
-          buildSurplusReason('F', activeF, idealF, keepF, deficitF),
+          buildSurplusReason(
+            'F',
+            activeF,
+            idealF,
+            fIdealInfo.ideal,
+            fIdealInfo.totalActive,
+            fIdealInfo.partnerActiveOpp,
+            keepF,
+            deficitF
+          ),
           0,
           trashF
         );

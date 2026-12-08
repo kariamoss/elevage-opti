@@ -164,9 +164,23 @@ export interface CaptureSession {
   order: string[];
 }
 
+export type RestingUnblockAction = 'enclosure' | 'cloning' | 'captures' | 'none';
+
+export interface RestingPartnerDiagnostic {
+  partnerNodeId: string;
+  partnerSex: Sex;
+  targetNodeId?: string;
+  fecondCount: number;
+  engagedFecondCount: number;
+  fertileCount: number;
+  sterileCount: number;
+  unblockAction: RestingUnblockAction;
+}
+
 export interface RestingMountInfo {
   nodeId: string;
   sex: Sex;
   count: number;
   reason: string;
+  diagnostic?: RestingPartnerDiagnostic;
 }
