@@ -172,15 +172,19 @@ export function analyzeSpeciesDemand(
           const ownA = getEffectiveOwned(scA);
           const ownB = getEffectiveOwned(scB);
 
-          // Immediate opposite-sex fecond pair bonus!
-          const readyPairs =
-            Math.min(scA.fecond.M, scB.fecond.F) + Math.min(scB.fecond.M, scA.fecond.F);
+          // Unified active (fecond + fertile) opposite-sex pair bonus so promoting fertile -> fecond never flips a recipe
+          const actAM = scA.fecond.M + scA.fertile.M;
+          const actAF = scA.fecond.F + scA.fertile.F;
+          const actBM = scB.fecond.M + scB.fertile.M;
+          const actBF = scB.fecond.F + scB.fertile.F;
+          const activePairs =
+            Math.min(actAM, actBF) + Math.min(actBM, actAF);
           const missingParentBirthBonus =
             (goalSet.has(pA) ? 8 : 0) + (goalSet.has(pB) ? 8 : 0);
           const pivotBonus = (pivotCentrality[pA] ?? 0) + (pivotCentrality[pB] ?? 0);
 
           const score =
-            readyPairs * 25 +
+            activePairs * 25 +
             Math.min(ownA, ownB) * 14 +
             (ownA + ownB) * 4 +
             missingParentBirthBonus +

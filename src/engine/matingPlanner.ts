@@ -314,8 +314,8 @@ export function buildMatingPlan(
     species,
     stock,
     demand,
-    remM,
-    remF,
+    settings,
+    policy,
     approxRate,
   });
 
@@ -549,8 +549,8 @@ interface CapturePlanInput {
   species: SpeciesId;
   stock: SpeciesStock;
   demand: DemandAnalysis;
-  remM: Record<string, number>;
-  remF: Record<string, number>;
+  settings: SpeciesSettings;
+  policy: MakinaPolicy;
   approxRate: number;
 }
 
@@ -874,140 +874,165 @@ function buildCaptureSuggestions({
   species,
   stock,
   demand,
-  remM,
-  remF,
+  settings,
+  policy,
   approxRate,
 }: CapturePlanInput): CaptureSuggestion[] {
   const meta = SPECIES_REGISTRY[species];
   const g1Nodes = meta.nodes.filter((n) => n.generation === 1);
 
-  const getRem = (id: string, sex: Sex): number =>
-    sex === 'M' ? remM[id] ?? 0 : remF[id] ?? 0;
-
-  const allocatedByNode: Record<string, Record<Sex, number>> = {};
-  const projectedByNode: Record<string, Record<Sex, number>> = {};
-
+  // Unified active pool (fecond + fertile) guarantees strict invariance under fertile -> fecond promotion
+  const virtRemM: Record<string, number> = {};
+  const virtRemF: Record<string, number> = {};
+  const virtAllocM: Record<string, number> = {};
+  const virtAllocF: Record<string, number> = {};
   for (const node of meta.nodes) {
     const sc = getStockForNode(stock, node.id);
-    const allocM = sc.fecond.M - getRem(node.id, 'M');
-    const allocF = sc.fecond.F - getRem(node.id, 'F');
-    allocatedByNode[node.id] = { M: allocM, F: allocF };
-    projectedByNode[node.id] = {
-      M: getRem(node.id, 'M') + sc.fertile.M + Math.floor((sc.sterile.M + allocM) / 2),
-      F: getRem(node.id, 'F') + sc.fertile.F + Math.floor((sc.sterile.F + allocF) / 2),
-    };
+    virtRemM[node.id] = sc.fecond.M + sc.fertile.M;
+    virtRemF[node.id] = sc.fecond.F + sc.fertile.F;
+    virtAllocM[node.id] = 0;
+    virtAllocF[node.id] = 0;
   }
 
-  const getAllocated = (id: string, sex: Sex): number =>
-    allocatedByNode[id]?.[sex] ?? 0;
-  const getProjected = (id: string, sex: Sex): number =>
-    projectedByNode[id]?.[sex] ?? 0;
+  const getVirtRem = (id: string, sex: Sex): number =>
+    sex === 'M' ? virtRemM[id] ?? 0 : virtRemF[id] ?? 0;
 
-  // Mutable projected pool to prevent double counting between Niveau 1 and Niveau 2a
-  const availableProjected: Record<string, Record<Sex, number>> = {};
-  for (const node of meta.nodes) {
-    availableProjected[node.id] = {
-      M: projectedByNode[node.id].M,
-      F: projectedByNode[node.id].F,
-    };
+  interface VirtualCandidatePair {
+    pairKey: string;
+    canonA: string;
+    canonB: string;
+    pA: string;
+    pB: string;
+    primaryTargetId: string;
+    targetNode: MountNode;
+    priorityScore: number;
+    desiredAttempts: number;
   }
 
-  // Per-(g1Id, sex) accumulators
-  const makeSexRecord = <T,>(init: () => T): Record<string, Record<Sex, T>> => {
-    const rec: Record<string, Record<Sex, T>> = {};
-    for (const g1 of g1Nodes) {
-      rec[g1.id] = { M: init(), F: init() };
+  const allCandidatePairs: VirtualCandidatePair[] = [];
+  for (const [pairKey, info] of Object.entries(demand.activePairPriorities)) {
+    const [pA, pB] = pairKey.split('|');
+    const primaryTargetId = pickPrimaryTargetId(info.targetIds, demand);
+    const targetNode = primaryTargetId ? meta.byId[primaryTargetId] : undefined;
+    if (!primaryTargetId || !targetNode) continue;
+
+    const targetDemand = demand.byNode[primaryTargetId];
+    const useOptiForTarget = targetNode.generation >= policy.optimakinaMinGen;
+    const targetRate = useOptiForTarget
+      ? Math.max(
+          0.3,
+          computeTargetGenRate(
+            settings.parentLevel,
+            settings.parentLevel,
+            true,
+            policy.almanaxBonusActive
+          ) / 100
+        )
+      : approxRate;
+    const desiredAttempts = Math.max(
+      1,
+      Math.ceil((targetDemand?.netBirthsToProduce ?? 1) / targetRate)
+    );
+    const [canonA, canonB] = pA <= pB ? [pA, pB] : [pB, pA];
+
+    allCandidatePairs.push({
+      pairKey,
+      canonA,
+      canonB,
+      pA,
+      pB,
+      primaryTargetId,
+      targetNode,
+      priorityScore: info.priorityScore,
+      desiredAttempts,
+    });
+  }
+
+  allCandidatePairs.sort(
+    (a, b) => b.priorityScore - a.priorityScore || a.pairKey.localeCompare(b.pairKey)
+  );
+
+  // Track virtual matched pairs per canonical direction: dir1 = canonA(M) x canonB(F), dir2 = canonA(F) x canonB(M)
+  const virtMatchedDir1: Record<string, number> = {};
+  const virtMatchedDir2: Record<string, number> = {};
+
+  const runVirtualMatchForPair = (
+    cand: VirtualCandidatePair,
+    quotaCap: number,
+    dirCaps?: { dir1Cap: number; dir2Cap: number },
+    remPools?: { remM: Record<string, number>; remF: Record<string, number> }
+  ): { useDir1: number; useDir2: number } => {
+    const { pairKey, canonA, canonB } = cand;
+    const rM = remPools ? remPools.remM : virtRemM;
+    const rF = remPools ? remPools.remF : virtRemF;
+    const already1 = virtMatchedDir1[pairKey] ?? 0;
+    const already2 = virtMatchedDir2[pairKey] ?? 0;
+    const remainingQuota = Math.max(0, quotaCap - (already1 + already2));
+    if (remainingQuota <= 0) return { useDir1: 0, useDir2: 0 };
+
+    const rawMax1 = Math.min(rM[canonA] ?? 0, rF[canonB] ?? 0);
+    const rawMax2 =
+      canonA === canonB ? 0 : Math.min(rF[canonA] ?? 0, rM[canonB] ?? 0);
+    const maxDir1 = dirCaps
+      ? Math.min(rawMax1, Math.max(0, dirCaps.dir1Cap - already1))
+      : rawMax1;
+    const maxDir2 = dirCaps
+      ? Math.min(rawMax2, Math.max(0, dirCaps.dir2Cap - already2))
+      : rawMax2;
+    const totalAvail = maxDir1 + maxDir2;
+    if (totalAvail <= 0) return { useDir1: 0, useDir2: 0 };
+
+    let toAssign = Math.min(totalAvail, remainingQuota);
+    let useDir1 = 0;
+    let useDir2 = 0;
+    while (toAssign > 0 && (useDir1 < maxDir1 || useDir2 < maxDir2)) {
+      const slack1 = maxDir1 - useDir1;
+      const slack2 = maxDir2 - useDir2;
+      if (slack1 >= slack2 && slack1 > 0) {
+        useDir1++;
+      } else if (slack2 > 0) {
+        useDir2++;
+      }
+      toAssign--;
     }
-    return rec;
+
+    if (useDir1 > 0) {
+      rM[canonA] -= useDir1;
+      rF[canonB] -= useDir1;
+      virtAllocM[canonA] += useDir1;
+      virtAllocF[canonB] += useDir1;
+      virtMatchedDir1[pairKey] = (virtMatchedDir1[pairKey] ?? 0) + useDir1;
+    }
+    if (useDir2 > 0) {
+      rF[canonA] -= useDir2;
+      rM[canonB] -= useDir2;
+      virtAllocF[canonA] += useDir2;
+      virtAllocM[canonB] += useDir2;
+      virtMatchedDir2[pairKey] = (virtMatchedDir2[pairKey] ?? 0) + useDir2;
+    }
+    return { useDir1, useDir2 };
   };
 
-  const waitingSources = makeSexRecord<WaitingSource[]>(() => []);
-  const immediateNeed = makeSexRecord<number>(() => 0);
-  const l1EngagedPairs: Record<string, number> = {};
-
-  // ---------------------------------------------------------------------------
-  // Niveau 1 — Déblocage immédiat (waiting mounts rem[P, s] > 0)
-  // ---------------------------------------------------------------------------
-  for (const node of meta.nodes) {
-    for (const sex of ['M', 'F'] as Sex[]) {
-      const waitingCount = getRem(node.id, sex);
-      if (waitingCount <= 0) continue;
-
-      let bestG1Id: string | null = null;
-      let bestPriority = -Infinity;
-      let bestTargetIds: string[] = [];
-
-      for (const [pairKey, info] of Object.entries(demand.activePairPriorities)) {
-        const [p1, p2] = pairKey.split('|');
-        const partnerId = p1 === node.id ? p2 : p2 === node.id ? p1 : null;
-        if (!partnerId) continue;
-        const partnerNode = meta.byId[partnerId];
-        if (!partnerNode || partnerNode.generation !== 1) continue;
-
-        if (info.priorityScore > bestPriority) {
-          bestPriority = info.priorityScore;
-          bestG1Id = partnerId;
-          bestTargetIds = info.targetIds;
-        }
-      }
-
-      if (!bestG1Id) continue;
-      const neededSex: Sex = sex === 'M' ? 'F' : 'M';
-      const primaryTargetId = pickPrimaryTargetId(bestTargetIds, demand);
-      const targetNode = primaryTargetId ? meta.byId[primaryTargetId] : undefined;
-      const genBoost = node.generation >= 3 ? 600 + node.generation * 100 : 0;
-
-      waitingSources[bestG1Id][neededSex].push({
-        partnerNode: node,
-        partnerSex: sex,
-        count: waitingCount,
-        uncoveredCount: waitingCount,
-        targetNode,
-        pairPriority: bestPriority,
-        weight: bestPriority + genBoost,
-      });
+  // Phase 1: Virtual match all G2+ x G2+ pairs first so G2 projected stock & G2+ waiting counts are finalized
+  for (const cand of allCandidatePairs) {
+    const genA = meta.byId[cand.pA]?.generation ?? 1;
+    const genB = meta.byId[cand.pB]?.generation ?? 1;
+    if (genA >= 2 && genB >= 2) {
+      runVirtualMatchForPair(cand, Math.max(cand.desiredAttempts, 2));
     }
   }
 
-  for (const g1 of g1Nodes) {
-    const sc = getStockForNode(stock, g1.id);
-    for (const sex of ['M', 'F'] as Sex[]) {
-      const sources = waitingSources[g1.id][sex];
-      if (sources.length === 0) continue;
-
-      sources.sort((a, b) => b.weight - a.weight || b.count - a.count);
-      const rawTotal = sources.reduce((acc, s) => acc + s.count, 0);
-      const inPipeline = sc.fertile[sex];
-      immediateNeed[g1.id][sex] = Math.max(0, rawTotal - inPipeline);
-
-      // Consume inPipeline from highest-priority sources first and deduct engaged mounts from availableProjected
-      let remainingPipeline = inPipeline;
-      for (const src of sources) {
-        const covered = Math.min(src.count, remainingPipeline);
-        src.uncoveredCount = src.count - covered;
-        remainingPipeline -= covered;
-
-        // Waiting partner mounts (paired with inPipeline or urgent capture) + covered inPipeline are engaged in Niveau 1
-        availableProjected[src.partnerNode.id][src.partnerSex] = Math.max(
-          0,
-          availableProjected[src.partnerNode.id][src.partnerSex] - src.count
-        );
-        availableProjected[g1.id][sex] = Math.max(
-          0,
-          availableProjected[g1.id][sex] - covered
-        );
-        const pairKey = [g1.id, src.partnerNode.id].sort().join('|');
-        l1EngagedPairs[pairKey] = (l1EngagedPairs[pairKey] ?? 0) + src.count;
-      }
-    }
-  }
+  const computeProjectedForNode = (id: string, sex: Sex): number => {
+    const sc = getStockForNode(stock, id);
+    const rem = getVirtRem(id, sex);
+    const alloc = sex === 'M' ? virtAllocM[id] ?? 0 : virtAllocF[id] ?? 0;
+    const sterile = sc.sterile[sex];
+    return rem + Math.floor((sterile + alloc) / 2);
+  };
 
   // ---------------------------------------------------------------------------
-  // Niveau 2a — Prévention de pénurie G2+ (G2 actifs sans stock projeté ou bloqués pour G3)
+  // Pre-compute G2 Niveau 2a shortage entries (depends only on G2+ matching, invariant to G1!)
   // ---------------------------------------------------------------------------
-  const pipeline2aNeed = makeSexRecord<number>(() => 0);
-  const pipeline2aSources = makeSexRecord<Pipeline2aSource[]>(() => []);
-
   interface G2PipelineEntry {
     g2: MountNode;
     g2Demand: NonNullable<DemandAnalysis['byNode'][string]>;
@@ -1016,6 +1041,10 @@ function buildCaptureSuggestions({
     recipe: [string, string];
     pairScore: number;
     quantitativeDeficit: number;
+    effectiveNeededAttempts: number;
+    cycleTarget: number;
+    targetDir1: number;
+    targetDir2: number;
     waitingBlock?: Pipeline2aWaitingBlock;
   }
 
@@ -1029,6 +1058,7 @@ function buildCaptureSuggestions({
   }
 
   const g2Entries: G2PipelineEntry[] = [];
+  const g2ShortageById: Record<string, G2PipelineEntry> = {};
 
   for (const g2 of meta.nodes) {
     if (g2.generation !== 2) continue;
@@ -1040,8 +1070,8 @@ function buildCaptureSuggestions({
       continue;
     }
 
-    const g2ProjM = getProjected(g2.id, 'M');
-    const g2ProjF = getProjected(g2.id, 'F');
+    const g2ProjM = computeProjectedForNode(g2.id, 'M');
+    const g2ProjF = computeProjectedForNode(g2.id, 'F');
     const isTotalShortage = g2ProjM + g2ProjF === 0;
 
     let bestG3Child: MountNode | undefined;
@@ -1059,8 +1089,8 @@ function buildCaptureSuggestions({
       );
       if (!g3TargetId) continue;
 
-      const partnerProjM = getProjected(partnerId, 'M');
-      const partnerProjF = getProjected(partnerId, 'F');
+      const partnerProjM = computeProjectedForNode(partnerId, 'M');
+      const partnerProjF = computeProjectedForNode(partnerId, 'F');
       if (partnerProjM + partnerProjF > 0 && !bestG3Child) {
         bestG3Child = meta.byId[g3TargetId];
       }
@@ -1074,8 +1104,8 @@ function buildCaptureSuggestions({
 
       const partnerNode = meta.byId[partnerId];
       if (!partnerNode) continue;
-      const partnerWaitM = getRem(partnerId, 'M');
-      const partnerWaitF = getRem(partnerId, 'F');
+      const partnerWaitM = getVirtRem(partnerId, 'M');
+      const partnerWaitF = getVirtRem(partnerId, 'F');
       waitingPartnersNeedM += partnerWaitF;
       waitingPartnersNeedF += partnerWaitM;
 
@@ -1172,75 +1202,499 @@ function buildCaptureSuggestions({
       g2Demand.unlockedTargets.length * 20 +
       Math.min(300, quantitativeDeficit * 35);
 
-    g2Entries.push({
-      g2,
-      g2Demand,
-      bestG3Child,
-      bestG3ChildIsGoal,
-      recipe,
-      pairScore,
-      quantitativeDeficit,
-      waitingBlock,
-    });
-  }
-
-  g2Entries.sort(
-    (a, b) => b.pairScore - a.pairScore || a.g2.id.localeCompare(b.g2.id)
-  );
-
-  for (const entry of g2Entries) {
-    const {
-      g2,
-      g2Demand,
-      bestG3Child,
-      bestG3ChildIsGoal,
-      recipe,
-      pairScore,
-      quantitativeDeficit,
-      waitingBlock,
-    } = entry;
-    const [g1A, g1B] = recipe;
-
-    const availAM = availableProjected[g1A].M;
-    const availAF = availableProjected[g1A].F;
-    const availBM = availableProjected[g1B].M;
-    const availBF = availableProjected[g1B].F;
-
-    const usedDir1 = Math.min(availAM, availBF);
-    const usedDir2 = g1A === g1B ? 0 : Math.min(availAF, availBM);
-    const capacity = usedDir1 + usedDir2;
-
-    const pairKey = [g1A, g1B].sort().join('|');
     const neededAttempts = Math.ceil(g2Demand.netBirthsToProduce / approxRate);
     const deficitAttempts =
       quantitativeDeficit > 0 ? Math.ceil(quantitativeDeficit / approxRate) : 0;
     const effectiveNeededAttempts = Math.max(neededAttempts, deficitAttempts);
-    const l1Engaged = l1EngagedPairs[pairKey] ?? 0;
-    const remainingAttempts = Math.max(0, effectiveNeededAttempts - l1Engaged);
-
-    // Deduct capacity consumed by this G2 from availableProjected
-    let toConsume = Math.min(remainingAttempts, capacity);
-    const consumeDir1 = Math.min(usedDir1, toConsume);
-    toConsume -= consumeDir1;
-    const consumeDir2 = Math.min(usedDir2, toConsume);
-    availableProjected[g1A].M = Math.max(0, availableProjected[g1A].M - consumeDir1);
-    availableProjected[g1B].F = Math.max(0, availableProjected[g1B].F - consumeDir1);
-    availableProjected[g1A].F = Math.max(0, availableProjected[g1A].F - consumeDir2);
-    availableProjected[g1B].M = Math.max(0, availableProjected[g1B].M - consumeDir2);
-
     const baseCap = g2Demand.isGoalBirth || bestG3ChildIsGoal ? 4 : 3;
     const cycleTargetCap =
       quantitativeDeficit > 0
         ? Math.min(6, Math.max(baseCap, deficitAttempts))
         : baseCap;
     const cycleTarget = Math.min(cycleTargetCap, effectiveNeededAttempts);
-    let remaining = Math.max(0, cycleTarget - l1Engaged - capacity);
-    if (remaining <= 0) continue;
+    const targetDir1 = Math.ceil(cycleTarget / 2);
+    const targetDir2 = Math.floor(cycleTarget / 2);
 
-    const remAM = availableProjected[g1A].M;
-    const remAF = availableProjected[g1A].F;
-    const remBM = availableProjected[g1B].M;
-    const remBF = availableProjected[g1B].F;
+    const entry: G2PipelineEntry = {
+      g2,
+      g2Demand,
+      bestG3Child,
+      bestG3ChildIsGoal,
+      recipe,
+      pairScore,
+      quantitativeDeficit,
+      effectiveNeededAttempts,
+      cycleTarget,
+      targetDir1,
+      targetDir2,
+      waitingBlock,
+    };
+    g2Entries.push(entry);
+    g2ShortageById[g2.id] = entry;
+  }
+
+  g2Entries.sort(
+    (a, b) => b.pairScore - a.pairScore || a.g2.id.localeCompare(b.g2.id)
+  );
+
+  // Phase 2: Sort pairs involving at least one G1, prioritizing pairs in active need (G1xG3 or G2 in Niveau 2a shortage)
+  const g1InvolvingPairs = allCandidatePairs
+    .filter((cand) => {
+      const genA = meta.byId[cand.pA]?.generation ?? 1;
+      const genB = meta.byId[cand.pB]?.generation ?? 1;
+      return genA === 1 || genB === 1;
+    })
+    .sort((a, b) => {
+      const aGenA = meta.byId[a.pA]?.generation ?? 1;
+      const aGenB = meta.byId[a.pB]?.generation ?? 1;
+      const bGenA = meta.byId[b.pA]?.generation ?? 1;
+      const bGenB = meta.byId[b.pB]?.generation ?? 1;
+      const aInNeed =
+        aGenA >= 2 || aGenB >= 2 || Boolean(g2ShortageById[a.primaryTargetId]);
+      const bInNeed =
+        bGenA >= 2 || bGenB >= 2 || Boolean(g2ShortageById[b.primaryTargetId]);
+      if (aInNeed !== bInNeed) return aInNeed ? -1 : 1;
+      if (b.priorityScore !== a.priorityScore) return b.priorityScore - a.priorityScore;
+      return a.pairKey.localeCompare(b.pairKey);
+    });
+
+  const getPairQuota = (cand: VirtualCandidatePair): number => {
+    const g2Entry = g2ShortageById[cand.primaryTargetId];
+    return g2Entry
+      ? Math.max(cand.desiredAttempts, g2Entry.effectiveNeededAttempts, 2)
+      : Math.max(cand.desiredAttempts, 2);
+  };
+
+  // Initialize projected pools from Phase 1 (G2+ x G2+ virtual matching)
+  const allocatedByNode: Record<string, Record<Sex, number>> = {};
+  const projectedByNode: Record<string, Record<Sex, number>> = {};
+  const availableProjected: Record<string, Record<Sex, number>> = {};
+
+  for (const node of meta.nodes) {
+    const sc = getStockForNode(stock, node.id);
+    const allocM = virtAllocM[node.id] ?? 0;
+    const allocF = virtAllocF[node.id] ?? 0;
+    const projM = (virtRemM[node.id] ?? 0) + Math.floor((sc.sterile.M + allocM) / 2);
+    const projF = (virtRemF[node.id] ?? 0) + Math.floor((sc.sterile.F + allocF) / 2);
+    allocatedByNode[node.id] = { M: allocM, F: allocF };
+    projectedByNode[node.id] = { M: projM, F: projF };
+    availableProjected[node.id] = { M: projM, F: projF };
+  }
+
+  const getAllocated = (id: string, sex: Sex): number =>
+    allocatedByNode[id]?.[sex] ?? 0;
+  const getProjected = (id: string, sex: Sex): number =>
+    projectedByNode[id]?.[sex] ?? 0;
+
+  // Per-(g1Id, sex) accumulators
+  const makeSexRecord = <T,>(init: () => T): Record<string, Record<Sex, T>> => {
+    const rec: Record<string, Record<Sex, T>> = {};
+    for (const g1 of g1Nodes) {
+      rec[g1.id] = { M: init(), F: init() };
+    }
+    return rec;
+  };
+
+  const waitingSources = makeSexRecord<WaitingSource[]>(() => []);
+  const immediateNeed = makeSexRecord<number>(() => 0);
+  const l1EngagedDir1: Record<string, number> = {};
+  const l1EngagedDir2: Record<string, number> = {};
+
+  // ---------------------------------------------------------------------------
+  // Niveau 1 — Déblocage immédiat sur le pool unifié (active = fecond + fertile)
+  // Pass A: pour chaque paire par priorité, appariement virtuel + réservation d'attente
+  //         respectant targetDir1/targetDir2 (empêche le vol par une paire moins prioritaire)
+  // Pass B: appariement virtuel + attente jusqu'au pairQuota
+  // ---------------------------------------------------------------------------
+  const l1RemM = { ...virtRemM };
+  const l1RemF = { ...virtRemF };
+  const pairClaimedTotal: Record<string, number> = {};
+  const pairClaimedDir1: Record<string, number> = {};
+  const pairClaimedDir2: Record<string, number> = {};
+
+  for (const cand of g1InvolvingPairs) {
+    pairClaimedDir1[cand.pairKey] = 0;
+    pairClaimedDir2[cand.pairKey] = 0;
+    pairClaimedTotal[cand.pairKey] = 0;
+  }
+
+  const applyVirtualMatchOnL1 = (
+    cand: VirtualCandidatePair,
+    quotaCap: number,
+    dirCaps?: { dir1Cap: number; dir2Cap: number }
+  ) => {
+    const prevAllocAM = virtAllocM[cand.canonA] ?? 0;
+    const prevAllocAF = virtAllocF[cand.canonA] ?? 0;
+    const prevAllocBM = virtAllocM[cand.canonB] ?? 0;
+    const prevAllocBF = virtAllocF[cand.canonB] ?? 0;
+
+    const { useDir1, useDir2 } = runVirtualMatchForPair(
+      cand,
+      quotaCap,
+      dirCaps,
+      { remM: l1RemM, remF: l1RemF }
+    );
+
+    if (useDir1 > 0 || useDir2 > 0) {
+      pairClaimedDir1[cand.pairKey] = (pairClaimedDir1[cand.pairKey] ?? 0) + useDir1;
+      pairClaimedDir2[cand.pairKey] = (pairClaimedDir2[cand.pairKey] ?? 0) + useDir2;
+      pairClaimedTotal[cand.pairKey] =
+        (pairClaimedTotal[cand.pairKey] ?? 0) + useDir1 + useDir2;
+
+      const updateAfterMatch = (
+        id: string,
+        sex: Sex,
+        prevAlloc: number,
+        used: number
+      ) => {
+        if (used <= 0) return;
+        const sc = getStockForNode(stock, id);
+        const sterile = sc.sterile[sex];
+        const newAlloc = prevAlloc + used;
+        const cloneDelta =
+          Math.floor((sterile + newAlloc) / 2) - Math.floor((sterile + prevAlloc) / 2);
+        allocatedByNode[id][sex] = newAlloc;
+        projectedByNode[id][sex] += cloneDelta - used;
+        availableProjected[id][sex] = Math.max(
+          0,
+          availableProjected[id][sex] + cloneDelta - used
+        );
+      };
+
+      updateAfterMatch(cand.canonA, 'M', prevAllocAM, useDir1);
+      updateAfterMatch(cand.canonB, 'F', prevAllocBF, useDir1);
+      updateAfterMatch(cand.canonA, 'F', prevAllocAF, useDir2);
+      updateAfterMatch(cand.canonB, 'M', prevAllocBM, useDir2);
+    }
+  };
+
+  const recordWaitingDemand = (
+    g1Id: string,
+    neededSex: Sex,
+    partnerNode: MountNode,
+    partnerSex: Sex,
+    count: number,
+    cand: VirtualCandidatePair
+  ) => {
+    if (count <= 0) return;
+    const pairKey = cand.pairKey;
+    const [canonA, canonB] = [cand.canonA, cand.canonB];
+
+    if (partnerSex === 'M') l1RemM[partnerNode.id] -= count;
+    else l1RemF[partnerNode.id] -= count;
+
+    availableProjected[partnerNode.id][partnerSex] = Math.max(
+      0,
+      availableProjected[partnerNode.id][partnerSex] - count
+    );
+
+    if (
+      (partnerNode.id === canonA && partnerSex === 'M') ||
+      (partnerNode.id === canonB && partnerSex === 'F')
+    ) {
+      l1EngagedDir1[pairKey] = (l1EngagedDir1[pairKey] ?? 0) + count;
+      pairClaimedDir1[pairKey] = (pairClaimedDir1[pairKey] ?? 0) + count;
+    } else {
+      l1EngagedDir2[pairKey] = (l1EngagedDir2[pairKey] ?? 0) + count;
+      pairClaimedDir2[pairKey] = (pairClaimedDir2[pairKey] ?? 0) + count;
+    }
+    pairClaimedTotal[pairKey] = (pairClaimedTotal[pairKey] ?? 0) + count;
+
+    immediateNeed[g1Id][neededSex] += count;
+    const genBoost = partnerNode.generation >= 3 ? 600 + partnerNode.generation * 100 : 0;
+    const weight = cand.priorityScore + genBoost;
+
+    const existing = waitingSources[g1Id][neededSex].find(
+      (s) => s.partnerNode.id === partnerNode.id && s.partnerSex === partnerSex
+    );
+    if (existing) {
+      existing.count += count;
+      existing.uncoveredCount += count;
+      if (weight > existing.weight) {
+        existing.weight = weight;
+        existing.pairPriority = cand.priorityScore;
+        existing.targetNode = cand.targetNode;
+      }
+    } else {
+      waitingSources[g1Id][neededSex].push({
+        partnerNode,
+        partnerSex,
+        count,
+        uncoveredCount: count,
+        targetNode: cand.targetNode,
+        pairPriority: cand.priorityScore,
+        weight,
+      });
+    }
+  };
+
+  const allocateWaitingForPair = (
+    cand: VirtualCandidatePair,
+    mode: 'passA' | 'passB'
+  ) => {
+    const nodeA = meta.byId[cand.canonA];
+    const nodeB = meta.byId[cand.canonB];
+    if (!nodeA || !nodeB) return;
+
+    const isG1A = nodeA.generation === 1;
+    const isG1B = nodeB.generation === 1;
+    const g2Entry = g2ShortageById[cand.primaryTargetId];
+    const pairQuota = getPairQuota(cand);
+
+    const sides: {
+      partnerNode: MountNode;
+      partnerSex: Sex;
+      g1Id: string;
+      neededSex: Sex;
+      isDir1: boolean;
+    }[] = [];
+
+    if (isG1B) {
+      sides.push({
+        partnerNode: nodeA,
+        partnerSex: 'M',
+        g1Id: nodeB.id,
+        neededSex: 'F',
+        isDir1: true,
+      });
+      sides.push({
+        partnerNode: nodeA,
+        partnerSex: 'F',
+        g1Id: nodeB.id,
+        neededSex: 'M',
+        isDir1: false,
+      });
+    }
+    if (isG1A && cand.canonA !== cand.canonB) {
+      sides.push({
+        partnerNode: nodeB,
+        partnerSex: 'F',
+        g1Id: nodeA.id,
+        neededSex: 'M',
+        isDir1: true,
+      });
+      sides.push({
+        partnerNode: nodeB,
+        partnerSex: 'M',
+        g1Id: nodeA.id,
+        neededSex: 'F',
+        isDir1: false,
+      });
+    }
+
+    // Sort sides so G2+ partners go first, then higher waiting count, then deterministic id/sex
+    sides.sort((a, b) => {
+      if (b.partnerNode.generation !== a.partnerNode.generation) {
+        return b.partnerNode.generation - a.partnerNode.generation;
+      }
+      const remA = a.partnerSex === 'M' ? l1RemM[a.partnerNode.id] : l1RemF[a.partnerNode.id];
+      const remB = b.partnerSex === 'M' ? l1RemM[b.partnerNode.id] : l1RemF[b.partnerNode.id];
+      if (remB !== remA) return remB - remA;
+      if (a.partnerNode.id !== b.partnerNode.id) {
+        return a.partnerNode.id.localeCompare(b.partnerNode.id);
+      }
+      return a.partnerSex.localeCompare(b.partnerSex);
+    });
+
+    for (const side of sides) {
+      const avail =
+        side.partnerSex === 'M'
+          ? l1RemM[side.partnerNode.id] ?? 0
+          : l1RemF[side.partnerNode.id] ?? 0;
+      if (avail <= 0) continue;
+
+      const pairRoom = Math.max(0, pairQuota - (pairClaimedTotal[cand.pairKey] ?? 0));
+      if (pairRoom <= 0) break;
+
+      let cap = pairRoom;
+      if (mode === 'passA') {
+        if (isG1A && isG1B && g2Entry) {
+          const dirTarget = side.isDir1 ? g2Entry.targetDir1 : g2Entry.targetDir2;
+          const dirClaimed = side.isDir1
+            ? pairClaimedDir1[cand.pairKey] ?? 0
+            : pairClaimedDir2[cand.pairKey] ?? 0;
+          cap = Math.min(pairRoom, Math.max(0, dirTarget - dirClaimed));
+        } else if (isG1A && isG1B) {
+          // Non-shortage G1xG1 wait for Pass B
+          cap = 0;
+        }
+      }
+
+      if (cap <= 0) continue;
+      const take = Math.min(avail, cap);
+      recordWaitingDemand(
+        side.g1Id,
+        side.neededSex,
+        side.partnerNode,
+        side.partnerSex,
+        take,
+        cand
+      );
+    }
+  };
+
+  const reserveClonedPartnersForPair = (
+    cand: VirtualCandidatePair,
+    mode: 'passA' | 'passB'
+  ) => {
+    const nodeA = meta.byId[cand.canonA];
+    const nodeB = meta.byId[cand.canonB];
+    if (!nodeA || !nodeB) return;
+    const isG1A = nodeA.generation === 1;
+    const isG1B = nodeB.generation === 1;
+    const g2Entry = isG1A && isG1B ? g2ShortageById[cand.primaryTargetId] : undefined;
+    if (isG1A && isG1B && !g2Entry) return;
+
+    const dirs: {
+      activeNode: MountNode;
+      activeSex: Sex;
+      projNode: MountNode;
+      projSex: Sex;
+      isDir1: boolean;
+    }[] = [];
+
+    if (isG1A) {
+      dirs.push({ activeNode: nodeA, activeSex: 'M', projNode: nodeB, projSex: 'F', isDir1: true });
+      dirs.push({ activeNode: nodeA, activeSex: 'F', projNode: nodeB, projSex: 'M', isDir1: false });
+    }
+    if (isG1B && cand.canonA !== cand.canonB) {
+      dirs.push({ activeNode: nodeB, activeSex: 'F', projNode: nodeA, projSex: 'M', isDir1: true });
+      dirs.push({ activeNode: nodeB, activeSex: 'M', projNode: nodeA, projSex: 'F', isDir1: false });
+    }
+
+    for (const d of dirs) {
+      const remActive = d.activeSex === 'M' ? l1RemM[d.activeNode.id] ?? 0 : l1RemF[d.activeNode.id] ?? 0;
+      const projPartner = availableProjected[d.projNode.id][d.projSex];
+      if (remActive <= 0 || projPartner <= 0) continue;
+
+      const pairQuota =
+        mode === 'passA' && g2Entry ? g2Entry.cycleTarget : getPairQuota(cand);
+      const pairRoom = Math.max(0, pairQuota - (pairClaimedTotal[cand.pairKey] ?? 0));
+      const dirRoom =
+        mode === 'passA' && g2Entry
+          ? Math.max(
+              0,
+              (d.isDir1 ? g2Entry.targetDir1 : g2Entry.targetDir2) -
+                (d.isDir1 ? pairClaimedDir1[cand.pairKey] ?? 0 : pairClaimedDir2[cand.pairKey] ?? 0)
+            )
+          : pairRoom;
+      const reserve = Math.min(remActive, projPartner, pairRoom, dirRoom);
+      if (reserve <= 0) continue;
+
+      if (d.activeSex === 'M') l1RemM[d.activeNode.id] -= reserve;
+      else l1RemF[d.activeNode.id] -= reserve;
+      availableProjected[d.activeNode.id][d.activeSex] = Math.max(
+        0,
+        availableProjected[d.activeNode.id][d.activeSex] - reserve
+      );
+      availableProjected[d.projNode.id][d.projSex] -= reserve;
+
+      if (d.isDir1) {
+        l1EngagedDir1[cand.pairKey] = (l1EngagedDir1[cand.pairKey] ?? 0) + reserve;
+        pairClaimedDir1[cand.pairKey] = (pairClaimedDir1[cand.pairKey] ?? 0) + reserve;
+      } else {
+        l1EngagedDir2[cand.pairKey] = (l1EngagedDir2[cand.pairKey] ?? 0) + reserve;
+        pairClaimedDir2[cand.pairKey] = (pairClaimedDir2[cand.pairKey] ?? 0) + reserve;
+      }
+      pairClaimedTotal[cand.pairKey] = (pairClaimedTotal[cand.pairKey] ?? 0) + reserve;
+    }
+  };
+
+  // Pass A: For each pair in priority order, virtual match + reserve cloned partners + claim waiting mounts within targetDir
+  for (const cand of g1InvolvingPairs) {
+    const genA = meta.byId[cand.pA]?.generation ?? 1;
+    const genB = meta.byId[cand.pB]?.generation ?? 1;
+    if (genA === 1 && genB === 1) {
+      const g2Entry = g2ShortageById[cand.primaryTargetId];
+      if (g2Entry) {
+        applyVirtualMatchOnL1(cand, g2Entry.cycleTarget, {
+          dir1Cap: g2Entry.targetDir1,
+          dir2Cap: g2Entry.targetDir2,
+        });
+      }
+    } else {
+      applyVirtualMatchOnL1(cand, getPairQuota(cand));
+    }
+    reserveClonedPartnersForPair(cand, 'passA');
+    allocateWaitingForPair(cand, 'passA');
+  }
+
+  // Pass B Virtual Match: match remaining unallocated active mounts up to pairQuota
+  for (const cand of g1InvolvingPairs) {
+    applyVirtualMatchOnL1(cand, getPairQuota(cand));
+    reserveClonedPartnersForPair(cand, 'passB');
+  }
+
+  // Pass B: Overflow up to pairQuota for any remaining waiting mounts
+  for (const cand of g1InvolvingPairs) {
+    allocateWaitingForPair(cand, 'passB');
+  }
+
+  for (const g1 of g1Nodes) {
+    for (const sex of ['M', 'F'] as Sex[]) {
+      const sources = waitingSources[g1.id][sex];
+      if (sources.length > 0) {
+        sources.sort((a, b) => b.weight - a.weight || b.count - a.count);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Niveau 2a — Prévention de pénurie G2+ (relais symétriques invariants par direction)
+  // ---------------------------------------------------------------------------
+  const pipeline2aNeed = makeSexRecord<number>(() => 0);
+  const pipeline2aSources = makeSexRecord<Pipeline2aSource[]>(() => []);
+
+  for (const entry of g2Entries) {
+    const {
+      g2,
+      bestG3Child,
+      recipe,
+      pairScore,
+      cycleTarget,
+      targetDir1,
+      targetDir2,
+      waitingBlock,
+    } = entry;
+    const [g1A, g1B] = recipe;
+    const [canonA, canonB] = g1A <= g1B ? [g1A, g1B] : [g1B, g1A];
+    const pairKey = `${canonA}|${canonB}`;
+
+    let covDir1 = (virtMatchedDir1[pairKey] ?? 0) + (l1EngagedDir1[pairKey] ?? 0);
+    let covDir2 = (virtMatchedDir2[pairKey] ?? 0) + (l1EngagedDir2[pairKey] ?? 0);
+    let remainingToCover = Math.max(0, cycleTarget - (covDir1 + covDir2));
+    if (remainingToCover <= 0) continue;
+
+    // Consume matched capacity from availableProjected strictly within targetDir1 / targetDir2
+    const availDir1 = Math.min(availableProjected[canonA].M, availableProjected[canonB].F);
+    const availDir2 =
+      canonA === canonB ? 0 : Math.min(availableProjected[canonA].F, availableProjected[canonB].M);
+
+    const needCap1 = Math.max(0, targetDir1 - covDir1);
+    const needCap2 = Math.max(0, targetDir2 - covDir2);
+
+    const usedCap1 = Math.min(availDir1, needCap1, remainingToCover);
+    remainingToCover -= usedCap1;
+    const usedCap2 = Math.min(availDir2, needCap2, remainingToCover);
+    remainingToCover -= usedCap2;
+
+    if (usedCap1 > 0) {
+      availableProjected[canonA].M -= usedCap1;
+      availableProjected[canonB].F -= usedCap1;
+      covDir1 += usedCap1;
+    }
+    if (usedCap2 > 0) {
+      availableProjected[canonA].F -= usedCap2;
+      availableProjected[canonB].M -= usedCap2;
+      covDir2 += usedCap2;
+    }
+
+    if (remainingToCover <= 0) continue;
+
+    const remAM = availableProjected[canonA].M;
+    const remAF = availableProjected[canonA].F;
+    const remBM = availableProjected[canonB].M;
+    const remBF = availableProjected[canonB].F;
 
     const candidates: {
       id: string;
@@ -1248,11 +1702,12 @@ function buildCaptureSuggestions({
       oppId: string;
       oppSex: Sex;
       unmatched: number;
+      isDir1: boolean;
     }[] = [
-      { id: g1A, sex: 'M', oppId: g1B, oppSex: 'F', unmatched: Math.max(0, remBF - remAM) },
-      { id: g1B, sex: 'F', oppId: g1A, oppSex: 'M', unmatched: Math.max(0, remAM - remBF) },
-      { id: g1A, sex: 'F', oppId: g1B, oppSex: 'M', unmatched: Math.max(0, remBM - remAF) },
-      { id: g1B, sex: 'M', oppId: g1A, oppSex: 'F', unmatched: Math.max(0, remAF - remBM) },
+      { id: canonA, sex: 'M', oppId: canonB, oppSex: 'F', unmatched: Math.max(0, remBF - remAM), isDir1: true },
+      { id: canonB, sex: 'F', oppId: canonA, oppSex: 'M', unmatched: Math.max(0, remAM - remBF), isDir1: true },
+      { id: canonA, sex: 'F', oppId: canonB, oppSex: 'M', unmatched: Math.max(0, remBM - remAF), isDir1: false },
+      { id: canonB, sex: 'M', oppId: canonA, oppSex: 'F', unmatched: Math.max(0, remAF - remBM), isDir1: false },
     ];
 
     candidates.sort((a, b) => {
@@ -1264,10 +1719,14 @@ function buildCaptureSuggestions({
       return a.sex.localeCompare(b.sex);
     });
 
-    // Passe 1 — Appariement des partenaires déjà projetés
+    // Passe 1 — Appariement des partenaires déjà projetés (respecte targetDir1 / targetDir2)
     for (const cand of candidates) {
-      if (remaining <= 0 || cand.unmatched <= 0) break;
-      const take = Math.min(remaining, cand.unmatched);
+      if (remainingToCover <= 0 || cand.unmatched <= 0) break;
+      const dirRoom = Math.max(
+        0,
+        cand.isDir1 ? targetDir1 - covDir1 : targetDir2 - covDir2
+      );
+      const take = Math.min(remainingToCover, cand.unmatched, dirRoom);
       if (take <= 0) continue;
       availableProjected[cand.oppId][cand.oppSex] = Math.max(
         0,
@@ -1281,19 +1740,23 @@ function buildCaptureSuggestions({
         score: pairScore,
         waitingBlock,
       });
-      remaining -= take;
+      if (cand.isDir1) covDir1 += take;
+      else covDir2 += take;
+      remainingToCover -= take;
     }
 
-    // Passe 2 — Complément équilibré invariant si remaining > 0 après la Passe 1
-    if (remaining > 0) {
-      const [canonA, canonB] = g1A <= g1B ? [g1A, g1B] : [g1B, g1A];
-      const dir1Count = Math.ceil(remaining / 2);
-      const dir2Count = Math.floor(remaining / 2);
+    // Passe 2 — Complément invariant par direction (maintient targetDir1 / targetDir2)
+    if (remainingToCover > 0) {
+      const def1 = Math.max(0, targetDir1 - covDir1);
+      const def2 = Math.max(0, targetDir2 - covDir2);
+      const addDir1 = Math.min(remainingToCover, def1);
+      const addDir2 = Math.min(remainingToCover - addDir1, def2);
+
       const allocations: { id: string; sex: Sex; count: number }[] = [
-        { id: canonA, sex: 'M', count: dir1Count },
-        { id: canonB, sex: 'F', count: dir1Count },
-        { id: canonA, sex: 'F', count: dir2Count },
-        { id: canonB, sex: 'M', count: dir2Count },
+        { id: canonA, sex: 'M', count: addDir1 },
+        { id: canonB, sex: 'F', count: addDir1 },
+        { id: canonA, sex: 'F', count: addDir2 },
+        { id: canonB, sex: 'M', count: addDir2 },
       ];
       for (const alloc of allocations) {
         if (alloc.count <= 0) continue;
@@ -1310,17 +1773,25 @@ function buildCaptureSuggestions({
   }
 
   // ---------------------------------------------------------------------------
-  // Niveau 2b — Extinction post-clonage (allocated > 0 mais projected === 0)
+  // Niveau 2b — Extinction post-clonage (allocated > 0 et projected < relayTarget)
   // ---------------------------------------------------------------------------
   const pipeline2bNeed = makeSexRecord<number>(() => 0);
   const pipeline2bSources = makeSexRecord<Pipeline2bSource[]>(() => []);
 
+  const g1PairByKey = new Map(g1InvolvingPairs.map((c) => [c.pairKey, c]));
+
   for (const g1 of g1Nodes) {
     const dInfo = demand.byNode[g1.id];
     if ((dInfo?.downstreamGrossNeed ?? 0) <= 0) continue;
+    const g1Sc = getStockForNode(stock, g1.id);
 
     for (const sex of ['M', 'F'] as Sex[]) {
-      if (getAllocated(g1.id, sex) <= 0 || getProjected(g1.id, sex) !== 0) {
+      const allocCount = getAllocated(g1.id, sex);
+      if (allocCount <= 0) {
+        continue;
+      }
+      const clonesAfterMating = Math.floor((g1Sc.sterile[sex] + allocCount) / 2);
+      if (clonesAfterMating > 0) {
         continue;
       }
 
@@ -1337,7 +1808,17 @@ function buildCaptureSuggestions({
         const partnerProj = getProjected(partnerId, opp);
         if (partnerProj <= 0) continue;
 
-        maxPartnerProjected = Math.max(maxPartnerProjected, partnerProj);
+        const cand = g1PairByKey.get(pairKey);
+        const targetCap = cand
+          ? g2ShortageById[cand.primaryTargetId]?.cycleTarget ?? getPairQuota(cand)
+          : partnerProj;
+        const remainingRoom = cand
+          ? Math.max(0, targetCap - (pairClaimedTotal[pairKey] ?? 0))
+          : partnerProj;
+        const effectivePartnerProj = Math.min(partnerProj, remainingRoom);
+        if (effectivePartnerProj <= 0) continue;
+
+        maxPartnerProjected = Math.max(maxPartnerProjected, effectivePartnerProj);
         if (info.priorityScore > bestScore) {
           bestScore = info.priorityScore;
           bestPartner = meta.byId[partnerId];
@@ -1348,9 +1829,11 @@ function buildCaptureSuggestions({
 
       if (maxPartnerProjected > 0 && bestPartner) {
         const relayTarget = Math.min(2, maxPartnerProjected);
-        const alreadyPlanned =
-          immediateNeed[g1.id][sex] + pipeline2aNeed[g1.id][sex];
-        const extra = Math.max(0, relayTarget - alreadyPlanned);
+        const alreadyCovered =
+          getProjected(g1.id, sex) +
+          immediateNeed[g1.id][sex] +
+          pipeline2aNeed[g1.id][sex];
+        const extra = Math.max(0, relayTarget - alreadyCovered);
         if (extra > 0) {
           pipeline2bNeed[g1.id][sex] = extra;
           pipeline2bSources[g1.id][sex].push({
@@ -1365,13 +1848,15 @@ function buildCaptureSuggestions({
   }
 
   // ---------------------------------------------------------------------------
-  // Niveau 3 — Besoin théorique restant (longterm) & assemblage
+  // Niveau 3 — Besoin théorique restant (longterm) & assemblage transparent
   // ---------------------------------------------------------------------------
   interface DraftCapture {
     nodeId: string;
     sex: Sex;
     urgency: CaptureUrgency;
     immediateCount: number;
+    urgentCount: number;
+    relayCount: number;
     recommendedCount: number;
     priorityScore: number;
     impactLabel: string;
@@ -1397,8 +1882,7 @@ function buildCaptureSuggestions({
 
       const urgency: CaptureUrgency =
         imm > 0 ? 'immediate' : pipe > 0 ? 'pipeline' : 'longterm';
-      const immediateCount =
-        urgency === 'longterm' ? 0 : Math.min(6, imm + pipe);
+      const immediateCount = urgency === 'longterm' ? 0 : imm + pipe;
       const recommendedCount = Math.max(longterm, immediateCount);
 
       let priorityScore = 0;
@@ -1422,10 +1906,38 @@ function buildCaptureSuggestions({
           impactLabel = `Débloque G${top.partnerNode.generation} ${top.partnerNode.name}`;
         }
 
-        if (top && activeSources.length === 1) {
-          reason = `Débloque ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)} en attente`;
-        } else if (top) {
-          reason = `Débloque ${totalWaiting} montures (dont ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)}) en attente`;
+        const immBase =
+          top && activeSources.length === 1
+            ? `Débloque ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)}`
+            : top
+            ? `Débloque ${totalWaiting} montures (dont ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)})`
+            : `Débloque ${imm} monture${imm > 1 ? 's' : ''}`;
+
+        if (pipe > 0) {
+          const s2a = [...pipeline2aSources[g1.id][sex]].sort(
+            (a, b) => b.score - a.score
+          );
+          const s2b = [...pipeline2bSources[g1.id][sex]].sort(
+            (a, b) => b.score - a.score
+          );
+          let pipeLabel: string;
+          if (p2a > 0 && s2a.length > 0) {
+            const uniqueG2Names = Array.from(new Set(s2a.map((s) => s.g2Node.name)));
+            if (uniqueG2Names.length === 1 && p2b === 0) {
+              pipeLabel = `${pipe} relais G2 ${uniqueG2Names[0]}`;
+            } else {
+              pipeLabel = `${pipe} relais G2 (dont ${s2a[0].g2Node.name})`;
+            }
+          } else if (p2b > 0 && s2b.length > 0) {
+            pipeLabel = s2b[0].targetNode
+              ? `${pipe} relais G${s2b[0].targetNode.generation} ${s2b[0].targetNode.name}`
+              : `${pipe} relais post-clonage`;
+          } else {
+            pipeLabel = `${pipe} relais G2+`;
+          }
+          reason = `${immBase} + ${pipeLabel}`;
+        } else {
+          reason = `${immBase} en attente`;
         }
       } else if (urgency === 'pipeline') {
         const s2a = [...pipeline2aSources[g1.id][sex]].sort(
@@ -1485,6 +1997,8 @@ function buildCaptureSuggestions({
         sex,
         urgency,
         immediateCount,
+        urgentCount: imm,
+        relayCount: pipe,
         recommendedCount,
         priorityScore: Math.round(priorityScore),
         impactLabel,

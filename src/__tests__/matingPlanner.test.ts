@@ -166,7 +166,7 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
   it('detects Level 2b post-cloning extinction and keeps longterm immediateCount at 0', () => {
     const stock: SpeciesStock = {
       amande: { fecond: { M: 1, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
-      ebene: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 2 }, sterile: { M: 0, F: 0 } },
+      ebene: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 4 } },
     };
 
     const plan = buildMatingPlan(
@@ -185,7 +185,7 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
     expect(amandeM?.immediateCount).toBe(2);
     expect(amandeM?.reason).toBe('Stock épuisé après clonage');
 
-    // Check urgency ordering & longterm invariant across a fresh species
+    // Check urgency ordering & longterm invariant across a fresh species (no cap at 6)
     const freshPlan = buildMatingPlan(
       'dragodinde',
       {},
@@ -194,7 +194,6 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
       DEFAULT_POLICY
     );
     for (const cap of freshPlan.captureSuggestions) {
-      expect(cap.immediateCount).toBeLessThanOrEqual(6);
       if (cap.urgency === 'longterm') {
         expect(cap.immediateCount).toBe(0);
       }
@@ -203,9 +202,9 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
   });
 
   it('combines Level 2a Pass 1 partner matching with Pass 2 balanced complement and formats G3 goal vs pivot reason', () => {
-    // 1 fertile doree F (no fecond): Pass 1 matches 1 amande M, Pass 2 adds pairAdd=min(2, 3-1)=2 on the highest-deficit orientation
+    // 2 sterile doree F (projected = 1, active = 0): Pass 1 matches 1 amande M, Pass 2 adds balanced complement
     const stock: SpeciesStock = {
-      doree: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 1 }, sterile: { M: 0, F: 0 } },
+      doree: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 2 } },
     };
 
     const g3GoalPlan = buildMatingPlan(
@@ -219,7 +218,7 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
       (c) => c.nodeId === 'amande' && c.sex === 'M'
     );
     expect(amandeGoal?.urgency).toBe('pipeline');
-    expect(amandeGoal?.immediateCount).toBe(3);
+    expect(amandeGoal?.immediateCount).toBe(2);
     expect(amandeGoal?.reason).toContain('(succès G3)');
 
     // When G3 ebene birth is already achieved and we target G4 amande_ebene -> pivot reason!
@@ -239,10 +238,10 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
   });
 
   it('allocates Level 2a to all unmatched candidates on a tie and deducts consumed partners across G2s', () => {
-    // Both amande M (1 fertile) and doree M (1 fertile) create a tie on unmatched = 1 for amande F and doree F
+    // Both amande M (2 sterile -> proj 1) and doree M (2 sterile -> proj 1) create a tie on unmatched = 1 for amande F and doree F
     const tieStock: SpeciesStock = {
-      amande: { fecond: { M: 0, F: 0 }, fertile: { M: 1, F: 0 }, sterile: { M: 0, F: 0 } },
-      doree: { fecond: { M: 0, F: 0 }, fertile: { M: 1, F: 0 }, sterile: { M: 0, F: 0 } },
+      amande: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 2, F: 0 } },
+      doree: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 2, F: 0 } },
     };
 
     const tiePlan = buildMatingPlan(
@@ -259,16 +258,16 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
     const doreeF = tiePlan.captureSuggestions.find(
       (c) => c.nodeId === 'doree' && c.sex === 'F'
     );
-    // Pass 1 allocates +1 to both amande F and doree F; Pass 2 adds remaining=1 to one orientation
+    // Pass 1 allocates +1 to both amande F and doree F; Pass 2 adds remaining=1 to dir1
     expect(amandeF?.urgency).toBe('pipeline');
     expect(doreeF?.urgency).toBe('pipeline');
     expect(amandeF?.immediateCount).toBeGreaterThanOrEqual(1);
     expect(doreeF?.immediateCount).toBeGreaterThanOrEqual(1);
     expect((amandeF?.immediateCount ?? 0) + (doreeF?.immediateCount ?? 0)).toBe(3);
 
-    // When 1 fertile doree F is already consumed in Pass 1 by amande_doree, doree_rousse must not double-count it for rousse M
+    // When 1 projected doree F (2 steriles) is already consumed in Pass 1 by amande_doree, doree_rousse must not double-count it for rousse M
     const sharedStock: SpeciesStock = {
-      doree: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 1 }, sterile: { M: 0, F: 0 } },
+      doree: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 2 } },
     };
     const sharedPlan = buildMatingPlan(
       'dragodinde',
@@ -280,7 +279,7 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
     const rousseM = sharedPlan.captureSuggestions.find(
       (c) => c.nodeId === 'rousse' && c.sex === 'M'
     );
-    // doree_rousse sees 0 available doree F (consumed by amande_doree in Pass 1), so Pass 2 allocates pairAdd=2 (not 1+2=3)
+    // doree_rousse sees 0 available doree F (consumed by amande_doree in Pass 1), so Pass 2 allocates balanced dir2 (2)
     expect(rousseM?.urgency).toBe('pipeline');
     expect(rousseM?.immediateCount).toBe(2);
   });
@@ -617,5 +616,182 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
     expect(mergedAmande).toBeDefined();
     expect(mergedAmande!.recommendedCount).toBe(0);
     expect(mergedAmande!.proportionPercent).toBe(0);
+  });
+
+  it('keeps captureSuggestions strictly invariant when promoting all Non fécondes (fertile) to Fécondes (fecond)', () => {
+    const promoteAllFertile = (stock: SpeciesStock): SpeciesStock => {
+      const promoted: SpeciesStock = {};
+      for (const [id, sc] of Object.entries(stock)) {
+        promoted[id] = {
+          fecond: {
+            M: sc.fecond.M + sc.fertile.M,
+            F: sc.fecond.F + sc.fertile.F,
+          },
+          fertile: { M: 0, F: 0 },
+          sterile: { M: sc.sterile.M, F: sc.sterile.F },
+        };
+      }
+      return promoted;
+    };
+
+    const scenarios: {
+      species: 'dragodinde' | 'muldo' | 'volkorne';
+      stock: SpeciesStock;
+      births?: Record<string, boolean>;
+      settings?: Partial<SpeciesSettings>;
+    }[] = [
+      {
+        species: 'volkorne',
+        stock: {
+          orchidee: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 2 }, sterile: { M: 0, F: 0 } },
+          ebene: { fecond: { M: 1, F: 0 }, fertile: { M: 0, F: 1 }, sterile: { M: 0, F: 0 } },
+          orchidee_ebene: { fecond: { M: 0, F: 1 }, fertile: { M: 1, F: 1 }, sterile: { M: 0, F: 0 } },
+          pourpre_ebene: { fecond: { M: 0, F: 0 }, fertile: { M: 2, F: 1 }, sterile: { M: 0, F: 0 } },
+        },
+        births: { pourpre_indigo: true },
+      },
+      {
+        species: 'dragodinde',
+        stock: {
+          amande: { fecond: { M: 2, F: 0 }, fertile: { M: 5, F: 2 }, sterile: { M: 1, F: 0 } },
+          rousse: { fecond: { M: 1, F: 0 }, fertile: { M: 2, F: 1 }, sterile: { M: 0, F: 0 } },
+          ebene: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 2 }, sterile: { M: 0, F: 0 } },
+        },
+      },
+      {
+        species: 'muldo',
+        stock: {
+          dore: { fecond: { M: 1, F: 0 }, fertile: { M: 2, F: 1 }, sterile: { M: 0, F: 0 } },
+          pourpre: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 3 }, sterile: { M: 0, F: 0 } },
+          dore_pourpre: { fecond: { M: 1, F: 0 }, fertile: { M: 1, F: 2 }, sterile: { M: 0, F: 0 } },
+        },
+      },
+    ];
+
+    for (const sc of scenarios) {
+      const before = buildMatingPlan(
+        sc.species,
+        sc.stock,
+        { captures: {}, births: sc.births ?? {} },
+        { ...DEFAULT_SETTINGS, ...(sc.settings ?? {}) },
+        DEFAULT_POLICY
+      );
+      const after = buildMatingPlan(
+        sc.species,
+        promoteAllFertile(sc.stock),
+        { captures: {}, births: sc.births ?? {} },
+        { ...DEFAULT_SETTINGS, ...(sc.settings ?? {}) },
+        DEFAULT_POLICY
+      );
+
+      expect(after.captureSuggestions).toEqual(before.captureSuggestions);
+    }
+  });
+
+  it('guarantees strict monotonicity (zero ping-pong, uncapped immediateCount > 6, transparent imm+pipe breakdown)', () => {
+    // 1) Transparent breakdown & no artificial cap at 6:
+    //    8 G1 Orchidée F in stock waiting -> 8 G1 Ébène M needed (exceeds 6!)
+    const bigStock: SpeciesStock = {
+      orchidee: { fecond: { M: 0, F: 2 }, fertile: { M: 0, F: 6 }, sterile: { M: 0, F: 0 } },
+    };
+    const bigPlan = buildMatingPlan(
+      'volkorne',
+      bigStock,
+      { captures: {}, births: { pourpre_ebene: true, indigo_ebene: true, pourpre_orchidee: true, orchidee_indigo: true, pourpre_indigo: true } },
+      { ...DEFAULT_SETTINGS, targetNodeId: 'amande' },
+      DEFAULT_POLICY
+    );
+    const ebeneMNeed = bigPlan.captureSuggestions.find(
+      (c) => c.nodeId === 'ebene' && c.sex === 'M'
+    );
+    expect(ebeneMNeed).toBeDefined();
+    expect(ebeneMNeed!.urgency).toBe('immediate');
+    expect(ebeneMNeed!.immediateCount).toBeGreaterThan(6);
+
+    // 2) Volkorne Orchidée / Ébène + G2: simulate capturing EVERY recommended mount one by one
+    //    in BOTH urgent-first AND relay-first order -> strict -1 total per capture, zero unplanned immediate!
+    const volkInitialStock: SpeciesStock = {
+      orchidee: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 2 }, sterile: { M: 0, F: 0 } },
+      ebene_orchidee: { fecond: { M: 0, F: 1 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
+    };
+    const volkAch = {
+      captures: {},
+      births: {
+        pourpre_ebene: true,
+        indigo_ebene: true,
+        pourpre_orchidee: true,
+        orchidee_indigo: true,
+        pourpre_indigo: true,
+      },
+    };
+    const volkSettings: SpeciesSettings = {
+      ...DEFAULT_SETTINGS,
+      targetGeneration: 3,
+      targetNodeId: null,
+    };
+
+    const plan0 = buildMatingPlan('volkorne', volkInitialStock, volkAch, volkSettings, DEFAULT_POLICY);
+    const actionable0 = plan0.captureSuggestions.filter((c) => c.immediateCount > 0);
+    expect(actionable0.length).toBeGreaterThanOrEqual(2);
+
+    // Verify transparent imm + pipe breakdown when both > 0
+    const urgentWithRelay = actionable0.find(
+      (c) => (c.urgentCount ?? 0) > 0 && (c.relayCount ?? 0) > 0
+    );
+    expect(urgentWithRelay).toBeDefined();
+    expect(urgentWithRelay!.reason).toContain('relais G2');
+
+    // Build flat capture queue: first from top (urgent first), then reversed (relay first)
+    const queueForward: { nodeId: string; sex: 'M' | 'F' }[] = [];
+    for (const cap of actionable0) {
+      for (let i = 0; i < cap.immediateCount; i++) {
+        queueForward.push({ nodeId: cap.nodeId, sex: cap.sex });
+      }
+    }
+    const plannedKeySet = new Set(actionable0.map((c) => `${c.nodeId}_${c.sex}`));
+
+    for (const queue of [queueForward, [...queueForward].reverse()]) {
+      const simStock: SpeciesStock = JSON.parse(JSON.stringify(volkInitialStock));
+      let prevTotal = queue.length;
+      let prevByKey = new Map(
+        actionable0.map((c) => [`${c.nodeId}_${c.sex}`, c.immediateCount])
+      );
+
+      for (const item of queue) {
+        const curRemainingForItem = prevByKey.get(`${item.nodeId}_${item.sex}`) ?? 0;
+        if (curRemainingForItem === 0) {
+          // Already satisfied early via 2-into-1 cloning recovery of mated mounts
+          continue;
+        }
+
+        if (!simStock[item.nodeId]) {
+          simStock[item.nodeId] = {
+            fecond: { M: 0, F: 0 },
+            fertile: { M: 0, F: 0 },
+            sterile: { M: 0, F: 0 },
+          };
+        }
+        simStock[item.nodeId].fertile[item.sex] += 1;
+
+        const nextPlan = buildMatingPlan('volkorne', simStock, volkAch, volkSettings, DEFAULT_POLICY);
+        const nextActionable = nextPlan.captureSuggestions.filter((c) => c.immediateCount > 0);
+        const nextTotal = nextActionable.reduce((s, c) => s + c.immediateCount, 0);
+
+        // No unplanned immediate or pipeline capture may appear outside initial planned cards
+        for (const cap of nextActionable) {
+          const k = `${cap.nodeId}_${cap.sex}`;
+          expect(plannedKeySet.has(k)).toBe(true);
+          expect(cap.immediateCount).toBeLessThanOrEqual(prevByKey.get(k) ?? 0);
+        }
+        // Strict decrease at every single capture
+        expect(nextTotal).toBeLessThan(prevTotal);
+        prevTotal = nextTotal;
+        prevByKey = new Map(
+          nextActionable.map((c) => [`${c.nodeId}_${c.sex}`, c.immediateCount])
+        );
+      }
+
+      expect(prevTotal).toBe(0);
+    }
   });
 });

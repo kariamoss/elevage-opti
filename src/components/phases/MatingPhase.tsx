@@ -24,7 +24,12 @@ import { MountBadge } from '../common/MountBadge';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { SexIcon } from '../common/SexIcon';
 import { createMountSearchMatcher } from '../../utils/search';
-import { resolveMatingLineTransition } from '../../utils/matingSelection';
+import {
+  MatingLineSnapshot,
+  getOrderedPlannedReadyLines,
+  groupIncompleteLinesByGen,
+  resolveMatingLineTransition,
+} from '../../utils/matingSelection';
 
 function getMatingAnchor(
   lineId: string,
@@ -73,7 +78,7 @@ export const MatingPhase: React.FC = () => {
   const ach = state.achievements[sp];
   const autoReoptimize = state.autoReoptimizeMating;
 
-  const [failDrawerPinned, setFailDrawerPinned] = useState(false);
+  const [expandedFailureLineId, setExpandedFailureLineId] = useState<string | null>(null);
   const [failSearch, setFailSearch] = useState('');
   const [failShowAllAncestors, setFailShowAllAncestors] = useState(false);
   const [failReproMode, setFailReproMode] = useState(false);
@@ -87,8 +92,9 @@ export const MatingPhase: React.FC = () => {
   );
   const [highlightedLineIds, setHighlightedLineIds] = useState<Set<string>>(() => new Set());
   const prevPlannedReadyOrderRef = useRef<string[]>([]);
+  const prevLinesSnapshotRef = useRef<MatingLineSnapshot[]>([]);
+  const prevReoptNonceRef = useRef<number | null>(null);
   const prevSpeciesRef = useRef(sp);
-  const prevOpenFailLineIdRef = useRef<string | null>(null);
 
   const isBeginnerStep2 =
     state.onboarding.mode === 'beginner_guide' &&
@@ -104,19 +110,19 @@ export const MatingPhase: React.FC = () => {
   };
 
   const closeFailDrawer = () => {
-    setFailDrawerPinned(false);
+    setExpandedFailureLineId(null);
     resetFailDrawerState();
   };
 
   const toggleFailDrawer = (lineId: string, canSelect: boolean) => {
-    if (failDrawerPinned && activeKeyboardLine?.id === lineId) {
+    if (expandedFailureLineId === lineId) {
       closeFailDrawer();
       return;
     }
     if (canSelect) {
       setSelectedKeyboardLineId(lineId);
     }
-    setFailDrawerPinned(true);
+    setExpandedFailureLineId(lineId);
     resetFailDrawerState();
   };
 
@@ -178,28 +184,14 @@ export const MatingPhase: React.FC = () => {
     return { activeLines: active, completedLines: completed };
   }, [activeMatingLines]);
 
-  const groupedByGen = useMemo(() => {
-    const map = new Map<number, MatingLine[]>();
-    for (const line of activeLines) {
-      const list = map.get(line.targetGeneration) ?? [];
-      list.push(line);
-      map.set(line.targetGeneration, list);
-    }
-    return Array.from(map.entries()).sort((a, b) => b[0] - a[0]);
-  }, [activeLines]);
+  const groupedByGen = useMemo(
+    () => groupIncompleteLinesByGen(activeLines),
+    [activeLines]
+  );
 
   // Actionable lines ordered as rendered (for 1/2/3 & ArrowUp/ArrowDown keyboard targeting)
   const { plannedReady, overflowReady, actionableLines } = useMemo(() => {
-    const planned: MatingLine[] = [];
-    for (const [, lines] of groupedByGen) {
-      for (const l of lines) {
-        const availM = stock[l.maleId]?.fecond.M ?? 0;
-        const availF = stock[l.femaleId]?.fecond.F ?? 0;
-        if (availM >= 1 && availF >= 1) {
-          planned.push(l);
-        }
-      }
-    }
+    const planned = getOrderedPlannedReadyLines(groupedByGen, stock);
     const overflow: MatingLine[] = [];
     if (completedOpen) {
       for (const l of completedLines) {
@@ -261,26 +253,39 @@ export const MatingPhase: React.FC = () => {
     return { total, groups };
   }, [computedPlan.restingMounts]);
 
-  // Move keyboard selection & pinned failure drawer cleanly to the next line when current line finishes or reoptimizes
+  // Move keyboard selection & close failure drawer cleanly when lines finish, reoptimize, or focus changes
   useLayoutEffect(() => {
     const speciesChanged = prevSpeciesRef.current !== sp;
     const plannedReadyIds = plannedReady.map((l) => l.id);
     const overflowReadyIds = overflowReady.map((l) => l.id);
+    const linesSnapshot: MatingLineSnapshot[] = activeMatingLines.map((l) => ({
+      id: l.id,
+      plannedCount: l.plannedCount,
+      completedCount: l.completedCount,
+    }));
+    const currentReoptNonce =
+      lastReoptimizeEvent && lastReoptimizeEvent.species === sp
+        ? lastReoptimizeEvent.nonce
+        : null;
 
     const transition = resolveMatingLineTransition({
       speciesChanged,
       selectedLineId: selectedKeyboardLineId,
-      failDrawerPinned,
+      expandedFailureLineId,
       prevPlannedReadyIds: prevPlannedReadyOrderRef.current,
       plannedReadyIds,
       overflowReadyIds,
+      prevLinesSnapshot: prevLinesSnapshotRef.current,
+      linesSnapshot,
+      prevReoptimizeNonce: prevReoptNonceRef.current,
+      reoptimizeNonce: currentReoptNonce,
     });
 
     if (transition.nextSelectedLineId !== selectedKeyboardLineId) {
       setSelectedKeyboardLineId(transition.nextSelectedLineId);
     }
-    if (transition.nextFailDrawerPinned !== failDrawerPinned) {
-      setFailDrawerPinned(transition.nextFailDrawerPinned);
+    if (transition.nextExpandedFailureLineId !== expandedFailureLineId) {
+      setExpandedFailureLineId(transition.nextExpandedFailureLineId);
     }
     if (transition.shouldResetFailInputs) {
       resetFailDrawerState();
@@ -288,7 +293,17 @@ export const MatingPhase: React.FC = () => {
 
     prevSpeciesRef.current = sp;
     prevPlannedReadyOrderRef.current = plannedReadyIds;
-  }, [sp, plannedReady, overflowReady, selectedKeyboardLineId, failDrawerPinned]);
+    prevLinesSnapshotRef.current = linesSnapshot;
+    prevReoptNonceRef.current = currentReoptNonce;
+  }, [
+    sp,
+    activeMatingLines,
+    plannedReady,
+    overflowReady,
+    selectedKeyboardLineId,
+    expandedFailureLineId,
+    lastReoptimizeEvent,
+  ]);
 
   const activeKeyboardLine = useMemo(() => {
     if (actionableLines.length === 0) return null;
@@ -299,27 +314,15 @@ export const MatingPhase: React.FC = () => {
     return actionableLines[0];
   }, [actionableLines, selectedKeyboardLineId]);
 
-  const openFailLineId =
-    failDrawerPinned && activeKeyboardLine ? activeKeyboardLine.id : null;
-
-  useLayoutEffect(() => {
-    if (prevOpenFailLineIdRef.current !== openFailLineId) {
-      if (openFailLineId !== null) {
-        resetFailDrawerState();
-      }
-      prevOpenFailLineIdRef.current = openFailLineId;
-    }
-  }, [openFailLineId]);
-
   // Close failure drawer on Escape
   useEffect(() => {
-    if (!failDrawerPinned) return;
+    if (!expandedFailureLineId) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeFailDrawer();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [failDrawerPinned]);
+  }, [expandedFailureLineId]);
 
   // Fast keyboard shortcuts (1 = Cible M, 2 = Cible F, 3 = Echec, Up/Down = switch target row, R = Reoptimize)
   useEffect(() => {
@@ -349,17 +352,23 @@ export const MatingPhase: React.FC = () => {
         const idx = actionableLines.findIndex((l) => l.id === activeKeyboardLine.id);
         const delta = e.key === 'ArrowDown' ? 1 : -1;
         const nextIdx = (idx + delta + actionableLines.length) % actionableLines.length;
-        setSelectedKeyboardLineId(actionableLines[nextIdx].id);
+        const nextId = actionableLines[nextIdx].id;
+        if (nextId !== activeKeyboardLine.id) {
+          setExpandedFailureLineId(null);
+          resetFailDrawerState();
+        }
+        setSelectedKeyboardLineId(nextId);
         return;
       }
 
       const lineId = activeKeyboardLine.id;
+      const isLineFailOpen = expandedFailureLineId === lineId;
 
       if (e.key === '1' || e.key === '2') {
         e.preventDefault();
         const sex: Sex = e.key === '1' ? 'M' : 'F';
         const anchor = getMatingAnchor(lineId, null, sex);
-        if (failDrawerPinned && failReproMode) {
+        if (isLineFailOpen && failReproMode) {
           const next = [...pendingFailBabies, { nodeId: activeKeyboardLine.targetId, sex }];
           if (next.length >= 2) {
             commitBabiesForLine(activeKeyboardLine, next, anchor);
@@ -374,7 +383,7 @@ export const MatingPhase: React.FC = () => {
       } else if (e.key === '3') {
         e.preventDefault();
         recordMatingAttempt(lineId, 'fail');
-        if (failDrawerPinned) {
+        if (isLineFailOpen) {
           resetFailDrawerState();
         }
       }
@@ -384,7 +393,7 @@ export const MatingPhase: React.FC = () => {
   }, [
     activeKeyboardLine,
     actionableLines,
-    failDrawerPinned,
+    expandedFailureLineId,
     failReproMode,
     pendingFailBabies,
     recordMatingAttempt,
@@ -544,8 +553,7 @@ export const MatingPhase: React.FC = () => {
     const canTargetKeyboard = canMateNow && (!isCompletedByCount || completedOpen);
     const isKeyboardTarget = activeKeyboardLine?.id === line.id;
     const isRecentlyChanged = highlightedLineIds.has(line.id);
-    const isFailOpen =
-      failDrawerPinned && activeKeyboardLine?.id === line.id && canMateNow;
+    const isFailOpen = expandedFailureLineId === line.id && canMateNow;
     const failureOutcomes = isFailOpen
       ? getPossibleFailureOutcomes(
           sp,
@@ -636,6 +644,10 @@ export const MatingPhase: React.FC = () => {
             )
           ) {
             return;
+          }
+          if (line.id !== activeKeyboardLine?.id) {
+            setExpandedFailureLineId(null);
+            resetFailDrawerState();
           }
           setSelectedKeyboardLineId(line.id);
         }}

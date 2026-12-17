@@ -28,6 +28,8 @@ export function mergeCaptureSessionSuggestions(
       sex: st.sex,
       urgency: st.urgency,
       immediateCount: Math.max(0, st.target - st.done),
+      urgentCount: live?.urgentCount,
+      relayCount: live?.relayCount,
       recommendedCount: live?.recommendedCount ?? 0,
       priorityScore: live?.priorityScore ?? 0,
       impactLabel: st.impactLabel,

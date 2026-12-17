@@ -140,6 +140,8 @@ export interface CaptureSuggestion {
   sex: Sex;
   urgency: CaptureUrgency;
   immediateCount: number;
+  urgentCount?: number;
+  relayCount?: number;
   recommendedCount: number;
   priorityScore: number;
   impactLabel: string;

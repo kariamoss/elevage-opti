@@ -123,14 +123,14 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
     expect(totalResting).toBe(19);
 
     // 1) Level 1 inPipeline must NOT deduct uncloned G1 steriles:
-    //    5 G1 M (2 amande M + 3 rousse M) are waiting for doree F (0 fertile, 0 sterile).
-    //    With Level 2a relay needs on top, doree F reaches cap 6 and stays immediate even if 4 doree F steriles exist.
+    //    G1 M waiting for doree F + Level 2a relay need gives the true uncapped total (8),
+    //    and adding 4 uncloned doree F steriles (2 projected) only reduces Level 2a by 2 (down to 6).
     const doreeF = plan.captureSuggestions.find(
       (c) => c.nodeId === 'doree' && c.sex === 'F'
     );
     expect(doreeF).toBeDefined();
     expect(doreeF?.urgency).toBe('immediate');
-    expect(doreeF?.immediateCount).toBe(6);
+    expect(doreeF?.immediateCount).toBe(8);
 
     // Even if doree F had 4 uncloned steriles, Level 1 must still keep all 5 immediate captures
     // (whereas 4 fertile in enclosure drops immediateNeed to 5 - 4 = 1).
@@ -153,7 +153,7 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
       (c) => c.nodeId === 'doree' && c.sex === 'F'
     );
     expect(doreeFWithSteriles?.urgency).toBe('immediate');
-    expect(doreeFWithSteriles?.immediateCount).toBe(5);
+    expect(doreeFWithSteriles?.immediateCount).toBe(6);
 
     const stockWithG1Fertile: SpeciesStock = {
       ...stock,
@@ -312,7 +312,7 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
     // cycleTargetCap adapted up to 6 -> split 3 + 3 across orientations
     expect((amandeM?.immediateCount ?? 0) + (amandeF?.immediateCount ?? 0)).toBe(6);
     expect(amandeF?.reason).toBe(
-      'Débloque 9 G2 Amande-Rousse ♀ — manque G2 Amande-Dorée ♂'
+      'Débloque 8 G2 Amande-Rousse ♀ — manque G2 Amande-Dorée ♂'
     );
   });
 
