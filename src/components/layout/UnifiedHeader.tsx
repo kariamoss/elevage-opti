@@ -298,7 +298,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                   Élevage<span className="text-amber-400">.opti</span>
                 </span>
                 <span className="hidden sm:inline-block rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs font-semibold text-zinc-300">
-                  3.7
+                  3.8
                 </span>
                 {workspaceMode === 'elevage' && state.almanaxBonusActive && (
                   <span className="inline-flex items-center gap-1.5 rounded bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-amber-400/40">
