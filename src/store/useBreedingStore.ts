@@ -17,6 +17,16 @@ import {
   markTutorialPending,
   readTutorialStatus,
 } from './demoTutorialState';
+import {
+  ActionLogEntry,
+  ActionLogKind,
+  appendActionLogEntry,
+  clearStoredActionLog,
+  computeStockDeltas,
+  createActionLogEntry,
+  readActionLog,
+  writeActionLog,
+} from '../utils/actionLog';
 
 export { computeReoptimizedRemainingLines };
 export type {
@@ -726,6 +736,7 @@ export function applyMatingAttemptToDraft(
   // 2. Update line counters & offspring
   line.completedCount += 1;
   draft.stats[species].totalMatings += 1;
+  let newlyUnlockedFallback = false;
 
   if (outcome === 'target_M' || outcome === 'target_F') {
     const babySex: Sex = outcome === 'target_M' ? 'M' : 'F';
@@ -745,6 +756,9 @@ export function applyMatingAttemptToDraft(
       fbCounts.fertile[baby.sex] += 1;
       const babyNode = meta.byId[baby.nodeId];
       if (babyNode && babyNode.generation >= 2) {
+        if (!draft.achievements[species].births[baby.nodeId]) {
+          newlyUnlockedFallback = true;
+        }
         draft.achievements[species].births[baby.nodeId] = true;
       }
     }
@@ -769,6 +783,9 @@ export function applyMatingAttemptToDraft(
       fbCounts.fertile[baby.sex] += 1;
       const babyNode = meta.byId[baby.nodeId];
       if (babyNode && babyNode.generation >= 2) {
+        if (!draft.achievements[species].births[baby.nodeId]) {
+          newlyUnlockedFallback = true;
+        }
         draft.achievements[species].births[baby.nodeId] = true;
       }
     }
@@ -782,7 +799,12 @@ export function applyMatingAttemptToDraft(
     const canCheckEarlyClose =
       (line.isMissingAchievement || wasMissingBeforeAction) && nowAchieved;
 
-    if (justFinishedByCount || ranOutOfParents || canCheckEarlyClose) {
+    if (
+      justFinishedByCount ||
+      ranOutOfParents ||
+      canCheckEarlyClose ||
+      newlyUnlockedFallback
+    ) {
       const reopt = computeReoptimizedRemainingLines(
         species,
         lines,
@@ -796,7 +818,12 @@ export function applyMatingAttemptToDraft(
         }
       );
 
-      if (justFinishedByCount || ranOutOfParents || reopt.closedActedLine) {
+      if (
+        justFinishedByCount ||
+        ranOutOfParents ||
+        reopt.closedActedLine ||
+        newlyUnlockedFallback
+      ) {
         draft.sessionLines[species] = reopt.lines;
         return {
           applied: true,
@@ -1266,6 +1293,233 @@ function cloneSnapshot(state: PersistedState): Omit<PersistedState, 'activeTab'>
   );
 }
 
+export interface MutationReturn {
+  applied: boolean;
+  changedLineIds?: string[];
+  reoptSpecies?: SpeciesId;
+}
+
+export interface MutationOptions {
+  celebrateOnUnlock?: { anchor?: CelebrationAnchor };
+  logKind?: ActionLogKind;
+  logSpecies?: SpeciesId;
+}
+
+export interface StorePendingEffect {
+  nonce: number;
+  toast?: { text: string; tone: 'info' | 'success' | 'error'; canUndo: boolean };
+  persistActionLog?: boolean;
+}
+
+export interface StoreAtom {
+  present: PersistedState;
+  undoStack: UndoEntry[];
+  actionLog: ActionLogEntry[];
+  lastReoptimizeEvent: ReoptimizeEvent | null;
+  celebrationEvent: CelebrationEvent | null;
+  nextCelebrationId: number;
+  undoEventNonce: number;
+  effectNonce: number;
+  lastEffect: StorePendingEffect | null;
+}
+
+export function createInitialStoreAtom(
+  initialState: PersistedState,
+  initialActionLog: ActionLogEntry[] = []
+): StoreAtom {
+  return {
+    present: initialState,
+    undoStack: [],
+    actionLog: initialActionLog,
+    lastReoptimizeEvent: null,
+    celebrationEvent: null,
+    nextCelebrationId: 1,
+    undoEventNonce: 0,
+    effectNonce: 0,
+    lastEffect: null,
+  };
+}
+
+/**
+ * Pure atomic mutation + undo snapshot + real stock diff action log.
+ * Safe under React StrictMode double-invocation (zero external side effects).
+ */
+export function applyMutationWithUndo(
+  prev: StoreAtom,
+  label: string,
+  mutator: (draft: PersistedState) => void | boolean | MutationReturn,
+  options?: MutationOptions
+): StoreAtom {
+  const snap = cloneSnapshot(prev.present);
+  const next: PersistedState = JSON.parse(JSON.stringify(prev.present));
+  const rawResult = mutator(next);
+
+  const applied =
+    rawResult === false
+      ? false
+      : typeof rawResult === 'object' && rawResult !== null && rawResult.applied === false
+      ? false
+      : true;
+
+  if (!applied) {
+    return prev;
+  }
+
+  let celebrationEvent = prev.celebrationEvent;
+  let nextCelebrationId = prev.nextCelebrationId;
+  if (options?.celebrateOnUnlock) {
+    const sid = prev.present.activeSpecies;
+    const detected = detectAchievementCelebration(
+      sid,
+      prev.present.achievements[sid],
+      next.achievements[sid]
+    );
+    if (detected) {
+      celebrationEvent = {
+        ...detected,
+        anchor: options.celebrateOnUnlock.anchor,
+        id: nextCelebrationId,
+      };
+      nextCelebrationId += 1;
+    }
+  }
+
+  const nextEffectNonce = prev.effectNonce + 1;
+  let lastReoptimizeEvent = prev.lastReoptimizeEvent;
+  if (
+    typeof rawResult === 'object' &&
+    rawResult !== null &&
+    rawResult.changedLineIds &&
+    rawResult.changedLineIds.length > 0
+  ) {
+    lastReoptimizeEvent = {
+      species: rawResult.reoptSpecies ?? prev.present.activeSpecies,
+      lineIds: rawResult.changedLineIds,
+      nonce: nextEffectNonce,
+    };
+  }
+
+  let actionLog = prev.actionLog;
+  let persistActionLog = false;
+  if (!prev.present.isDemo && !next.isDemo) {
+    const kind: ActionLogKind = options?.logKind ?? 'manual';
+    const baseTimestamp = Date.now();
+    let changed = false;
+
+    for (const sid of SPECIES_IDS) {
+      const deltas = computeStockDeltas(
+        sid,
+        prev.present.stocks[sid],
+        next.stocks[sid]
+      );
+      if (deltas.length === 0) continue;
+      changed = true;
+      actionLog = appendActionLogEntry(
+        actionLog,
+        createActionLogEntry({
+          id: `${baseTimestamp}-${nextEffectNonce}-${sid}`,
+          timestamp: baseTimestamp,
+          species: sid,
+          kind,
+          summary: label,
+          deltas,
+        })
+      );
+    }
+
+    if (changed) {
+      persistActionLog = true;
+    }
+  }
+
+  return {
+    ...prev,
+    present: next,
+    undoStack: [...prev.undoStack.slice(-34), { label, snapshot: snap }],
+    actionLog,
+    lastReoptimizeEvent,
+    celebrationEvent,
+    nextCelebrationId,
+    effectNonce: nextEffectNonce,
+    lastEffect: {
+      nonce: nextEffectNonce,
+      toast: { text: label, tone: 'success', canUndo: true },
+      persistActionLog,
+    },
+  };
+}
+
+/**
+ * Pure atomic undo transition. Always records an `undo` entry in the action log
+ * (outside demo mode), even when no stock delta occurred.
+ */
+export function applyUndoTransition(prev: StoreAtom): StoreAtom {
+  if (prev.undoStack.length === 0) return prev;
+  const last = prev.undoStack[prev.undoStack.length - 1];
+  const restored: PersistedState = {
+    ...prev.present,
+    ...last.snapshot,
+  };
+  const nextEffectNonce = prev.effectNonce + 1;
+
+  let actionLog = prev.actionLog;
+  let persistActionLog = false;
+  if (!prev.present.isDemo && !restored.isDemo) {
+    const baseTimestamp = Date.now();
+    let loggedAny = false;
+    for (const sid of SPECIES_IDS) {
+      const deltas = computeStockDeltas(
+        sid,
+        prev.present.stocks[sid],
+        restored.stocks[sid]
+      );
+      if (deltas.length === 0) continue;
+      loggedAny = true;
+      actionLog = appendActionLogEntry(
+        actionLog,
+        createActionLogEntry({
+          id: `${baseTimestamp}-${nextEffectNonce}-undo-${sid}`,
+          timestamp: baseTimestamp,
+          species: sid,
+          kind: 'undo',
+          summary: `Annulé : ${last.label}`,
+          deltas,
+        })
+      );
+    }
+    if (!loggedAny) {
+      actionLog = appendActionLogEntry(
+        actionLog,
+        createActionLogEntry({
+          id: `${baseTimestamp}-${nextEffectNonce}-undo`,
+          timestamp: baseTimestamp,
+          species: restored.activeSpecies,
+          kind: 'undo',
+          summary: `Annulé : ${last.label}`,
+          deltas: [],
+        })
+      );
+    }
+    persistActionLog = true;
+  }
+
+  return {
+    ...prev,
+    present: restored,
+    undoStack: prev.undoStack.slice(0, -1),
+    actionLog,
+    lastReoptimizeEvent: null,
+    celebrationEvent: null,
+    undoEventNonce: prev.undoEventNonce + 1,
+    effectNonce: nextEffectNonce,
+    lastEffect: {
+      nonce: nextEffectNonce,
+      toast: { text: `Annulé : ${last.label}`, tone: 'info', canUndo: false },
+      persistActionLog,
+    },
+  };
+}
+
 export interface BreedingStoreValue {
   state: PersistedState;
   computedPlan: MatingPlanResult;
@@ -1275,6 +1529,9 @@ export interface BreedingStoreValue {
   celebrationEvent: CelebrationEvent | null;
   dismissCelebration: () => void;
   cloningPlans: GenerationCloningPlan[];
+  actionLog: ActionLogEntry[];
+  clearActionLogEntries: () => void;
+  undoEventNonce: number;
   lastUndoLabel: string | null;
   canUndo: boolean;
   toast: ToastMessage | null;
@@ -1385,23 +1642,62 @@ export const BreedingProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ isWorkspaceActive = true, children }) => {
   const [initialSession] = useState<InitialSessionResult>(() => loadInitialSession());
-  const [state, setState] = useState<PersistedState>(() => initialSession.initialState);
-  const [stableSubTab, setStableSubTab] = useState<StableSubTab>('captures');
-  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const [lastReoptimizeEvent, setLastReoptimizeEvent] = useState<ReoptimizeEvent | null>(
-    null
+  const [storeAtom, setStoreAtom] = useState<StoreAtom>(() =>
+    createInitialStoreAtom(initialSession.initialState, readActionLog())
   );
-  const [celebrationEvent, setCelebrationEvent] = useState<CelebrationEvent | null>(null);
+  const state = storeAtom.present;
+  const undoStack = storeAtom.undoStack;
+  const lastReoptimizeEvent = storeAtom.lastReoptimizeEvent;
+  const celebrationEvent = storeAtom.celebrationEvent;
+  const [stableSubTab, setStableSubTab] = useState<StableSubTab>('captures');
+  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [hasDemoBackup, setHasDemoBackup] = useState(false);
   const [tourLaunchNonce, setTourLaunchNonce] = useState(0);
   const [guideLaunchNonce, setGuideLaunchNonce] = useState(0);
   const [demoFreeLaunchNonce, setDemoFreeLaunchNonce] = useState(0);
   const demoBackupRef = useRef<PersistedState | null>(null);
-  const pendingReoptEventRef = useRef<ReoptimizeEvent | null>(null);
-  const pendingCelebrationRef = useRef<Omit<CelebrationEvent, 'id'> | null>(null);
-  const nextCelebrationIdRef = useRef(1);
+  const lastProcessedEffectNonceRef = useRef(0);
   const storageErrorShownRef = useRef(false);
+
+  const setState = (
+    updater: PersistedState | ((prev: PersistedState) => PersistedState)
+  ) => {
+    setStoreAtom((prev) => {
+      const nextPresent =
+        typeof updater === 'function' ? updater(prev.present) : updater;
+      if (nextPresent === prev.present) return prev;
+      return { ...prev, present: nextPresent };
+    });
+  };
+
+  const resetStorePresent = (
+    nextPresent: PersistedState | ((prev: PersistedState) => PersistedState),
+    toastInfo?: { text: string; tone?: 'info' | 'success' | 'error' }
+  ) => {
+    setStoreAtom((prev) => {
+      const resolved =
+        typeof nextPresent === 'function' ? nextPresent(prev.present) : nextPresent;
+      const nextEffectNonce = prev.effectNonce + 1;
+      return {
+        ...prev,
+        present: resolved,
+        undoStack: [],
+        lastReoptimizeEvent: null,
+        celebrationEvent: null,
+        effectNonce: nextEffectNonce,
+        lastEffect: toastInfo
+          ? {
+              nonce: nextEffectNonce,
+              toast: {
+                text: toastInfo.text,
+                tone: toastInfo.tone ?? 'info',
+                canUndo: false,
+              },
+            }
+          : prev.lastEffect,
+      };
+    });
+  };
 
   useEffect(() => {
     if (initialSession.startTutorial) {
@@ -1450,68 +1746,39 @@ export const BreedingProvider: React.FC<{
   };
 
   const dismissToast = () => setToast(null);
-  const dismissCelebration = () => setCelebrationEvent(null);
+  const dismissCelebration = () =>
+    setStoreAtom((prev) =>
+      prev.celebrationEvent === null ? prev : { ...prev, celebrationEvent: null }
+    );
 
   const mutateWithUndo = (
     label: string,
-    mutator: (draft: PersistedState) => void,
-    options?: { celebrateOnUnlock?: { anchor?: CelebrationAnchor } }
+    mutator: (draft: PersistedState) => void | boolean | MutationReturn,
+    options?: MutationOptions
   ) => {
-    setState((prev) => {
-      const snap = cloneSnapshot(prev);
-      const next: PersistedState = JSON.parse(JSON.stringify(prev));
-      mutator(next);
-      if (options?.celebrateOnUnlock) {
-        const sid = prev.activeSpecies;
-        const detected = detectAchievementCelebration(
-          sid,
-          prev.achievements[sid],
-          next.achievements[sid]
-        );
-        if (detected) {
-          pendingCelebrationRef.current = {
-            ...detected,
-            anchor: options.celebrateOnUnlock.anchor,
-          };
-        }
-      }
-      setUndoStack((stack) => [...stack.slice(-34), { label, snapshot: snap }]);
-      return next;
-    });
-    notifyToast(label, 'success', true);
+    setStoreAtom((prev) => applyMutationWithUndo(prev, label, mutator, options));
   };
 
   const undo = () => {
-    pendingReoptEventRef.current = null;
-    pendingCelebrationRef.current = null;
-    setLastReoptimizeEvent(null);
-    setCelebrationEvent(null);
-    setUndoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const last = stack[stack.length - 1];
-      setState((prev) => ({
-        ...prev,
-        ...last.snapshot,
-      }));
-      notifyToast(`Annulé : ${last.label}`, 'info', false);
-      return stack.slice(0, -1);
-    });
+    setStoreAtom((prev) => applyUndoTransition(prev));
+  };
+
+  const clearActionLogEntries = () => {
+    clearStoredActionLog();
+    setStoreAtom((prev) => ({ ...prev, actionLog: [] }));
   };
 
   useEffect(() => {
-    if (pendingReoptEventRef.current) {
-      setLastReoptimizeEvent(pendingReoptEventRef.current);
-      pendingReoptEventRef.current = null;
+    const eff = storeAtom.lastEffect;
+    if (!eff || eff.nonce === lastProcessedEffectNonceRef.current) return;
+    lastProcessedEffectNonceRef.current = eff.nonce;
+    if (eff.persistActionLog) {
+      writeActionLog(storeAtom.actionLog);
     }
-    if (pendingCelebrationRef.current) {
-      const pending = pendingCelebrationRef.current;
-      pendingCelebrationRef.current = null;
-      setCelebrationEvent({
-        ...pending,
-        id: nextCelebrationIdRef.current++,
-      });
+    if (eff.toast) {
+      setToast({ id: Date.now() + eff.nonce, ...eff.toast });
     }
-  }, [state]);
+  }, [storeAtom.lastEffect, storeAtom.actionLog]);
 
   // Global Ctrl+Z shortcut (when not typing inside an input/textarea)
   useEffect(() => {
@@ -1593,11 +1860,17 @@ export const BreedingProvider: React.FC<{
 
   const applyExtractionsBatch = (label: string, items: ExtractionItem[]) => {
     if (items.length === 0) return;
-    mutateWithUndo(label, (draft) => {
-      for (const item of items) {
-        applyExtractionItemToDraft(draft, sp, item);
-      }
-    });
+    mutateWithUndo(
+      label,
+      (draft) => {
+        let totalRemoved = 0;
+        for (const item of items) {
+          totalRemoved += applyExtractionItemToDraft(draft, sp, item);
+        }
+        return totalRemoved > 0;
+      },
+      { logKind: 'extraction' }
+    );
   };
 
   const value: BreedingStoreValue = {
@@ -1609,6 +1882,9 @@ export const BreedingProvider: React.FC<{
     celebrationEvent,
     dismissCelebration,
     cloningPlans,
+    actionLog: storeAtom.actionLog,
+    clearActionLogEntries,
+    undoEventNonce: storeAtom.undoEventNonce,
     lastUndoLabel: undoStack.length > 0 ? undoStack[undoStack.length - 1].label : null,
     canUndo: undoStack.length > 0,
     toast,
@@ -1630,39 +1906,52 @@ export const BreedingProvider: React.FC<{
     updateStockCount: (nodeId, status, sex, newValue) => {
       const clamped = Math.max(0, Math.round(newValue));
       const meta = SPECIES_REGISTRY[sp];
-      mutateWithUndo(`Stock ${meta.byId[nodeId]?.name ?? nodeId} (${sex})`, (draft) => {
-        applyManualStockEdit(draft, sp, nodeId, status, sex, {
-          mode: 'set',
-          value: clamped,
-        });
-      });
+      mutateWithUndo(
+        `Stock ${meta.byId[nodeId]?.name ?? nodeId} (${sex})`,
+        (draft) => {
+          applyManualStockEdit(draft, sp, nodeId, status, sex, {
+            mode: 'set',
+            value: clamped,
+          });
+        },
+        { logKind: 'manual' }
+      );
     },
 
     adjustStockDelta: (nodeId, status, sex, delta) => {
       const meta = SPECIES_REGISTRY[sp];
-      mutateWithUndo(`Stock ${meta.byId[nodeId]?.name ?? nodeId}`, (draft) => {
-        applyManualStockEdit(draft, sp, nodeId, status, sex, {
-          mode: 'delta',
-          delta,
-        });
-      });
+      mutateWithUndo(
+        `Stock ${meta.byId[nodeId]?.name ?? nodeId}`,
+        (draft) => {
+          applyManualStockEdit(draft, sp, nodeId, status, sex, {
+            mode: 'delta',
+            delta,
+          });
+        },
+        { logKind: 'manual' }
+      );
     },
 
     clearNodeStock: (nodeId, status) => {
       const meta = SPECIES_REGISTRY[sp];
-      mutateWithUndo(`Retirer ${meta.byId[nodeId]?.name ?? nodeId}`, (draft) => {
-        const sc = draft.stocks[sp][nodeId];
-        if (!sc) return;
-        if (!status) {
-          delete draft.stocks[sp][nodeId];
-          draft.sessionLines[sp] = null;
-        } else {
-          sc[status] = { M: 0, F: 0 };
-          setSexEstimatedFlag(sc, status, false);
-          if (status === 'fecond') draft.sessionLines[sp] = null;
-        }
-        draft.captureSessions[sp] = null;
-      });
+      mutateWithUndo(
+        `Retirer ${meta.byId[nodeId]?.name ?? nodeId}`,
+        (draft) => {
+          const sc = draft.stocks[sp][nodeId];
+          if (!sc) return false;
+          if (!status) {
+            delete draft.stocks[sp][nodeId];
+            draft.sessionLines[sp] = null;
+          } else {
+            sc[status] = { M: 0, F: 0 };
+            setSexEstimatedFlag(sc, status, false);
+            if (status === 'fecond') draft.sessionLines[sp] = null;
+          }
+          draft.captureSessions[sp] = null;
+          return true;
+        },
+        { logKind: 'manual' }
+      );
     },
 
     applyUnifiedImport: (result, replaceTouchedPools) => {
@@ -1672,9 +1961,13 @@ export const BreedingProvider: React.FC<{
           ? `Import global (${result.entries.length} lignes · ${speciesCount} espèces)`
           : `Import étable (${result.entries.length} lignes)`;
 
-      mutateWithUndo(summaryLabel, (draft) => {
-        applyUnifiedImportToDraft(draft, result, replaceTouchedPools);
-      });
+      mutateWithUndo(
+        summaryLabel,
+        (draft) => {
+          applyUnifiedImportToDraft(draft, result, replaceTouchedPools);
+        },
+        { logKind: 'import' }
+      );
     },
 
     recalculateMatingWave: () => {
@@ -1683,26 +1976,30 @@ export const BreedingProvider: React.FC<{
         notifyToast('Le plan d’accouplement est déjà optimal.', 'info', false);
         return;
       }
-      mutateWithUndo('Réoptimiser le plan d’accouplement', (draft) => {
-        const baseLines =
-          draft.sessionLines[sp] && draft.sessionLines[sp]!.length > 0
-            ? draft.sessionLines[sp]!
-            : JSON.parse(JSON.stringify(computedPlan.lines));
-        const reopt = computeReoptimizedRemainingLines(
-          sp,
-          baseLines,
-          draft.stocks[sp],
-          draft.achievements[sp],
-          draft.settings[sp],
-          getEffectiveMakinaPolicy(draft, sp)
-        );
-        draft.sessionLines[sp] = reopt.lines;
-        pendingReoptEventRef.current = {
-          species: sp,
-          lineIds: reopt.diffSummary.changedLineIds,
-          nonce: Date.now() + Math.random(),
-        };
-      });
+      mutateWithUndo(
+        'Réoptimiser le plan d’accouplement',
+        (draft) => {
+          const baseLines =
+            draft.sessionLines[sp] && draft.sessionLines[sp]!.length > 0
+              ? draft.sessionLines[sp]!
+              : JSON.parse(JSON.stringify(computedPlan.lines));
+          const reopt = computeReoptimizedRemainingLines(
+            sp,
+            baseLines,
+            draft.stocks[sp],
+            draft.achievements[sp],
+            draft.settings[sp],
+            getEffectiveMakinaPolicy(draft, sp)
+          );
+          draft.sessionLines[sp] = reopt.lines;
+          return {
+            applied: true,
+            changedLineIds: reopt.diffSummary.changedLineIds,
+            reoptSpecies: sp,
+          };
+        },
+        { logKind: 'mating' }
+      );
     },
 
     recordMatingAttempt: (lineId, outcome, options) => {
@@ -1759,15 +2056,16 @@ export const BreedingProvider: React.FC<{
             options,
             computedPlan.lines
           );
-          if (res.reoptimized && res.changedLineIds.length > 0) {
-            pendingReoptEventRef.current = {
-              species: sp,
-              lineIds: res.changedLineIds,
-              nonce: Date.now() + Math.random(),
-            };
+          if (!res.applied) {
+            return { applied: false };
           }
+          return {
+            applied: true,
+            changedLineIds: res.reoptimized ? res.changedLineIds : [],
+            reoptSpecies: sp,
+          };
         },
-        { celebrateOnUnlock: { anchor: options?.anchor } }
+        { celebrateOnUnlock: { anchor: options?.anchor }, logKind: 'mating' }
       );
     },
 
@@ -1775,9 +2073,14 @@ export const BreedingProvider: React.FC<{
       const meta = SPECIES_REGISTRY[sp];
       const name = meta.byId[item.nodeId]?.name ?? item.nodeId;
       const actionVerb = item.status === 'fertile' ? 'Retrait / extraction' : 'Destruction';
-      mutateWithUndo(`${actionVerb} ${item.count}× ${name} (${item.sex})`, (draft) => {
-        applyExtractionItemToDraft(draft, sp, item);
-      });
+      mutateWithUndo(
+        `${actionVerb} ${item.count}× ${name} (${item.sex})`,
+        (draft) => {
+          const removed = applyExtractionItemToDraft(draft, sp, item);
+          return removed > 0;
+        },
+        { logKind: 'extraction' }
+      );
     },
 
     confirmAllExtractionsForGen: (generation) => {
@@ -1829,48 +2132,53 @@ export const BreedingProvider: React.FC<{
           ? `Clonage ${pair.repeatCount}× ${leftName} (${pair.left.sex})`
           : `Clonage gardé : ${chosen === 'left' ? leftName : rightName}`;
 
-      mutateWithUndo(label, (draft) => {
-        if (chosen === 'all_identical' && pair.kind === 'identical') {
-          const sc = ensureNode(draft.stocks[sp], pair.left.nodeId);
-          const maxPairs = Math.min(
-            pair.repeatCount,
-            Math.floor(sc.sterile[pair.left.sex] / 2)
-          );
-          if (maxPairs <= 0) return;
-          sc.sterile[pair.left.sex] -= maxPairs * 2;
-          sc.fertile[pair.left.sex] += maxPairs;
-          draft.stats[sp].totalClones += maxPairs;
-          draft.captureSessions[sp] = null;
-          return;
-        }
-
-        // Single duo resolution (left + right consumed -> chosen side becomes fertile!)
-        const scLeft = ensureNode(draft.stocks[sp], pair.left.nodeId);
-        const scRight = ensureNode(draft.stocks[sp], pair.right.nodeId);
-
-        if (
-          pair.left.nodeId === pair.right.nodeId &&
-          pair.left.sex === pair.right.sex
-        ) {
-          if (scLeft.sterile[pair.left.sex] < 2) return;
-          scLeft.sterile[pair.left.sex] -= 2;
-          scLeft.fertile[pair.left.sex] += 1;
-        } else {
-          if (
-            scLeft.sterile[pair.left.sex] < 1 ||
-            scRight.sterile[pair.right.sex] < 1
-          ) {
-            return;
+      mutateWithUndo(
+        label,
+        (draft) => {
+          if (chosen === 'all_identical' && pair.kind === 'identical') {
+            const sc = ensureNode(draft.stocks[sp], pair.left.nodeId);
+            const maxPairs = Math.min(
+              pair.repeatCount,
+              Math.floor(sc.sterile[pair.left.sex] / 2)
+            );
+            if (maxPairs <= 0) return false;
+            sc.sterile[pair.left.sex] -= maxPairs * 2;
+            sc.fertile[pair.left.sex] += maxPairs;
+            draft.stats[sp].totalClones += maxPairs;
+            draft.captureSessions[sp] = null;
+            return true;
           }
-          scLeft.sterile[pair.left.sex] -= 1;
-          scRight.sterile[pair.right.sex] -= 1;
-          const winner = chosen === 'left' ? pair.left : pair.right;
-          const scWin = ensureNode(draft.stocks[sp], winner.nodeId);
-          scWin.fertile[winner.sex] += 1;
-        }
-        draft.stats[sp].totalClones += 1;
-        draft.captureSessions[sp] = null;
-      });
+
+          // Single duo resolution (left + right consumed -> chosen side becomes fertile!)
+          const scLeft = ensureNode(draft.stocks[sp], pair.left.nodeId);
+          const scRight = ensureNode(draft.stocks[sp], pair.right.nodeId);
+
+          if (
+            pair.left.nodeId === pair.right.nodeId &&
+            pair.left.sex === pair.right.sex
+          ) {
+            if (scLeft.sterile[pair.left.sex] < 2) return false;
+            scLeft.sterile[pair.left.sex] -= 2;
+            scLeft.fertile[pair.left.sex] += 1;
+          } else {
+            if (
+              scLeft.sterile[pair.left.sex] < 1 ||
+              scRight.sterile[pair.right.sex] < 1
+            ) {
+              return false;
+            }
+            scLeft.sterile[pair.left.sex] -= 1;
+            scRight.sterile[pair.right.sex] -= 1;
+            const winner = chosen === 'left' ? pair.left : pair.right;
+            const scWin = ensureNode(draft.stocks[sp], winner.nodeId);
+            scWin.fertile[winner.sex] += 1;
+          }
+          draft.stats[sp].totalClones += 1;
+          draft.captureSessions[sp] = null;
+          return true;
+        },
+        { logKind: 'cloning' }
+      );
     },
 
     confirmSterileSexSplit: (species, nodeId, males) => {
@@ -1883,7 +2191,8 @@ export const BreedingProvider: React.FC<{
         `Sexes confirmés : ${name} (${clampedM}♂ / ${total - clampedM}♀)`,
         (draft) => {
           applyConfirmSterileSexSplit(draft, species, nodeId, males);
-        }
+        },
+        { logKind: 'cloning' }
       );
     },
 
@@ -1893,60 +2202,81 @@ export const BreedingProvider: React.FC<{
       const meta = SPECIES_REGISTRY[species];
       const name = meta.byId[nodeId]?.name ?? nodeId;
       const sexLabel = outcomeSex === 'M' ? '♂' : '♀';
-      mutateWithUndo(`Clonage estimé → ${name} ${sexLabel}`, (draft) => {
-        applyCloneEstimatedSameColor(draft, species, nodeId, outcomeSex);
-      });
+      mutateWithUndo(
+        `Clonage estimé → ${name} ${sexLabel}`,
+        (draft) => applyCloneEstimatedSameColor(draft, species, nodeId, outcomeSex),
+        { logKind: 'cloning' }
+      );
     },
 
     promoteFertileToFecond: (nodeId, sex, maxCount, allowedNodeIds) => {
-      mutateWithUndo('Passage Non fécondes → Fécondes (fin d’enclos)', (draft) => {
-        const entries = nodeId
-          ? [[nodeId, ensureNode(draft.stocks[sp], nodeId)] as const]
-          : allowedNodeIds
-          ? allowedNodeIds.map(
-              (id) => [id, ensureNode(draft.stocks[sp], id)] as const
-            )
-          : Object.entries(draft.stocks[sp]);
+      mutateWithUndo(
+        'Passage Non fécondes → Fécondes (fin d’enclos)',
+        (draft) => {
+          const entries = nodeId
+            ? [[nodeId, ensureNode(draft.stocks[sp], nodeId)] as const]
+            : allowedNodeIds
+            ? allowedNodeIds.map(
+                (id) => [id, ensureNode(draft.stocks[sp], id)] as const
+              )
+            : Object.entries(draft.stocks[sp]);
 
-        let remainingBudget = maxCount ?? Infinity;
+          let remainingBudget = maxCount ?? Infinity;
+          let totalMoved = 0;
 
-        for (const [, counts] of entries) {
-          if (remainingBudget <= 0) break;
-          if (!sex || sex === 'M') {
-            const moveM = Math.min(counts.fertile.M, remainingBudget);
-            counts.fertile.M -= moveM;
-            counts.fecond.M += moveM;
-            remainingBudget -= moveM;
+          for (const [, counts] of entries) {
+            if (remainingBudget <= 0) break;
+            const wasFertileEstimated = counts.sexEstimated?.fertile === true;
+            let movedHere = 0;
+
+            if (!sex || sex === 'M') {
+              const moveM = Math.min(counts.fertile.M, remainingBudget);
+              counts.fertile.M -= moveM;
+              counts.fecond.M += moveM;
+              remainingBudget -= moveM;
+              movedHere += moveM;
+            }
+            if (remainingBudget > 0 && (!sex || sex === 'F')) {
+              const moveF = Math.min(counts.fertile.F, remainingBudget);
+              counts.fertile.F -= moveF;
+              counts.fecond.F += moveF;
+              remainingBudget -= moveF;
+              movedHere += moveF;
+            }
+            if (movedHere > 0 && wasFertileEstimated) {
+              setSexEstimatedFlag(counts, 'fecond', true);
+            }
+            if (counts.fertile.M + counts.fertile.F === 0) {
+              setSexEstimatedFlag(counts, 'fertile', false);
+            }
+            totalMoved += movedHere;
           }
-          if (remainingBudget <= 0) break;
-          if (!sex || sex === 'F') {
-            const moveF = Math.min(counts.fertile.F, remainingBudget);
-            counts.fertile.F -= moveF;
-            counts.fecond.F += moveF;
-            remainingBudget -= moveF;
-          }
-          if (counts.fertile.M + counts.fertile.F === 0) {
-            setSexEstimatedFlag(counts, 'fertile', false);
-          }
-        }
-        draft.sessionLines[sp] = null;
-      });
+          if (totalMoved === 0) return false;
+          draft.sessionLines[sp] = null;
+          return true;
+        },
+        { logKind: 'promote' }
+      );
     },
 
     addCapturedG1: (nodeId, sex, count, asFecond = false) => {
       const meta = SPECIES_REGISTRY[sp];
       const name = meta.byId[nodeId]?.name ?? nodeId;
-      mutateWithUndo(`Capture +${count} ${name} (${sex})`, (draft) => {
-        applyCapturedG1ToDraft(
-          draft,
-          sp,
-          nodeId,
-          sex,
-          count,
-          asFecond,
-          computedPlan.captureSuggestions
-        );
-      });
+      mutateWithUndo(
+        `Capture +${count} ${name} (${sex})`,
+        (draft) => {
+          applyCapturedG1ToDraft(
+            draft,
+            sp,
+            nodeId,
+            sex,
+            count,
+            asFecond,
+            computedPlan.captureSuggestions
+          );
+        },
+        { logKind: 'capture' }
+      );
     },
 
     resetCaptureSession: () => {
@@ -2051,29 +2381,33 @@ export const BreedingProvider: React.FC<{
           return { ok: false, error: 'Ce fichier ne correspond pas à une sauvegarde complète.' };
         }
         markTutorialDone();
-        mutateWithUndo('Restauration sauvegarde complète', (draft) => {
-          if (parsed.stocks) draft.stocks = { ...draft.stocks, ...parsed.stocks };
-          if (parsed.achievements) {
-            draft.achievements = { ...draft.achievements, ...parsed.achievements };
-          }
-          if (parsed.settings) draft.settings = { ...draft.settings, ...parsed.settings };
-          if (
-            parsed.makinaPolicyBySpecies ||
-            parsed.makinaPolicy ||
-            typeof parsed.almanaxBonusActive === 'boolean'
-          ) {
-            const migrated = migrateMakinaPolicyFields(parsed);
-            draft.makinaPolicyBySpecies = migrated.makinaPolicyBySpecies;
-            draft.almanaxBonusActive = migrated.almanaxBonusActive;
-          }
-          if (typeof parsed.autoReoptimizeMating === 'boolean') {
-            draft.autoReoptimizeMating = parsed.autoReoptimizeMating;
-          }
-          draft.isDemo = false;
-          draft.onboarding = createDefaultOnboarding('completed', 'none', 0);
-          draft.sessionLines = { dragodinde: null, muldo: null, volkorne: null };
-          draft.captureSessions = { dragodinde: null, muldo: null, volkorne: null };
-        });
+        mutateWithUndo(
+          'Restauration sauvegarde complète',
+          (draft) => {
+            if (parsed.stocks) draft.stocks = { ...draft.stocks, ...parsed.stocks };
+            if (parsed.achievements) {
+              draft.achievements = { ...draft.achievements, ...parsed.achievements };
+            }
+            if (parsed.settings) draft.settings = { ...draft.settings, ...parsed.settings };
+            if (
+              parsed.makinaPolicyBySpecies ||
+              parsed.makinaPolicy ||
+              typeof parsed.almanaxBonusActive === 'boolean'
+            ) {
+              const migrated = migrateMakinaPolicyFields(parsed);
+              draft.makinaPolicyBySpecies = migrated.makinaPolicyBySpecies;
+              draft.almanaxBonusActive = migrated.almanaxBonusActive;
+            }
+            if (typeof parsed.autoReoptimizeMating === 'boolean') {
+              draft.autoReoptimizeMating = parsed.autoReoptimizeMating;
+            }
+            draft.isDemo = false;
+            draft.onboarding = createDefaultOnboarding('completed', 'none', 0);
+            draft.sessionLines = { dragodinde: null, muldo: null, volkorne: null };
+            draft.captureSessions = { dragodinde: null, muldo: null, volkorne: null };
+          },
+          { logKind: 'import' }
+        );
         demoBackupRef.current = null;
         setHasDemoBackup(false);
         return { ok: true };
@@ -2084,11 +2418,15 @@ export const BreedingProvider: React.FC<{
 
     resetCurrentSpecies: () => {
       const meta = SPECIES_REGISTRY[sp];
-      mutateWithUndo(`Réinitialiser ${meta.labelPlural}`, (draft) => {
-        draft.stocks[sp] = {};
-        draft.sessionLines[sp] = null;
-        draft.captureSessions[sp] = null;
-      });
+      mutateWithUndo(
+        `Réinitialiser ${meta.labelPlural}`,
+        (draft) => {
+          draft.stocks[sp] = {};
+          draft.sessionLines[sp] = null;
+          draft.captureSessions[sp] = null;
+        },
+        { logKind: 'reset' }
+      );
     },
 
     initialFirstVisitTutorial: initialSession.startTutorial,
@@ -2113,11 +2451,6 @@ export const BreedingProvider: React.FC<{
         demoBackupRef.current = JSON.parse(JSON.stringify(state)) as PersistedState;
         setHasDemoBackup(true);
       }
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
       markTutorialPending();
       setStableSubTab('fecond');
       const demo = createDemoBreedingState();
@@ -2126,7 +2459,7 @@ export const BreedingProvider: React.FC<{
         'tool_tour',
         state.onboarding.beginnerStep
       );
-      setState(demo);
+      resetStorePresent(demo);
       setTourLaunchNonce((n) => n + 1);
     },
 
@@ -2136,13 +2469,6 @@ export const BreedingProvider: React.FC<{
         window.localStorage.setItem('dofus_elevage_guide_subtab_v1', 'debuter');
       } catch {
         // ignore
-      }
-      if (state.isDemo) {
-        pendingReoptEventRef.current = null;
-        pendingCelebrationRef.current = null;
-        setLastReoptimizeEvent(null);
-        setCelebrationEvent(null);
-        setUndoStack([]);
       }
       const { nextState, consumedBackup } = buildBeginnerTransitionState(
         state,
@@ -2154,19 +2480,16 @@ export const BreedingProvider: React.FC<{
         setHasDemoBackup(false);
         setStableSubTab('captures');
       }
-      setState(nextState);
+      if (state.isDemo) {
+        resetStorePresent(nextState);
+      } else {
+        setState(nextState);
+      }
       setGuideLaunchNonce((n) => n + 1);
     },
 
     launchBeginnerChecklist: () => {
       markTutorialDone();
-      if (state.isDemo) {
-        pendingReoptEventRef.current = null;
-        pendingCelebrationRef.current = null;
-        setLastReoptimizeEvent(null);
-        setCelebrationEvent(null);
-        setUndoStack([]);
-      }
       const { nextState, resolvedStep, consumedBackup } = buildBeginnerTransitionState(
         state,
         demoBackupRef.current,
@@ -2179,7 +2502,11 @@ export const BreedingProvider: React.FC<{
       if (resolvedStep === 0) {
         setStableSubTab('captures');
       }
-      setState(nextState);
+      if (state.isDemo) {
+        resetStorePresent(nextState);
+      } else {
+        setState(nextState);
+      }
     },
 
     setBeginnerStep: (step: number) => {
@@ -2230,15 +2557,10 @@ export const BreedingProvider: React.FC<{
         demoBackupRef.current = JSON.parse(JSON.stringify(state)) as PersistedState;
         setHasDemoBackup(true);
       }
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
       markTutorialDone();
       const demo = createDemoBreedingState();
       demo.onboarding = createDefaultOnboarding('completed', 'none', 0);
-      setState(demo);
+      resetStorePresent(demo);
       setDemoFreeLaunchNonce((n) => n + 1);
     },
 
@@ -2247,14 +2569,9 @@ export const BreedingProvider: React.FC<{
       if (state.isDemo) {
         demoBackupRef.current = null;
         setHasDemoBackup(false);
-        pendingReoptEventRef.current = null;
-        pendingCelebrationRef.current = null;
-        setLastReoptimizeEvent(null);
-        setCelebrationEvent(null);
-        setUndoStack([]);
         const empty = createEmptyBreedingState('dragodinde');
         empty.onboarding = createDefaultOnboarding('dismissed', 'none', 0);
-        setState(empty);
+        resetStorePresent(empty);
         return;
       }
       setState((prev) => ({
@@ -2270,11 +2587,6 @@ export const BreedingProvider: React.FC<{
 
     completeToolTour: (action, initialSpecies = 'dragodinde') => {
       markTutorialDone();
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
 
       if (action === 'restore_backup' && demoBackupRef.current) {
         const restored = JSON.parse(
@@ -2288,8 +2600,10 @@ export const BreedingProvider: React.FC<{
         );
         demoBackupRef.current = null;
         setHasDemoBackup(false);
-        setState(restored);
-        notifyToast('Tes données personnelles ont été restaurées.', 'info', false);
+        resetStorePresent(restored, {
+          text: 'Tes données personnelles ont été restaurées.',
+          tone: 'info',
+        });
         return;
       }
 
@@ -2297,48 +2611,47 @@ export const BreedingProvider: React.FC<{
       setHasDemoBackup(false);
 
       if (action === 'keep_demo') {
-        setState((prev) => ({
-          ...prev,
-          isDemo: true,
-          onboarding: createDefaultOnboarding(
-            'completed',
-            'none',
-            prev.onboarding.beginnerStep
-          ),
-        }));
-        notifyToast('Données fictives conservées — explore librement !', 'info', false);
+        resetStorePresent(
+          (prev) => ({
+            ...prev,
+            isDemo: true,
+            onboarding: createDefaultOnboarding(
+              'completed',
+              'none',
+              prev.onboarding.beginnerStep
+            ),
+          }),
+          {
+            text: 'Données fictives conservées — explore librement !',
+            tone: 'info',
+          }
+        );
         return;
       }
 
       const empty = createEmptyBreedingState(initialSpecies);
       empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
-      setState(empty);
-      notifyToast('Données démo réinitialisées — étable prête !', 'success', false);
+      resetStorePresent(empty, {
+        text: 'Données démo réinitialisées — étable prête !',
+        tone: 'success',
+      });
     },
 
     exitDemoMode: (initialSpecies = 'dragodinde') => {
       markTutorialDone();
       demoBackupRef.current = null;
       setHasDemoBackup(false);
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
       const empty = createEmptyBreedingState(initialSpecies);
       empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
-      setState(empty);
-      notifyToast('Mode démo quitté — étable vierge prête !', 'success', false);
+      resetStorePresent(empty, {
+        text: 'Mode démo quitté — étable vierge prête !',
+        tone: 'success',
+      });
     },
 
     restoreDemoBackup: () => {
       if (!demoBackupRef.current) return;
       markTutorialDone();
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
       const restored = JSON.parse(
         JSON.stringify(demoBackupRef.current)
       ) as PersistedState;
@@ -2350,34 +2663,26 @@ export const BreedingProvider: React.FC<{
       );
       demoBackupRef.current = null;
       setHasDemoBackup(false);
-      setState(restored);
-      notifyToast('Tes données personnelles ont été restaurées.', 'info', false);
+      resetStorePresent(restored, {
+        text: 'Tes données personnelles ont été restaurées.',
+        tone: 'info',
+      });
     },
 
     resetAllData: (toastText, initialSpecies = 'dragodinde') => {
       markTutorialDone();
       demoBackupRef.current = null;
       setHasDemoBackup(false);
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
       const empty = createEmptyBreedingState(initialSpecies);
       empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
-      setState(empty);
-      if (toastText) {
-        notifyToast(toastText, 'success', false);
-      }
+      resetStorePresent(
+        empty,
+        toastText ? { text: toastText, tone: 'success' } : undefined
+      );
     },
 
     loadDemoData: () => {
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
-      setState((prev) => {
+      resetStorePresent((prev) => {
         const demo = createDemoBreedingState();
         demo.onboarding = prev.onboarding;
         return demo;
@@ -2388,17 +2693,12 @@ export const BreedingProvider: React.FC<{
       markTutorialDone();
       demoBackupRef.current = null;
       setHasDemoBackup(false);
-      pendingReoptEventRef.current = null;
-      pendingCelebrationRef.current = null;
-      setLastReoptimizeEvent(null);
-      setCelebrationEvent(null);
-      setUndoStack([]);
       const restored = JSON.parse(JSON.stringify(snapshot)) as PersistedState;
       restored.isDemo = false;
-      setState(restored);
-      if (toastText) {
-        notifyToast(toastText, 'info', false);
-      }
+      resetStorePresent(
+        restored,
+        toastText ? { text: toastText, tone: 'info' } : undefined
+      );
     },
   };
 

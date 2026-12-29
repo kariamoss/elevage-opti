@@ -22,7 +22,6 @@ export const EnclosurePhase: React.FC<EnclosurePhaseProps> = ({
     setActiveTab,
     setStableSubTab,
     openStableCaptures,
-    recalculateMatingWave,
   } = useBreedingStore();
 
   const sp = state.activeSpecies;
@@ -147,7 +146,6 @@ export const EnclosurePhase: React.FC<EnclosurePhaseProps> = ({
               disabled={totalFertileUseful === 0}
               onClick={() => {
                 promoteFertileToFecond(undefined, undefined, undefined, usefulNodeIds);
-                recalculateMatingWave();
                 setActiveTab('mating');
               }}
               className={`inline-flex min-h-8 items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-bold tabular-nums transition ${

@@ -381,8 +381,8 @@ function parseUnifiedBatches(
     const vSterileM = getVal('sterile_male');
 
     let fecondCount: number | undefined;
-    if (vals.feconde !== undefined) {
-      fecondCount = vals.feconde;
+    if (vFeconde !== undefined) {
+      fecondCount = vFeconde;
     } else if (vals.total !== undefined && vNonFeconde !== undefined) {
       fecondCount = Math.max(0, vals.total - vNonFeconde);
     } else if (

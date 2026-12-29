@@ -15,7 +15,14 @@ import {
   Bell,
   Trash2,
   Settings,
+  ClipboardCopy,
+  Check,
+  ScrollText,
 } from 'lucide-react';
+import {
+  formatActionLogText,
+  formatActionLogTime,
+} from '../../utils/actionLog';
 import {
   SPECIES_IDS,
   computeSettingsScopeState,
@@ -71,6 +78,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const {
     state,
+    actionLog,
+    clearActionLogEntries,
     updateSpeciesSettings,
     updateMakinaPolicy,
     setAlmanaxBonusActive,
@@ -95,6 +104,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draftLevel, setDraftLevel] = useState<number | null>(null);
   const [pendingBackup, setPendingBackup] = useState<PendingBackupPreview | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [copiedLog, setCopiedLog] = useState(false);
+
+  const handleCopyActionLog = async () => {
+    try {
+      await navigator.clipboard.writeText(formatActionLogText(actionLog));
+      setCopiedLog(true);
+      window.setTimeout(() => setCopiedLog(false), 1800);
+      notifyToast('Journal copié dans le presse-papiers.', 'success', false);
+    } catch {
+      notifyToast('Impossible de copier le journal automatiquement.', 'error', false);
+    }
+  };
 
   useDialogFocus(open, panelRef, onClose);
 
@@ -1024,6 +1045,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </section>
             </div>
           )}
+
+          {/* Collapsible Debug Action Log */}
+          <details className="mt-4 rounded-lg border border-white/10 bg-[#0c0d10]">
+            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 select-none hover:text-[#f4f4f5]">
+              <span className="inline-flex items-center gap-2">
+                <ScrollText className="h-3.5 w-3.5 text-zinc-400" />
+                <span>Journal des opérations (debug)</span>
+              </span>
+              <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-400 tabular-nums">
+                {actionLog.length}
+              </span>
+            </summary>
+
+            <div className="border-t border-white/10 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[0.6875rem] text-zinc-500">
+                  100 dernières opérations de stock (hors mode démo)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={actionLog.length === 0}
+                    onClick={handleCopyActionLog}
+                    className="inline-flex items-center gap-1 rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.6875rem] font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {copiedLog ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" />
+                        <span>Copié</span>
+                      </>
+                    ) : (
+                      <>
+                        <ClipboardCopy className="h-3 w-3 text-zinc-400" />
+                        <span>Copier le journal</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionLog.length === 0}
+                    onClick={() => {
+                      clearActionLogEntries();
+                      notifyToast('Journal des opérations vidé.', 'info', false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.6875rem] font-semibold text-zinc-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Vider</span>
+                  </button>
+                </div>
+              </div>
+
+              {actionLog.length === 0 ? (
+                <p className="py-2 text-xs text-zinc-500">
+                  Aucune opération enregistrée pour le moment.
+                </p>
+              ) : (
+                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                  {actionLog
+                    .slice()
+                    .reverse()
+                    .map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-[0.7rem] space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-zinc-500 tabular-nums">
+                            {formatActionLogTime(entry.timestamp)}
+                          </span>
+                          <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 text-[0.625rem] font-semibold text-zinc-300">
+                            {SPECIES_REGISTRY[entry.species]?.labelPlural ?? entry.species}
+                          </span>
+                          <span className="font-medium text-zinc-200">
+                            {entry.summary}
+                          </span>
+                        </div>
+                        {entry.deltas.length > 0 && (
+                          <div className="flex flex-wrap gap-1 font-mono text-[0.65rem] tabular-nums">
+                            {entry.deltas.map((d, idx) => (
+                              <span
+                                key={`${d.nodeId}_${d.status}_${d.sex}_${idx}`}
+                                className={`rounded border px-1.5 py-0.5 ${
+                                  d.delta > 0
+                                    ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300'
+                                    : 'border-rose-400/25 bg-rose-500/10 text-rose-300'
+                                }`}
+                              >
+                                {d.delta > 0 ? `+${d.delta}` : d.delta} {d.nodeName}{' '}
+                                {d.sex === 'M' ? '♂' : '♀'} ({d.status === 'fecond' ? 'féc.' : d.status === 'fertile' ? 'n.féc.' : 'sté.'})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          </details>
         </div>
 
         {/* Footer */}
