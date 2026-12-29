@@ -6,9 +6,15 @@ import {
 import { DEFAULT_SPECIES_MAKINA_POLICY } from '../store/useBreedingStore';
 import { MakinaPolicy, SpeciesSettings, SpeciesStock } from '../types/breeding';
 import {
+  clearFailSearchAfterBaby,
+  closeFailurePanel,
+  createInitialMatingFailurePanelState,
   getOrderedPlannedReadyLines,
   groupIncompleteLinesByGen,
+  navigateFocusedMatingLine,
+  openFailurePanelOnFailAction,
   resolveMatingLineTransition,
+  toggleFailurePanelChevron,
 } from '../utils/matingSelection';
 
 const DEFAULT_POLICY: MakinaPolicy = {
@@ -25,11 +31,11 @@ const DEFAULT_SETTINGS: SpeciesSettings = {
 };
 
 describe('resolveMatingLineTransition', () => {
-  it('keeps the current line and open failure drawer while the line remains active without completion or reoptimization', () => {
+  it('keeps the current focused line and open failure panel while the line remains active without completion or reoptimization', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L1',
-      expandedFailureLineId: 'L1',
+      focusedLineId: 'L1',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2', 'L3'],
       plannedReadyIds: ['L1', 'L2', 'L3'],
       overflowReadyIds: [],
@@ -46,17 +52,18 @@ describe('resolveMatingLineTransition', () => {
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L1',
-      nextExpandedFailureLineId: 'L1',
-      shouldResetFailInputs: false,
+      nextFocusedLineId: 'L1',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: false,
+      shouldFlashTopLine: false,
     });
   });
 
-  it('snaps focus to the first incomplete line in display order and closes the failure drawer when the focused line finishes', () => {
+  it('snaps focus to the first incomplete line in display order and keeps the failure panel open when the focused line finishes', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L1',
-      expandedFailureLineId: 'L1',
+      focusedLineId: 'L1',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2', 'L3'],
       plannedReadyIds: ['L2', 'L3'],
       overflowReadyIds: ['L1'],
@@ -73,17 +80,18 @@ describe('resolveMatingLineTransition', () => {
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L2',
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: 'L2',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: true,
+      shouldFlashTopLine: true,
     });
   });
 
-  it('snaps focus back to the first incomplete line when a middle line finishes and closes the failure drawer', () => {
+  it('snaps focus back to the first incomplete line when a user-focused middle line finishes while keeping the failure panel open', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L2',
-      expandedFailureLineId: 'L2',
+      focusedLineId: 'L2',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2', 'L3'],
       plannedReadyIds: ['L1', 'L3'],
       overflowReadyIds: [],
@@ -100,17 +108,18 @@ describe('resolveMatingLineTransition', () => {
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L1',
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: 'L1',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: true,
+      shouldFlashTopLine: false,
     });
   });
 
-  it('moves to the first incomplete line and closes the failure drawer when reoptimization replaces or inserts a higher-priority line', () => {
+  it('moves focus to the first incomplete line and keeps the failure panel open when reoptimization replaces or inserts a higher-priority line', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L2',
-      expandedFailureLineId: 'L2',
+      focusedLineId: 'L2',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2'],
       plannedReadyIds: ['L_new', 'L2'],
       overflowReadyIds: ['L1'],
@@ -128,153 +137,192 @@ describe('resolveMatingLineTransition', () => {
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L_new',
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: 'L_new',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: true,
+      shouldFlashTopLine: true,
     });
   });
 
-  it('snaps to the first incomplete line and closes the failure drawer when reoptimization reorders lines', () => {
+  it('snaps focus back to the top line and keeps the failure panel open when reoptimization reorders lines', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L1',
-      expandedFailureLineId: 'L1',
+      focusedLineId: 'L1',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2'],
       plannedReadyIds: ['L2', 'L1'],
       overflowReadyIds: [],
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L2',
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: 'L2',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: true,
+      shouldFlashTopLine: true,
     });
   });
 
-  it('closes the failure drawer cleanly when the last planned ready line finishes', () => {
+  it('clears focus when the last planned ready line finishes while preserving the persistent failure panel toggle', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L1',
-      expandedFailureLineId: 'L1',
+      focusedLineId: 'L1',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1'],
       plannedReadyIds: [],
       overflowReadyIds: ['L1'],
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: null,
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: null,
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: true,
+      shouldFlashTopLine: false,
     });
   });
 
-  it('closes the failure drawer when focus changes to another line', () => {
+  it('keeps the failure panel open when the user navigates focus to another active line', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L2',
-      expandedFailureLineId: 'L1',
+      focusedLineId: 'L2',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2'],
       plannedReadyIds: ['L1', 'L2'],
       overflowReadyIds: [],
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L2',
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: 'L2',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: false,
+      shouldFlashTopLine: false,
     });
   });
 
-  it('keeps an explicitly opened completed overflow line open while it remains visible and ready', () => {
+  it('keeps an explicitly focused completed overflow line open while it remains visible and ready', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L_done',
-      expandedFailureLineId: 'L_done',
+      focusedLineId: 'L_done',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2'],
       plannedReadyIds: ['L1', 'L2'],
       overflowReadyIds: ['L_done'],
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L_done',
-      nextExpandedFailureLineId: 'L_done',
-      shouldResetFailInputs: false,
+      nextFocusedLineId: 'L_done',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: false,
+      shouldFlashTopLine: false,
     });
   });
 
-  it('closes the failure drawer when an overflow line disappears or runs out of parents', () => {
+  it('snaps back to the top incomplete line while keeping the panel open when an overflow line disappears', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: 'L_done',
-      expandedFailureLineId: 'L_done',
+      focusedLineId: 'L_done',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2'],
       plannedReadyIds: ['L1', 'L2'],
       overflowReadyIds: [],
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: 'L1',
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: 'L1',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: true,
+      shouldFlashTopLine: false,
     });
   });
 
-  it('resets selection and closes the failure drawer when switching species', () => {
+  it('snaps focus to the first active line of the new species while keeping the persistent panel state and resetting search', () => {
     const res = resolveMatingLineTransition({
       speciesChanged: true,
-      selectedLineId: 'L1',
-      expandedFailureLineId: 'L1',
+      focusedLineId: 'L1',
+      isFailurePanelOpen: true,
       prevPlannedReadyIds: ['L1', 'L2'],
       plannedReadyIds: ['M1'],
       overflowReadyIds: [],
     });
 
     expect(res).toEqual({
-      nextSelectedLineId: null,
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: 'M1',
+      nextIsFailurePanelOpen: true,
+      shouldResetFailSearch: true,
     });
   });
+});
 
-  it('MatingPhase coherence: reoptimization after closing line 1 snaps focus to first displayed Cible Gx line and closes failure drawer', () => {
+describe('MatingPhase persistent failure panel & top-line focus', () => {
+  it('stays open after baby selection, line completion, and auto-reoptimization, always tracks the top line, and only closes on explicit user close', () => {
     const initialStock: SpeciesStock = {
-      amande: { fecond: { M: 3, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
-      doree: { fecond: { M: 0, F: 3 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
-      rousse: { fecond: { M: 2, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
+      amande: { fecond: { M: 6, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
+      doree: { fecond: { M: 3, F: 3 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
+      rousse: { fecond: { M: 0, F: 6 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
     };
     const initialPlan = buildMatingPlan(
       'dragodinde',
       initialStock,
-      { captures: {}, births: { amande_rousse: true } },
+      { captures: {}, births: {} },
       DEFAULT_SETTINGS,
       DEFAULT_POLICY
     );
-    const adLine = initialPlan.lines.find((l) => l.targetId === 'amande_doree')!;
     const prevPlannedReady = getOrderedPlannedReadyLines(
       groupIncompleteLinesByGen(initialPlan.lines),
       initialStock
     );
     const prevPlannedReadyIds = prevPlannedReady.map((l) => l.id);
-    expect(prevPlannedReadyIds[0]).toBe(adLine.id);
+    expect(prevPlannedReadyIds.length).toBeGreaterThanOrEqual(3);
+    const topLineId = prevPlannedReadyIds[0];
+    const lastLineId = prevPlannedReadyIds[prevPlannedReadyIds.length - 1];
 
-    // User opens failure drawer on first line, then achieves amande_doree on 1st attempt -> auto-reopt
-    const afterStock: SpeciesStock = {
-      amande: { fecond: { M: 2, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } },
-      doree: { fecond: { M: 0, F: 2 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 1 } },
-      rousse: { fecond: { M: 2, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 0 } },
-      amande_doree: { fecond: { M: 0, F: 0 }, fertile: { M: 1, F: 0 }, sterile: { M: 0, F: 0 } },
+    // 1. Starts closed; opening via +1 Échec / key 3 opens the panel on the top line
+    let ui = createInitialMatingFailurePanelState();
+    expect(ui.isFailurePanelOpen).toBe(false);
+
+    ui = openFailurePanelOnFailAction(ui, topLineId, true);
+    expect(ui.isFailurePanelOpen).toBe(true);
+    expect(ui.focusedLineId).toBe(topLineId);
+
+    // 2. Typing a search + enabling toggles, then picking a failure baby resets ONLY failSearch
+    ui = {
+      ...ui,
+      failSearch: 'ama',
+      failShowAllAncestors: true,
+      failReproMode: true,
     };
+    ui = clearFailSearchAfterBaby(ui, false);
+    expect(ui.isFailurePanelOpen).toBe(true);
+    expect(ui.failSearch).toBe('');
+    expect(ui.failShowAllAncestors).toBe(true);
+    expect(ui.failReproMode).toBe(true);
+
+    // 3. Player intentionally navigates to a lower line; panel remains open there until next reopt/completion
+    ui = navigateFocusedMatingLine(ui, lastLineId, topLineId);
+    expect(ui.isFailurePanelOpen).toBe(true);
+    expect(ui.focusedLineId).toBe(lastLineId);
+
+    // 4. First line completes target -> auto-reopt modifies/reorders lines:
+    //    focus MUST snap back to first incomplete line at top, and failure panel MUST remain open
+    const topLine = initialPlan.lines.find((l) => l.id === topLineId)!;
+    const afterStock: SpeciesStock = {
+      amande: { ...initialStock.amande, fecond: { ...initialStock.amande.fecond } },
+      doree: { ...initialStock.doree, fecond: { ...initialStock.doree.fecond } },
+      rousse: { ...initialStock.rousse, fecond: { ...initialStock.rousse.fecond } },
+      [topLine.targetId]: { fecond: { M: 0, F: 0 }, fertile: { M: 1, F: 0 }, sterile: { M: 0, F: 0 } },
+    };
+    afterStock[topLine.maleId].fecond.M = Math.max(0, afterStock[topLine.maleId].fecond.M - 1);
+    afterStock[topLine.femaleId].fecond.F = Math.max(0, afterStock[topLine.femaleId].fecond.F - 1);
     const updatedLines = initialPlan.lines.map((l) =>
-      l.id === adLine.id ? { ...l, completedCount: 1, targetSuccessesM: 1 } : l
+      l.id === topLine.id ? { ...l, completedCount: 1, targetSuccessesM: 1 } : l
     );
     const reopt = computeReoptimizedRemainingLines(
       'dragodinde',
       updatedLines,
       afterStock,
-      { captures: {}, births: { amande_rousse: true, amande_doree: true } },
+      { captures: {}, births: { [topLine.targetId]: true } },
       DEFAULT_SETTINGS,
       DEFAULT_POLICY,
-      { actedLineId: adLine.id, wasMissingAchievement: true }
+      { actedLineId: topLine.id, wasMissingAchievement: true }
     );
     const nextPlannedReady = getOrderedPlannedReadyLines(
       groupIncompleteLinesByGen(reopt.lines),
@@ -285,8 +333,8 @@ describe('resolveMatingLineTransition', () => {
 
     const transition = resolveMatingLineTransition({
       speciesChanged: false,
-      selectedLineId: adLine.id,
-      expandedFailureLineId: adLine.id,
+      focusedLineId: ui.focusedLineId,
+      isFailurePanelOpen: ui.isFailurePanelOpen,
       prevPlannedReadyIds,
       plannedReadyIds: nextPlannedReadyIds,
       overflowReadyIds: [],
@@ -302,9 +350,32 @@ describe('resolveMatingLineTransition', () => {
       })),
     });
 
-    // Focus snaps to the first incomplete line in Cible Gx order, and failure drawer is closed on the fresh 0/N line
-    expect(transition.nextSelectedLineId).toBe(nextPlannedReadyIds[0]);
-    expect(transition.nextExpandedFailureLineId).toBeNull();
-    expect(transition.shouldResetFailInputs).toBe(true);
+    expect(transition.nextFocusedLineId).toBe(nextPlannedReadyIds[0]);
+    expect(transition.nextIsFailurePanelOpen).toBe(true);
+    expect(transition.shouldResetFailSearch).toBe(true);
+
+    // 5. Explicit close via × / Escape or chevron fold on the active line closes the panel
+    const closedByButtonOrEscape = closeFailurePanel({
+      ...ui,
+      focusedLineId: transition.nextFocusedLineId,
+      isFailurePanelOpen: transition.nextIsFailurePanelOpen,
+    });
+    expect(closedByButtonOrEscape.isFailurePanelOpen).toBe(false);
+
+    const reopenedByChevron = toggleFailurePanelChevron(
+      closedByButtonOrEscape,
+      nextPlannedReadyIds[0],
+      nextPlannedReadyIds[0],
+      true
+    );
+    expect(reopenedByChevron.isFailurePanelOpen).toBe(true);
+
+    const foldedByChevron = toggleFailurePanelChevron(
+      reopenedByChevron,
+      nextPlannedReadyIds[0],
+      nextPlannedReadyIds[0],
+      true
+    );
+    expect(foldedByChevron.isFailurePanelOpen).toBe(false);
   });
 });

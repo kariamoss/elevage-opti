@@ -25,10 +25,19 @@ import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { SexIcon } from '../common/SexIcon';
 import { createMountSearchMatcher } from '../../utils/search';
 import {
+  MatingFailurePanelState,
   MatingLineSnapshot,
+  clearFailSearchAfterBaby,
+  closeFailurePanel,
+  createInitialMatingFailurePanelState,
   getOrderedPlannedReadyLines,
   groupIncompleteLinesByGen,
+  navigateFocusedMatingLine,
+  popPendingFailBaby,
+  resetPanelAfterReproCommit,
   resolveMatingLineTransition,
+  shouldBlockDigitShortcut,
+  toggleFailurePanelChevron,
 } from '../../utils/matingSelection';
 
 function getMatingAnchor(
@@ -65,11 +74,13 @@ export const MatingPhase: React.FC = () => {
     matingDiffSummary,
     lastReoptimizeEvent,
     computedPlan,
+    undoEventNonce,
     recalculateMatingWave,
     setAutoReoptimizeMating,
     recordMatingAttempt,
     setActiveTab,
     openStableCaptures,
+    notifyToast,
   } = useBreedingStore();
 
   const sp = state.activeSpecies;
@@ -78,23 +89,29 @@ export const MatingPhase: React.FC = () => {
   const ach = state.achievements[sp];
   const autoReoptimize = state.autoReoptimizeMating;
 
-  const [expandedFailureLineId, setExpandedFailureLineId] = useState<string | null>(null);
-  const [failSearch, setFailSearch] = useState('');
-  const [failShowAllAncestors, setFailShowAllAncestors] = useState(false);
-  const [failReproMode, setFailReproMode] = useState(false);
-  const [pendingFailBabies, setPendingFailBabies] = useState<
-    { nodeId: string; sex: Sex }[]
-  >([]);
-  const [selectedKeyboardLineId, setSelectedKeyboardLineId] = useState<string | null>(null);
+  const [panelUi, setPanelUi] = useState<MatingFailurePanelState>(
+    createInitialMatingFailurePanelState
+  );
+  const {
+    isFailurePanelOpen,
+    focusedLineId,
+    failSearch,
+    failShowAllAncestors,
+    failReproMode,
+    pendingFailBabies,
+  } = panelUi;
   const [completedOpen, setCompletedOpen] = useState(false);
   const [restingOpen, setRestingOpen] = useState(
     () => activeMatingLines.length === 0
   );
   const [highlightedLineIds, setHighlightedLineIds] = useState<Set<string>>(() => new Set());
+  const [topLineFlashId, setTopLineFlashId] = useState<string | null>(null);
   const prevPlannedReadyOrderRef = useRef<string[]>([]);
   const prevLinesSnapshotRef = useRef<MatingLineSnapshot[]>([]);
   const prevReoptNonceRef = useRef<number | null>(null);
   const prevSpeciesRef = useRef(sp);
+  const lastLetterKeyAtRef = useRef(0);
+  const prevUndoEventNonceRef = useRef(undoEventNonce);
 
   const isBeginnerStep2 =
     state.onboarding.mode === 'beginner_guide' &&
@@ -102,28 +119,14 @@ export const MatingPhase: React.FC = () => {
     !state.isDemo &&
     state.onboarding.beginnerStep === 2;
 
-  const resetFailDrawerState = () => {
-    setFailSearch('');
-    setFailShowAllAncestors(false);
-    setFailReproMode(false);
-    setPendingFailBabies([]);
-  };
-
   const closeFailDrawer = () => {
-    setExpandedFailureLineId(null);
-    resetFailDrawerState();
+    setPanelUi((prev) => closeFailurePanel(prev));
   };
 
   const toggleFailDrawer = (lineId: string, canSelect: boolean) => {
-    if (expandedFailureLineId === lineId) {
-      closeFailDrawer();
-      return;
-    }
-    if (canSelect) {
-      setSelectedKeyboardLineId(lineId);
-    }
-    setExpandedFailureLineId(lineId);
-    resetFailDrawerState();
+    setPanelUi((prev) =>
+      toggleFailurePanelChevron(prev, lineId, activeKeyboardLine?.id ?? null, canSelect)
+    );
   };
 
   const hasEstimatedFecond = useMemo(
@@ -224,6 +227,28 @@ export const MatingPhase: React.FC = () => {
   }, [lastReoptimizeEvent, sp]);
 
   useEffect(() => {
+    if (!topLineFlashId) return;
+    const timer = window.setTimeout(() => {
+      setTopLineFlashId(null);
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [topLineFlashId]);
+
+  useEffect(() => {
+    if (undoEventNonce === prevUndoEventNonceRef.current) return;
+    prevUndoEventNonceRef.current = undoEventNonce;
+    setPanelUi((prev) =>
+      prev.pendingFailBabies.length === 0 && !prev.failReproMode
+        ? prev
+        : {
+            ...prev,
+            failReproMode: false,
+            pendingFailBabies: [],
+          }
+    );
+  }, [undoEventNonce]);
+
+  useEffect(() => {
     if (activeMatingLines.length === 0) {
       setRestingOpen(true);
     }
@@ -253,7 +278,7 @@ export const MatingPhase: React.FC = () => {
     return { total, groups };
   }, [computedPlan.restingMounts]);
 
-  // Move keyboard selection & close failure drawer cleanly when lines finish, reoptimize, or focus changes
+  // Snap keyboard focus to top displayed incomplete line on line finish or reoptimization while keeping panel open state
   useLayoutEffect(() => {
     const speciesChanged = prevSpeciesRef.current !== sp;
     const plannedReadyIds = plannedReady.map((l) => l.id);
@@ -270,8 +295,8 @@ export const MatingPhase: React.FC = () => {
 
     const transition = resolveMatingLineTransition({
       speciesChanged,
-      selectedLineId: selectedKeyboardLineId,
-      expandedFailureLineId,
+      focusedLineId,
+      isFailurePanelOpen,
       prevPlannedReadyIds: prevPlannedReadyOrderRef.current,
       plannedReadyIds,
       overflowReadyIds,
@@ -281,14 +306,18 @@ export const MatingPhase: React.FC = () => {
       reoptimizeNonce: currentReoptNonce,
     });
 
-    if (transition.nextSelectedLineId !== selectedKeyboardLineId) {
-      setSelectedKeyboardLineId(transition.nextSelectedLineId);
+    if (transition.shouldFlashTopLine && transition.nextFocusedLineId) {
+      setTopLineFlashId(transition.nextFocusedLineId);
     }
-    if (transition.nextExpandedFailureLineId !== expandedFailureLineId) {
-      setExpandedFailureLineId(transition.nextExpandedFailureLineId);
-    }
-    if (transition.shouldResetFailInputs) {
-      resetFailDrawerState();
+
+    if (transition.nextFocusedLineId !== focusedLineId || transition.shouldResetFailSearch) {
+      setPanelUi((prev) => ({
+        ...prev,
+        focusedLineId: transition.nextFocusedLineId,
+        failSearch: transition.shouldResetFailSearch ? '' : prev.failSearch,
+        failReproMode: transition.shouldResetFailSearch ? false : prev.failReproMode,
+        pendingFailBabies: transition.shouldResetFailSearch ? [] : prev.pendingFailBabies,
+      }));
     }
 
     prevSpeciesRef.current = sp;
@@ -300,31 +329,48 @@ export const MatingPhase: React.FC = () => {
     activeMatingLines,
     plannedReady,
     overflowReady,
-    selectedKeyboardLineId,
-    expandedFailureLineId,
+    focusedLineId,
+    isFailurePanelOpen,
     lastReoptimizeEvent,
   ]);
 
   const activeKeyboardLine = useMemo(() => {
     if (actionableLines.length === 0) return null;
-    if (selectedKeyboardLineId) {
-      const found = actionableLines.find((l) => l.id === selectedKeyboardLineId);
+    if (focusedLineId) {
+      const found = actionableLines.find((l) => l.id === focusedLineId);
       if (found) return found;
     }
     return actionableLines[0];
-  }, [actionableLines, selectedKeyboardLineId]);
+  }, [actionableLines, focusedLineId]);
 
   // Close failure drawer on Escape
   useEffect(() => {
-    if (!expandedFailureLineId) return;
+    if (!isFailurePanelOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeFailDrawer();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [expandedFailureLineId]);
+  }, [isFailurePanelOpen]);
 
-  // Fast keyboard shortcuts (1 = Cible M, 2 = Cible F, 3 = Echec, Up/Down = switch target row, R = Reoptimize)
+  // Intercept Ctrl+Z locally when 2-baby (Repro) mode has a pending baby selected
+  useEffect(() => {
+    if (pendingFailBabies.length === 0) return;
+    const onCaptureUndo = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea') return;
+        e.preventDefault();
+        e.stopPropagation();
+        setPanelUi((prev) => popPendingFailBaby(prev));
+        notifyToast('Dernier bébé en attente retiré.', 'info', false);
+      }
+    };
+    window.addEventListener('keydown', onCaptureUndo, { capture: true });
+    return () => window.removeEventListener('keydown', onCaptureUndo, { capture: true });
+  }, [pendingFailBabies.length, notifyToast]);
+
+  // Fast keyboard shortcuts (1 = Cible M, 2 = Cible F, 3 = Échec drawer, Up/Down = switch target row, R = Reoptimize)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -338,9 +384,15 @@ export const MatingPhase: React.FC = () => {
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
-      if (e.key.toLowerCase() === 'r') {
+      const lowerKey = e.key.toLowerCase();
+      if (lowerKey === 'r') {
         e.preventDefault();
         recalculateMatingWave();
+        return;
+      }
+
+      if (/^[a-z]$/.test(lowerKey)) {
+        lastLetterKeyAtRef.current = Date.now();
         return;
       }
 
@@ -353,18 +405,19 @@ export const MatingPhase: React.FC = () => {
         const delta = e.key === 'ArrowDown' ? 1 : -1;
         const nextIdx = (idx + delta + actionableLines.length) % actionableLines.length;
         const nextId = actionableLines[nextIdx].id;
-        if (nextId !== activeKeyboardLine.id) {
-          setExpandedFailureLineId(null);
-          resetFailDrawerState();
-        }
-        setSelectedKeyboardLineId(nextId);
+        setPanelUi((prev) =>
+          navigateFocusedMatingLine(prev, nextId, activeKeyboardLine.id)
+        );
         return;
       }
 
       const lineId = activeKeyboardLine.id;
-      const isLineFailOpen = expandedFailureLineId === lineId;
+      const isLineFailOpen = isFailurePanelOpen && activeKeyboardLine.id === lineId;
 
       if (e.key === '1' || e.key === '2') {
+        if (shouldBlockDigitShortcut(lastLetterKeyAtRef.current, Date.now())) {
+          return;
+        }
         e.preventDefault();
         const sex: Sex = e.key === '1' ? 'M' : 'F';
         const anchor = getMatingAnchor(lineId, null, sex);
@@ -373,7 +426,7 @@ export const MatingPhase: React.FC = () => {
           if (next.length >= 2) {
             commitBabiesForLine(activeKeyboardLine, next, anchor);
           } else {
-            setPendingFailBabies(next);
+            setPanelUi((prev) => ({ ...prev, pendingFailBabies: next }));
           }
         } else {
           recordMatingAttempt(lineId, sex === 'M' ? 'target_M' : 'target_F', {
@@ -381,11 +434,13 @@ export const MatingPhase: React.FC = () => {
           });
         }
       } else if (e.key === '3') {
-        e.preventDefault();
-        recordMatingAttempt(lineId, 'fail');
-        if (isLineFailOpen) {
-          resetFailDrawerState();
+        if (shouldBlockDigitShortcut(lastLetterKeyAtRef.current, Date.now())) {
+          return;
         }
+        e.preventDefault();
+        setPanelUi((prev) =>
+          toggleFailurePanelChevron(prev, lineId, activeKeyboardLine.id, true)
+        );
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -393,7 +448,7 @@ export const MatingPhase: React.FC = () => {
   }, [
     activeKeyboardLine,
     actionableLines,
-    expandedFailureLineId,
+    isFailurePanelOpen,
     failReproMode,
     pendingFailBabies,
     recordMatingAttempt,
@@ -407,7 +462,7 @@ export const MatingPhase: React.FC = () => {
   ) => {
     if (babies.length === 0) {
       recordMatingAttempt(line.id, 'fail', { anchor });
-      resetFailDrawerState();
+      setPanelUi((prev) => resetPanelAfterReproCommit(prev));
       return;
     }
     const targetIdx = babies.findIndex((b) => b.nodeId === line.targetId);
@@ -417,7 +472,7 @@ export const MatingPhase: React.FC = () => {
       } else {
         recordMatingAttempt(line.id, 'fail', { fallbackBabies: babies, anchor });
       }
-      resetFailDrawerState();
+      setPanelUi((prev) => resetPanelAfterReproCommit(prev));
       return;
     }
 
@@ -432,7 +487,7 @@ export const MatingPhase: React.FC = () => {
       fallbackBabies: nonTargets.length > 0 ? nonTargets : undefined,
       anchor,
     });
-    resetFailDrawerState();
+    setPanelUi((prev) => resetPanelAfterReproCommit(prev));
   };
 
   const renderMakinaBadge = (line: MatingLine) => {
@@ -553,7 +608,8 @@ export const MatingPhase: React.FC = () => {
     const canTargetKeyboard = canMateNow && (!isCompletedByCount || completedOpen);
     const isKeyboardTarget = activeKeyboardLine?.id === line.id;
     const isRecentlyChanged = highlightedLineIds.has(line.id);
-    const isFailOpen = expandedFailureLineId === line.id && canMateNow;
+    const isTopFlashing = topLineFlashId === line.id;
+    const isFailOpen = isFailurePanelOpen && activeKeyboardLine?.id === line.id && canMateNow;
     const failureOutcomes = isFailOpen
       ? getPossibleFailureOutcomes(
           sp,
@@ -567,7 +623,7 @@ export const MatingPhase: React.FC = () => {
       isFailOpen && failureOutcomes && qFail
         ? failureOutcomes.allNonTarget
             .filter(createMountSearchMatcher(qFail))
-            .slice(0, 12)
+            .slice(0, 20)
         : [];
 
     const handlePickBaby = (
@@ -590,7 +646,7 @@ export const MatingPhase: React.FC = () => {
             fallbackBaby: { nodeId, sex },
             anchor,
           });
-          resetFailDrawerState();
+          setPanelUi((prev) => clearFailSearchAfterBaby(prev));
         }
         return;
       }
@@ -598,7 +654,7 @@ export const MatingPhase: React.FC = () => {
       if (next.length >= 2) {
         commitBabiesForLine(line, next, anchor);
       } else {
-        setPendingFailBabies(next);
+        setPanelUi((prev) => ({ ...prev, pendingFailBabies: next }));
       }
     };
 
@@ -645,11 +701,9 @@ export const MatingPhase: React.FC = () => {
           ) {
             return;
           }
-          if (line.id !== activeKeyboardLine?.id) {
-            setExpandedFailureLineId(null);
-            resetFailDrawerState();
-          }
-          setSelectedKeyboardLineId(line.id);
+          setPanelUi((prev) =>
+            navigateFocusedMatingLine(prev, line.id, activeKeyboardLine?.id ?? null)
+          );
         }}
         className={`px-3 py-3 sm:px-4 sm:py-3.5 transition last:rounded-b-xl ${
           isKeyboardTarget
@@ -659,7 +713,9 @@ export const MatingPhase: React.FC = () => {
             : canTargetKeyboard
             ? 'cursor-pointer hover:bg-white/[0.02]'
             : 'hover:bg-white/[0.02]'
-        } ${isRecentlyChanged ? 'animate-line-reopt' : ''}`}
+        } ${isRecentlyChanged ? 'animate-line-reopt' : ''} ${
+          isTopFlashing ? 'animate-top-line-flash' : ''
+        }`}
       >
         <div className="flex flex-col gap-2.5 sm:gap-3.5 lg:flex-row lg:items-center lg:justify-between">
           {/* Couple -> Target */}
@@ -667,14 +723,20 @@ export const MatingPhase: React.FC = () => {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:gap-2">
               <span className="inline-flex max-w-full items-center gap-1.5">
                 <MountBadge node={maleNode} sex="M" />
-                <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                <span
+                  title="Stock total fécond disponible en étable"
+                  className="font-mono text-xs text-zinc-400 tabular-nums cursor-help"
+                >
                   ({availMale})
                 </span>
               </span>
               <span className="text-sm font-bold text-zinc-400">×</span>
               <span className="inline-flex max-w-full items-center gap-1.5">
                 <MountBadge node={femaleNode} sex="F" />
-                <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                <span
+                  title="Stock total fécond disponible en étable"
+                  className="font-mono text-xs text-zinc-400 tabular-nums cursor-help"
+                >
                   ({availFemale})
                 </span>
               </span>
@@ -810,14 +872,13 @@ export const MatingPhase: React.FC = () => {
                 <button
                   type="button"
                   disabled={!canMateNow}
-                  onClick={() => {
-                    recordMatingAttempt(line.id, 'fail');
-                    if (isFailOpen) resetFailDrawerState();
-                  }}
-                  title="Échec rapide sans garder le bébé : les 2 parents passent en Stériles"
+                  onClick={() => toggleFailDrawer(line.id, canTargetKeyboard)}
+                  title="Ouvrir le tiroir Échec (ne consomme pas de parents tant qu’un choix n’est pas cliqué)"
                   className={`inline-flex min-h-9 sm:min-h-8 sm:min-w-[6.75rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-l-md border px-2.5 sm:px-3 py-1.5 text-sm font-semibold transition ${
                     canMateNow
-                      ? 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800'
+                      ? isFailOpen
+                        ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                        : 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800'
                       : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
                   }`}
                 >
@@ -871,8 +932,11 @@ export const MatingPhase: React.FC = () => {
                     type="button"
                     aria-pressed={!failReproMode}
                     onClick={() => {
-                      setFailReproMode(false);
-                      setPendingFailBabies([]);
+                      setPanelUi((prev) => ({
+                        ...prev,
+                        failReproMode: false,
+                        pendingFailBabies: [],
+                      }));
                     }}
                     className={`rounded-[4px] border px-2.5 py-1 text-xs font-semibold transition ${
                       !failReproMode
@@ -886,8 +950,11 @@ export const MatingPhase: React.FC = () => {
                     type="button"
                     aria-pressed={failReproMode}
                     onClick={() => {
-                      setFailReproMode(true);
-                      setPendingFailBabies([]);
+                      setPanelUi((prev) => ({
+                        ...prev,
+                        failReproMode: true,
+                        pendingFailBabies: [],
+                      }));
                     }}
                     className={`rounded-[4px] border px-2.5 py-1 text-xs font-semibold transition ${
                       failReproMode
@@ -909,18 +976,116 @@ export const MatingPhase: React.FC = () => {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={closeFailDrawer}
-                aria-label="Fermer les options de croisement"
-                className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const anchor = getMatingAnchor(line.id, e.currentTarget);
+                    recordMatingAttempt(line.id, 'fail', { anchor });
+                    setPanelUi((prev) =>
+                      prev.failReproMode
+                        ? resetPanelAfterReproCommit(prev)
+                        : clearFailSearchAfterBaby(prev, true)
+                    );
+                  }}
+                  title="Enregistrer un échec sans garder de bébé (les 2 parents passent en Stériles)"
+                  className="rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-300 transition hover:border-white/30 hover:bg-zinc-800 hover:text-zinc-100"
+                >
+                  Échec sans bébé
+                </button>
+                <button
+                  type="button"
+                  onClick={closeFailDrawer}
+                  aria-label="Fermer les options de croisement"
+                  className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            {qFail ? (
-              <div className="space-y-2">
+            <div className="space-y-3">
+              {failureOutcomes.parents.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                    Parents directs
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {failureOutcomes.parents.map(renderFailOutcomeRow)}
+                  </div>
+                </div>
+              )}
+
+              {failureOutcomes.crossAndDirect.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+                    Croisements possibles (autres)
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {failureOutcomes.crossAndDirect.map(renderFailOutcomeRow)}
+                  </div>
+                </div>
+              )}
+
+              {failureOutcomes.ancestors.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                      Ancêtres (grands-parents)
+                    </span>
+                    {failureOutcomes.ancestors.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPanelUi((prev) => ({
+                            ...prev,
+                            failShowAllAncestors: !prev.failShowAllAncestors,
+                          }))
+                        }
+                        className="text-xs font-semibold text-zinc-300 hover:text-zinc-100 hover:underline"
+                      >
+                        {failShowAllAncestors
+                          ? 'Réduire'
+                          : `Tout afficher (${failureOutcomes.ancestors.length})`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {(failShowAllAncestors
+                      ? failureOutcomes.ancestors
+                      : failureOutcomes.ancestors.slice(0, 6)
+                    ).map(renderFailOutcomeRow)}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="relative pt-0.5">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-zinc-500" />
+              <input
+                type="text"
+                value={failSearch}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPanelUi((prev) => ({ ...prev, failSearch: val }));
+                }}
+                placeholder={`Autre ${meta.label.toLowerCase()} (généalogie élargie : ex. Amande, G1, Doré...)`}
+                className="w-full rounded-md border border-white/10 bg-[#13151a] py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+              />
+              {failSearch && (
+                <button
+                  type="button"
+                  onClick={() => setPanelUi((prev) => ({ ...prev, failSearch: '' }))}
+                  aria-label="Effacer la recherche"
+                  className="absolute right-2.5 top-2.5 rounded p-0.5 text-zinc-400 hover:text-zinc-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            {qFail && (
+              <div className="space-y-2 border-t border-white/10 pt-2.5">
                 <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Résultats dans {meta.labelPlural} ({searchMatches.length})
                 </div>
@@ -934,79 +1099,7 @@ export const MatingPhase: React.FC = () => {
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="space-y-3">
-                {failureOutcomes.parents.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                      Parents directs
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {failureOutcomes.parents.map(renderFailOutcomeRow)}
-                    </div>
-                  </div>
-                )}
-
-                {failureOutcomes.crossAndDirect.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-                      Croisements possibles (autres)
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {failureOutcomes.crossAndDirect.map(renderFailOutcomeRow)}
-                    </div>
-                  </div>
-                )}
-
-                {failureOutcomes.ancestors.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                        Ancêtres (grands-parents)
-                      </span>
-                      {failureOutcomes.ancestors.length > 6 && (
-                        <button
-                          type="button"
-                          onClick={() => setFailShowAllAncestors((s) => !s)}
-                          className="text-xs font-semibold text-zinc-300 hover:text-zinc-100 hover:underline"
-                        >
-                          {failShowAllAncestors
-                            ? 'Réduire'
-                            : `Tout afficher (${failureOutcomes.ancestors.length})`}
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {(failShowAllAncestors
-                        ? failureOutcomes.ancestors
-                        : failureOutcomes.ancestors.slice(0, 6)
-                      ).map(renderFailOutcomeRow)}
-                    </div>
-                  </div>
-                )}
-              </div>
             )}
-
-            <div className="relative pt-0.5">
-              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-zinc-500" />
-              <input
-                type="text"
-                value={failSearch}
-                onChange={(e) => setFailSearch(e.target.value)}
-                placeholder={`Autre ${meta.label.toLowerCase()} (généalogie élargie : ex. Amande, G1, Doré...)`}
-                className="w-full rounded-md border border-white/10 bg-[#13151a] py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
-              />
-              {failSearch && (
-                <button
-                  type="button"
-                  onClick={() => setFailSearch('')}
-                  aria-label="Effacer la recherche"
-                  className="absolute right-2.5 top-2.5 rounded p-0.5 text-zinc-400 hover:text-zinc-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
           </div>
         )}
       </div>

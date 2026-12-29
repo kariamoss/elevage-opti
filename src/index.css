@@ -164,7 +164,8 @@
   }
 
   .animate-step-check,
-  .animate-line-reopt {
+  .animate-line-reopt,
+  .animate-top-line-flash {
     animation: none;
   }
 
@@ -269,6 +270,25 @@
 
 .animate-line-reopt {
   animation: line-reopt-flash 1500ms ease-out forwards;
+}
+
+@keyframes top-line-flash {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(245, 184, 46, 0.55);
+    background-color: rgba(245, 184, 46, 0.08);
+  }
+  70% {
+    box-shadow: inset 0 0 0 1px rgba(245, 184, 46, 0.25);
+    background-color: rgba(245, 184, 46, 0.03);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px rgba(245, 184, 46, 0);
+    background-color: transparent;
+  }
+}
+
+.animate-top-line-flash {
+  animation: top-line-flash 1000ms ease-out forwards;
 }
 
 /* Range sliders for Enclos & Timers (accessible, crisp, no neon glow) */

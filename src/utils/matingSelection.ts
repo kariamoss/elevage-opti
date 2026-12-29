@@ -1,4 +1,135 @@
-import { MatingLine, SpeciesStock } from '../types/breeding';
+import { MatingLine, Sex, SpeciesStock } from '../types/breeding';
+
+export interface MatingFailurePanelState {
+  isFailurePanelOpen: boolean;
+  focusedLineId: string | null;
+  failSearch: string;
+  failShowAllAncestors: boolean;
+  failReproMode: boolean;
+  pendingFailBabies: { nodeId: string; sex: Sex }[];
+}
+
+export function createInitialMatingFailurePanelState(): MatingFailurePanelState {
+  return {
+    isFailurePanelOpen: false,
+    focusedLineId: null,
+    failSearch: '',
+    failShowAllAncestors: false,
+    failReproMode: false,
+    pendingFailBabies: [],
+  };
+}
+
+export const DIGIT_SHORTCUT_AFTER_LETTER_COOLDOWN_MS = 700;
+
+export function shouldBlockDigitShortcut(
+  lastLetterKeyAt: number,
+  now: number,
+  cooldownMs = DIGIT_SHORTCUT_AFTER_LETTER_COOLDOWN_MS
+): boolean {
+  if (lastLetterKeyAt <= 0) return false;
+  const elapsed = now - lastLetterKeyAt;
+  return elapsed >= 0 && elapsed < cooldownMs;
+}
+
+export function openFailurePanelOnFailAction(
+  state: MatingFailurePanelState,
+  lineId: string,
+  canSelect: boolean
+): MatingFailurePanelState {
+  const switchingLine = canSelect && lineId !== state.focusedLineId;
+  return {
+    ...state,
+    isFailurePanelOpen: true,
+    focusedLineId: canSelect ? lineId : state.focusedLineId,
+    failSearch: switchingLine ? '' : state.failSearch,
+    failReproMode: switchingLine ? false : state.failReproMode,
+    pendingFailBabies: switchingLine ? [] : state.pendingFailBabies,
+  };
+}
+
+export function toggleFailurePanelChevron(
+  state: MatingFailurePanelState,
+  lineId: string,
+  activeLineId: string | null,
+  canSelect: boolean
+): MatingFailurePanelState {
+  if (state.isFailurePanelOpen && activeLineId === lineId) {
+    return closeFailurePanel(state);
+  }
+  const switchingLine = canSelect && lineId !== activeLineId;
+  return {
+    ...state,
+    isFailurePanelOpen: true,
+    focusedLineId: canSelect ? lineId : state.focusedLineId,
+    failSearch: switchingLine ? '' : state.failSearch,
+    failReproMode: switchingLine ? false : state.failReproMode,
+    pendingFailBabies: switchingLine ? [] : state.pendingFailBabies,
+  };
+}
+
+export function resetPanelAfterReproCommit(
+  state: MatingFailurePanelState
+): MatingFailurePanelState {
+  return {
+    ...state,
+    failSearch: '',
+    failReproMode: false,
+    pendingFailBabies: [],
+  };
+}
+
+export function popPendingFailBaby(
+  state: MatingFailurePanelState
+): MatingFailurePanelState {
+  if (state.pendingFailBabies.length === 0) return state;
+  return {
+    ...state,
+    pendingFailBabies: state.pendingFailBabies.slice(0, -1),
+  };
+}
+
+export function closeFailurePanel(
+  state: MatingFailurePanelState
+): MatingFailurePanelState {
+  return {
+    ...state,
+    isFailurePanelOpen: false,
+    failSearch: '',
+    failShowAllAncestors: false,
+    failReproMode: false,
+    pendingFailBabies: [],
+  };
+}
+
+export function clearFailSearchAfterBaby(
+  state: MatingFailurePanelState,
+  clearPendingBabies = false
+): MatingFailurePanelState {
+  return {
+    ...state,
+    failSearch: '',
+    pendingFailBabies: clearPendingBabies ? [] : state.pendingFailBabies,
+  };
+}
+
+export function navigateFocusedMatingLine(
+  state: MatingFailurePanelState,
+  nextLineId: string,
+  currentActiveLineId: string | null
+): MatingFailurePanelState {
+  if (nextLineId === currentActiveLineId && state.focusedLineId === nextLineId) {
+    return state;
+  }
+  const changed = nextLineId !== currentActiveLineId;
+  return {
+    ...state,
+    focusedLineId: nextLineId,
+    failSearch: changed ? '' : state.failSearch,
+    failReproMode: changed ? false : state.failReproMode,
+    pendingFailBabies: changed ? [] : state.pendingFailBabies,
+  };
+}
 
 export interface MatingLineSnapshot {
   id: string;
@@ -46,8 +177,8 @@ export function getOrderedPlannedReadyLines(
 
 export interface MatingLineTransitionInput {
   speciesChanged: boolean;
-  selectedLineId: string | null;
-  expandedFailureLineId: string | null;
+  focusedLineId: string | null;
+  isFailurePanelOpen: boolean;
   prevPlannedReadyIds: string[];
   plannedReadyIds: string[];
   overflowReadyIds: string[];
@@ -58,20 +189,21 @@ export interface MatingLineTransitionInput {
 }
 
 export interface MatingLineTransitionResult {
-  nextSelectedLineId: string | null;
-  nextExpandedFailureLineId: string | null;
-  shouldResetFailInputs: boolean;
+  nextFocusedLineId: string | null;
+  nextIsFailurePanelOpen: boolean;
+  shouldResetFailSearch: boolean;
+  shouldFlashTopLine?: boolean;
 }
 
 /**
  * Resolves which mating line holds keyboard focus (always anchored by `line.id`
- * in displayed `Cible Gx` order) and closes the failure drawer whenever lines
- * are modified by reoptimization, a line completes, or focus changes.
+ * in displayed `Cible Gx` order) while preserving `isFailurePanelOpen` across
+ * attempts, line completions, and automatic reoptimizations.
  */
 export function resolveMatingLineTransition({
   speciesChanged,
-  selectedLineId,
-  expandedFailureLineId,
+  focusedLineId,
+  isFailurePanelOpen,
   prevPlannedReadyIds,
   plannedReadyIds,
   overflowReadyIds,
@@ -80,18 +212,19 @@ export function resolveMatingLineTransition({
   prevReoptimizeNonce,
   reoptimizeNonce,
 }: MatingLineTransitionInput): MatingLineTransitionResult {
+  const firstIncompleteId = plannedReadyIds[0] ?? null;
+
   if (speciesChanged) {
     return {
-      nextSelectedLineId: null,
-      nextExpandedFailureLineId: null,
-      shouldResetFailInputs: true,
+      nextFocusedLineId: firstIncompleteId,
+      nextIsFailurePanelOpen: isFailurePanelOpen,
+      shouldResetFailSearch: true,
     };
   }
 
   const nextReadySet = new Set(plannedReadyIds);
   const prevReadySet = new Set(prevPlannedReadyIds);
   const overflowSet = new Set(overflowReadyIds);
-  const firstIncompleteId = plannedReadyIds[0] ?? null;
 
   const didReoptNonceChange =
     reoptimizeNonce !== undefined &&
@@ -127,7 +260,6 @@ export function resolveMatingLineTransition({
       }
     }
   } else {
-    // Fallback detection when snapshots are not supplied
     if (
       prevPlannedReadyIds.length > 0 &&
       plannedReadyIds.some((id) => !prevReadySet.has(id))
@@ -143,7 +275,7 @@ export function resolveMatingLineTransition({
     }
   }
 
-  // Detect relative order change among surviving ready incomplete lines
+  // Detect relative order change or newly added lines in plannedReadyIds
   if (prevPlannedReadyIds.length > 0) {
     const survivingPrev = prevPlannedReadyIds.filter((id) => nextReadySet.has(id));
     const survivingNext = plannedReadyIds.filter((id) => prevReadySet.has(id));
@@ -156,56 +288,37 @@ export function resolveMatingLineTransition({
   }
 
   // Resolve next keyboard focus strictly by line.id
-  let nextSelectedLineId: string | null;
+  let nextFocusedLineId: string | null;
 
-  if (!selectedLineId) {
-    nextSelectedLineId = null;
+  if (!focusedLineId) {
+    nextFocusedLineId = firstIncompleteId;
+  } else if (anyLineCompleted || linesModifiedByReopt) {
+    // Any line completion or auto-reoptimization snaps focus back to the top displayed incomplete line
+    nextFocusedLineId = firstIncompleteId;
   } else {
     const wasExplicitOverflowSelection =
-      !prevReadySet.has(selectedLineId) && overflowSet.has(selectedLineId);
+      !prevReadySet.has(focusedLineId) && overflowSet.has(focusedLineId);
 
-    if (
-      wasExplicitOverflowSelection &&
-      !linesModifiedByReopt &&
-      !anyLineCompleted
-    ) {
-      nextSelectedLineId = selectedLineId;
-    } else if (!nextReadySet.has(selectedLineId) || linesModifiedByReopt) {
-      // Focused line finished, disappeared, or reoptimization replaced/reordered lines ->
-      // snap back to the first incomplete line in display order.
-      nextSelectedLineId = firstIncompleteId;
+    if (wasExplicitOverflowSelection) {
+      nextFocusedLineId = focusedLineId;
+    } else if (!nextReadySet.has(focusedLineId)) {
+      nextFocusedLineId = firstIncompleteId;
     } else {
-      nextSelectedLineId = selectedLineId;
+      nextFocusedLineId = focusedLineId;
     }
   }
 
-  // Resolve expanded failure drawer strictly by line.id
-  const effectiveFocusedId =
-    nextSelectedLineId ?? firstIncompleteId ?? overflowReadyIds[0] ?? null;
-  const focusChanged = nextSelectedLineId !== selectedLineId;
-  const focusedLineDisappeared =
-    expandedFailureLineId !== null &&
-    !nextReadySet.has(expandedFailureLineId) &&
-    !overflowSet.has(expandedFailureLineId);
-
-  let nextExpandedFailureLineId = expandedFailureLineId;
-  if (
-    expandedFailureLineId !== null &&
-    (linesModifiedByReopt ||
-      anyLineCompleted ||
-      focusChanged ||
-      focusedLineDisappeared ||
-      expandedFailureLineId !== effectiveFocusedId)
-  ) {
-    nextExpandedFailureLineId = null;
-  }
-
-  const shouldResetFailInputs =
-    expandedFailureLineId !== nextExpandedFailureLineId;
+  const prevTopLineId = prevPlannedReadyIds[0] ?? null;
+  const shouldFlashTopLine = Boolean(
+    (anyLineCompleted || linesModifiedByReopt) &&
+      nextFocusedLineId !== null &&
+      nextFocusedLineId !== prevTopLineId
+  );
 
   return {
-    nextSelectedLineId,
-    nextExpandedFailureLineId,
-    shouldResetFailInputs,
+    nextFocusedLineId,
+    nextIsFailurePanelOpen: isFailurePanelOpen,
+    shouldResetFailSearch: nextFocusedLineId !== focusedLineId,
+    shouldFlashTopLine,
   };
 }
