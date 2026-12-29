@@ -23,11 +23,19 @@ interface SterileUnit {
   priority: number;
 }
 
-function getCloningPairSortRank(pair: CloningPairPlan): number {
-  if (pair.kind === 'identical') return 0;
-  if (pair.kind === 'same_color') return 1;
-  if (pair.kind === 'mixed_useful') return 2;
-  return 3;
+/**
+ * Display bucket for cloning pairs within a generation:
+ * 0: identical F, 1: identical M, 2: same_color (M+F),
+ * 3: mixed_useful / salvage_50_50 same sex, 4: mixed_useful / salvage_50_50 different sex.
+ */
+export function getCloningPairDisplayBucket(pair: CloningPairPlan): number {
+  if (pair.kind === 'identical') {
+    return pair.left.sex === 'F' ? 0 : 1;
+  }
+  if (pair.kind === 'same_color') {
+    return 2;
+  }
+  return pair.left.sex === pair.right.sex ? 3 : 4;
 }
 
 /**
@@ -38,9 +46,10 @@ function getCloningPairSortRank(pair: CloningPairPlan): number {
  * 3. Pairs USEFUL sterile mounts optimally:
  *    - Priority 1: Identical pairs (same color + same sex) => 100% deterministic outcome!
  *    - Priority 2: Same color, opposite sex (M + F) => 100% guaranteed color, 50/50 sex.
- *    - Priority 3: Cross-color useful pairs of same generation => 100% useful mount, 50/50 pick.
+ *    - Priority 3: Cross-color useful pairs of same generation => same-sex first (F×F, then M×M), then at most one F×M pair.
  *    - Leftover odd useful sterile: either kept safe for next wave (default) or paired 50/50 with a smart donor from extractions.
- * 4. Ranks pairs by real sex/branch urgency (priorityScore DESC) so missing sexes surface first.
+ * 4. Orders pairs deterministically by display bucket (0..4), F-before-M in bucket 3,
+ *    mixed_useful before salvage_50_50, repeatCount DESC, priorityScore DESC, then French names & id.
  */
 export function buildCloningPlan(
   species: SpeciesId,
@@ -505,16 +514,17 @@ export function buildCloningPlan(
       }
     }
 
-    // Pass 3: Pair remaining useful odd units of the same generation together (highest priority with highest priority)
-    oddUnits.sort(
-      (a, b) =>
-        b.priority - a.priority ||
-        a.nodeId.localeCompare(b.nodeId) ||
-        a.sex.localeCompare(b.sex)
-    );
-    while (oddUnits.length >= 2) {
-      const first = oddUnits.shift()!;
-      const second = oddUnits.shift()!;
+    // Pass 3: Pair remaining useful odd units of the same generation together:
+    // pair same-sex units first (F×F then M×M by priority DESC), leaving at most one F×M pair (bucket 4).
+    const compareOddUnits = (a: SterileUnit, b: SterileUnit) =>
+      b.priority - a.priority ||
+      a.nodeId.localeCompare(b.nodeId) ||
+      a.sex.localeCompare(b.sex);
+
+    const oddFemales = oddUnits.filter((u) => u.sex === 'F').sort(compareOddUnits);
+    const oddMales = oddUnits.filter((u) => u.sex === 'M').sort(compareOddUnits);
+
+    const pushMixedPair = (first: SterileUnit, second: SterileUnit) => {
       const left: CloningSide = { nodeId: first.nodeId, sex: first.sex };
       const right: CloningSide = { nodeId: second.nodeId, sex: second.sex };
       const priorityHint = getPairPriorityHint('mixed_useful', left, right);
@@ -533,12 +543,25 @@ export function buildCloningPlan(
         priorityHint,
         decisionHint: getPairDecisionHint(gen, 'mixed_useful', left, right, priorityHint),
       });
+    };
+
+    while (oddFemales.length >= 2) {
+      pushMixedPair(oddFemales.shift()!, oddFemales.shift()!);
+    }
+    while (oddMales.length >= 2) {
+      pushMixedPair(oddMales.shift()!, oddMales.shift()!);
+    }
+
+    const remainingOddUnits: SterileUnit[] = [...oddFemales, ...oddMales];
+    if (remainingOddUnits.length === 2) {
+      pushMixedPair(remainingOddUnits[0], remainingOddUnits[1]);
+      remainingOddUnits.length = 0;
     }
 
     // Pass 4: Handle at most 1 remaining odd useful unit
     const heldForNextCycle: CloningSide[] = [];
-    if (oddUnits.length === 1) {
-      const lone = oddUnits[0];
+    if (remainingOddUnits.length === 1) {
+      const lone = remainingOddUnits[0];
       if (settings.salvageOddSterile5050 && rawExtractions.length > 0) {
         // Smart donor selection:
         // (1) Same nodeId (opposite sex in sex_surplus, guaranteeing color)
@@ -593,23 +616,42 @@ export function buildCloningPlan(
       }
     }
 
-    // Sort pairs by priorityScore DESC (total shortage > imbalance > real deficit),
-    // then pair kind rank (identical < same_color < mixed_useful < salvage_50_50) without M-before-F bias
+    // Sort pairs deterministically:
+    // 1. Display bucket ASC (0: identical F, 1: identical M, 2: same_color, 3: mixed same-sex, 4: mixed diff-sex)
+    // 2. Within bucket 3: F before M
+    // 3. Within buckets 3 & 4: mixed_useful before salvage_50_50
+    // 4. repeatCount DESC (largest batches first)
+    // 5. priorityScore DESC
+    // 6. French left name, French right name, id
     pairs.sort((a, b) => {
+      const bucketA = getCloningPairDisplayBucket(a);
+      const bucketB = getCloningPairDisplayBucket(b);
+      if (bucketA !== bucketB) {
+        return bucketA - bucketB;
+      }
+      if (bucketA === 3 && a.left.sex !== b.left.sex) {
+        return a.left.sex === 'F' ? -1 : 1;
+      }
+      if (bucketA === 3 || bucketA === 4) {
+        const mixedRankA = a.kind === 'mixed_useful' ? 0 : 1;
+        const mixedRankB = b.kind === 'mixed_useful' ? 0 : 1;
+        if (mixedRankA !== mixedRankB) {
+          return mixedRankA - mixedRankB;
+        }
+      }
+      if (b.repeatCount !== a.repeatCount) {
+        return b.repeatCount - a.repeatCount;
+      }
       if (b.priorityScore !== a.priorityScore) {
         return b.priorityScore - a.priorityScore;
       }
-      const rankDiff = getCloningPairSortRank(a) - getCloningPairSortRank(b);
-      if (rankDiff !== 0) return rankDiff;
       const aLeftName = meta.byId[a.left.nodeId]?.name ?? a.left.nodeId;
       const bLeftName = meta.byId[b.left.nodeId]?.name ?? b.left.nodeId;
       const aRightName = meta.byId[a.right.nodeId]?.name ?? a.right.nodeId;
       const bRightName = meta.byId[b.right.nodeId]?.name ?? b.right.nodeId;
       return (
         aLeftName.localeCompare(bLeftName, 'fr') ||
-        a.left.sex.localeCompare(b.left.sex) ||
         aRightName.localeCompare(bRightName, 'fr') ||
-        a.right.sex.localeCompare(b.right.sex) ||
         a.id.localeCompare(b.id)
       );
     });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { stabilizeCloningPairsOrder } from '../components/phases/CloningPhase';
-import { buildCloningPlan } from '../engine/cloningOptimizer';
+import {
+  buildCloningPlan,
+  getCloningPairDisplayBucket,
+} from '../engine/cloningOptimizer';
 import { analyzeSpeciesDemand, getDirectDependentChildren } from '../engine/demandSolver';
 import { MakinaPolicy, SpeciesAchievements, SpeciesSettings, SpeciesStock } from '../types/breeding';
 
@@ -166,7 +169,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     expect(g2Plan.extractions[0].reasonLabel).toContain('besoin 0 ♂');
   });
 
-  it('sorts cloning pairs by priorityScore DESC (shortage > imbalance > real deficit) then kind without M-before-F bias', () => {
+  it('sorts cloning pairs deterministically by display bucket (0..4), keeping priorityScore intact', () => {
     const targetedSettings: SpeciesSettings = {
       ...SETTINGS,
       targetNodeId: 'ebene',
@@ -201,45 +204,46 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const cloning = buildCloningPlan('dragodinde', stock, demand, targetedSettings);
     const g1Plan = cloning.find((p) => p.generation === 1)!;
 
+    // Buckets are non-decreasing: identical F (0) -> identical M (1) -> same_color (2)
     for (let i = 1; i < g1Plan.pairs.length; i++) {
-      expect(g1Plan.pairs[i - 1].priorityScore).toBeGreaterThanOrEqual(
-        g1Plan.pairs[i].priorityScore
+      expect(getCloningPairDisplayBucket(g1Plan.pairs[i - 1])).toBeLessThanOrEqual(
+        getCloningPairDisplayBucket(g1Plan.pairs[i])
       );
     }
 
-    // All identical pairs precede same_color when all share 0 active; doree ranks highest (most targets),
-    // and F precedes M alphabetically (no M-before-F bias!)
+    // All identical F precede all identical M, then same_color; within each bucket tie-break by priorityScore DESC
     expect(
       g1Plan.pairs.map((p) =>
         p.kind === 'identical' ? `identical_${p.left.sex}_${p.left.nodeId}` : `${p.kind}_${p.left.nodeId}`
       )
     ).toEqual([
       'identical_F_doree',
-      'identical_M_doree',
       'identical_F_amande',
-      'identical_M_amande',
       'identical_F_rousse',
+      'identical_M_doree',
+      'identical_M_amande',
       'identical_M_rousse',
       'same_color_doree',
       'same_color_amande',
     ]);
+
+    // priorityScore is still preserved accurately (doree M has higher score than rousse F)
+    const rousseF = g1Plan.pairs.find((p) => p.id === 'clone_id_1_rousse_F')!;
+    const doreeM = g1Plan.pairs.find((p) => p.id === 'clone_id_1_doree_M')!;
+    expect(doreeM.priorityScore).toBeGreaterThan(rousseF.priorityScore);
   });
 
-  it('orders G1 routine pairs by real deficit (Dorée ♀ higher deficit beats Amande ♂) and shows exception-only badges', () => {
-    // Full-species demand where G1 nodes have large deficits, active > 0 on all sides,
-    // and we verify:
-    // 1. 0 active > Équilibre (oppActive - active >= 3) > routine deficit (higher deficit first, no M-before-F bias)
-    // 2. Routine G1 pairs have NO priorityHint and NO decisionHint (numbers live in explanation tooltip)
+  it('orders G1 pairs by bucket (identical F then M) while preserving exception-only priorityHint badges', () => {
+    // Full-species demand:
+    // 1. All identical F appear before all identical M regardless of priorityHint
+    // 2. Exception-only badges (0 actif / Équilibre) remain attached to the right pairs
     // 3. G2-G9 pairs without shortage/imbalance show 'Pour G{gen+1} {Nom}'
     const stock: SpeciesStock = {
-      // G1 amande: 2M, 2F active -> routine (large deficit, slightly smaller than doree)
       amande: {
         fecond: { M: 2, F: 2 },
         fertile: { M: 0, F: 0 },
         sterile: { M: 2, F: 0 },
       },
-      // G1 doree: 1M, 4F active -> oppActive(4) - active(1) = 3 => Équilibre ♂!
-      // Wait: let's also make rousse have 0 F active -> 0 ♀ actif beats Équilibre ♂ beats routine!
       doree: {
         fecond: { M: 1, F: 4 },
         fertile: { M: 0, F: 0 },
@@ -250,7 +254,6 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
         fertile: { M: 0, F: 0 },
         sterile: { M: 2, F: 2 },
       },
-      // G2 amande_doree: 1M, 1F active (no shortage/imbalance) -> should show 'Pour G3 ...'
       amande_doree: {
         fecond: { M: 1, F: 1 },
         fertile: { M: 0, F: 0 },
@@ -270,18 +273,22 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const g1Plan = cloning.find((p) => p.generation === 1)!;
     const g1Labels = g1Plan.pairs.map((p) => `${p.left.nodeId}_${p.left.sex}`);
 
-    // 1st: rousse_F ('0 ♀ actif')
+    // Bucket 0 (identical F): rousse_F (0 ♀ actif) then doree_F (routine)
+    // Bucket 1 (identical M): doree_M (Équilibre ♂) ahead of routine M pairs
     expect(g1Labels[0]).toBe('rousse_F');
     expect(g1Plan.pairs[0].priorityHint).toBe('0 ♀ actif');
     expect(g1Plan.pairs[0].decisionHint).toBeUndefined();
 
-    // 2nd: doree_M ('Équilibre ♂' since 4 F vs 1 M -> oppActive - active = 3)
-    expect(g1Labels[1]).toBe('doree_M');
-    expect(g1Plan.pairs[1].priorityHint).toBe('Équilibre ♂');
+    expect(g1Labels[1]).toBe('doree_F');
+    expect(g1Plan.pairs[1].priorityHint).toBeUndefined();
     expect(g1Plan.pairs[1].decisionHint).toBeUndefined();
 
-    // Remaining routine G1 pairs have NO priorityHint and NO decisionHint, and higher deficit beats M-first!
-    const routinePairs = g1Plan.pairs.slice(2);
+    expect(g1Labels[2]).toBe('doree_M');
+    expect(g1Plan.pairs[2].priorityHint).toBe('Équilibre ♂');
+    expect(g1Plan.pairs[2].decisionHint).toBeUndefined();
+
+    // Remaining routine G1 pairs have NO priorityHint and NO decisionHint, and higher deficit details in explanation
+    const routinePairs = g1Plan.pairs.slice(3);
     for (const p of routinePairs) {
       expect(p.priorityHint).toBeUndefined();
       expect(p.decisionHint).toBeUndefined();
@@ -293,6 +300,216 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     expect(g2Plan.pairs[0].priorityHint).toBeUndefined();
     expect(g2Plan.pairs[0].decisionHint).toMatch(/^Pour G3 /);
     expect(g2Plan.pairs[0].decisionHint).not.toContain('→');
+  });
+
+  it('orders all 5 display buckets (repeatCount DESC, F before M in bucket 3, mixed_useful before salvage_50_50) and overrides higher priorityScore on 50/50 pairs', () => {
+    // 1) Direct bucket mapping contract
+    const makeStub = (
+      kind: 'identical' | 'same_color' | 'mixed_useful' | 'salvage_50_50',
+      leftSex: 'M' | 'F',
+      rightSex: 'M' | 'F'
+    ) => ({
+      id: `${kind}_${leftSex}_${rightSex}`,
+      generation: 4,
+      kind,
+      left: { nodeId: 'amande_ebene', sex: leftSex },
+      right: { nodeId: 'doree_ebene', sex: rightSex },
+      repeatCount: 1,
+      explanation: '',
+      priorityScore: 0,
+    });
+    expect(getCloningPairDisplayBucket(makeStub('identical', 'F', 'F'))).toBe(0);
+    expect(getCloningPairDisplayBucket(makeStub('identical', 'M', 'M'))).toBe(1);
+    expect(getCloningPairDisplayBucket(makeStub('same_color', 'M', 'F'))).toBe(2);
+    expect(getCloningPairDisplayBucket(makeStub('mixed_useful', 'F', 'F'))).toBe(3);
+    expect(getCloningPairDisplayBucket(makeStub('mixed_useful', 'M', 'M'))).toBe(3);
+    expect(getCloningPairDisplayBucket(makeStub('salvage_50_50', 'F', 'F'))).toBe(3);
+    expect(getCloningPairDisplayBucket(makeStub('salvage_50_50', 'M', 'M'))).toBe(3);
+    expect(getCloningPairDisplayBucket(makeStub('mixed_useful', 'F', 'M'))).toBe(4);
+    expect(getCloningPairDisplayBucket(makeStub('salvage_50_50', 'F', 'M'))).toBe(4);
+
+    // 2) End-to-end on Muldo G1 (5 real active nodes):
+    //    identical F (repeatCount 2 before 1) -> identical M (repeatCount 2 before 1) -> same_color -> mixed_useful FF
+    //    even though same_color and mixed_useful have 0 active mounts (much higher priorityScore!)
+    const muldoG1Stock: SpeciesStock = {
+      ebene: {
+        fecond: { M: 2, F: 2 }, // lower priorityScore, repeatCount 1
+        fertile: { M: 0, F: 0 },
+        sterile: { M: 2, F: 2 },
+      },
+      pourpre: {
+        fecond: { M: 2, F: 2 }, // lower priorityScore, repeatCount 2 (must precede repeatCount 1!)
+        fertile: { M: 0, F: 0 },
+        sterile: { M: 4, F: 4 },
+      },
+      indigo: {
+        fecond: { M: 0, F: 0 }, // 0 active -> huge priorityScore (~3000+), still bucket 2!
+        fertile: { M: 0, F: 0 },
+        sterile: { M: 1, F: 1 },
+      },
+      orchidee: {
+        fecond: { M: 0, F: 0 }, // odd F, 0 active
+        fertile: { M: 0, F: 0 },
+        sterile: { M: 0, F: 1 },
+      },
+      dore: {
+        fecond: { M: 0, F: 0 }, // odd F, 0 active
+        fertile: { M: 0, F: 0 },
+        sterile: { M: 0, F: 1 },
+      },
+    };
+
+    const muldoDemand = analyzeSpeciesDemand(
+      'muldo',
+      muldoG1Stock,
+      { captures: {}, births: {} },
+      SETTINGS,
+      POLICY
+    );
+    const muldoG1Plan = buildCloningPlan('muldo', muldoG1Stock, muldoDemand, SETTINGS).find(
+      (p) => p.generation === 1
+    )!;
+
+    expect(
+      muldoG1Plan.pairs.map((p) => ({
+        bucket: getCloningPairDisplayBucket(p),
+        kind: p.kind,
+        sexes: `${p.left.sex}${p.right.sex}`,
+        count: p.repeatCount,
+      }))
+    ).toEqual([
+      { bucket: 0, kind: 'identical', sexes: 'FF', count: 2 },
+      { bucket: 0, kind: 'identical', sexes: 'FF', count: 1 },
+      { bucket: 1, kind: 'identical', sexes: 'MM', count: 2 },
+      { bucket: 1, kind: 'identical', sexes: 'MM', count: 1 },
+      { bucket: 2, kind: 'same_color', sexes: 'MF', count: 1 },
+      { bucket: 3, kind: 'mixed_useful', sexes: 'FF', count: 1 },
+    ]);
+
+    // Confirm 50/50 pairs really have higher priorityScore than identical pairs yet sort after them
+    expect(muldoG1Plan.pairs[4].priorityScore).toBeGreaterThan(muldoG1Plan.pairs[0].priorityScore);
+    expect(muldoG1Plan.pairs[5].priorityScore).toBeGreaterThan(muldoG1Plan.pairs[0].priorityScore);
+
+    // 3) Confirm stabilizeCloningPairsOrder preserves initial order without jumping when repeatCount drops (2 -> 1)
+    const initialAnchored = stabilizeCloningPairsOrder(muldoG1Plan.pairs, undefined);
+    const initialIds = initialAnchored.orderedPairs.map((p) => p.id);
+    expect(initialIds[0]).toBe('clone_id_1_pourpre_F');
+
+    const stockAfterOneClone: SpeciesStock = {
+      ...muldoG1Stock,
+      pourpre: {
+        fecond: { M: 2, F: 2 },
+        fertile: { M: 0, F: 1 },
+        sterile: { M: 4, F: 2 }, // pourpre F drops from 2 pairs to 1 pair
+      },
+    };
+    const demandAfter = analyzeSpeciesDemand(
+      'muldo',
+      stockAfterOneClone,
+      { captures: {}, births: {} },
+      SETTINGS,
+      POLICY
+    );
+    const muldoG1After = buildCloningPlan('muldo', stockAfterOneClone, demandAfter, SETTINGS).find(
+      (p) => p.generation === 1
+    )!;
+    const stabilizedAfter = stabilizeCloningPairsOrder(
+      muldoG1After.pairs,
+      initialAnchored.nextAnchoredIds
+    );
+    expect(stabilizedAfter.orderedPairs.map((p) => p.id)).toEqual(initialIds);
+    expect(stabilizedAfter.orderedPairs[0].repeatCount).toBe(1);
+
+    // 4) Confirm oddUnits pairs same-sex first (F×F, M×M) and leaves at most one F×M pair (bucket 4),
+    //    and confirm mixed_useful precedes salvage_50_50 inside bucket 3
+    const makeDemandForNodes = (usefulIds: string[]) => ({
+      activeGoalIds: [],
+      activePairPriorities: {},
+      byNode: Object.fromEntries(
+        usefulIds.map((nodeId) => [
+          nodeId,
+          {
+            nodeId,
+            isGoalBirth: false,
+            downstreamGrossNeed: 10,
+            netBirthsToProduce: 0,
+            chosenRecipe: null,
+            rankedRecipes: [],
+            unlockedTargets: ['dummy_target'],
+            idealUsefulSex: { M: 5, F: 5 },
+          },
+        ])
+      ),
+    });
+
+    const oddPairingIds = [
+      'ebene_roux',
+      'indigo_roux',
+      'pourpre_roux',
+      'orchidee_roux',
+      'dore_roux',
+      'amande_ebene',
+    ];
+    const oddPairingStock: SpeciesStock = {
+      ebene_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 1 } },    // F
+      indigo_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 1 } },   // F
+      pourpre_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 1 } },  // leftover F
+      orchidee_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } }, // M
+      dore_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } },     // M
+      amande_ebene: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } },  // leftover M
+    };
+    const oddPlan = buildCloningPlan(
+      'muldo',
+      oddPairingStock,
+      makeDemandForNodes(oddPairingIds),
+      SETTINGS
+    ).find((p) => p.generation === 4)!;
+    expect(
+      oddPlan.pairs.map((p) => ({
+        bucket: getCloningPairDisplayBucket(p),
+        kind: p.kind,
+        sexes: `${p.left.sex}${p.right.sex}`,
+      }))
+    ).toEqual([
+      { bucket: 3, kind: 'mixed_useful', sexes: 'FF' },
+      { bucket: 3, kind: 'mixed_useful', sexes: 'MM' },
+      { bucket: 4, kind: 'mixed_useful', sexes: 'FM' },
+    ]);
+
+    // Bucket 3 F before M + mixed_useful before salvage_50_50 (same-sex M×M salvage with surplus M donor)
+    const salvageSettings: SpeciesSettings = { ...SETTINGS, salvageOddSterile5050: true };
+    const salvageStock: SpeciesStock = {
+      ebene_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 1 } },    // F useful
+      indigo_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 0, F: 1 } },   // F useful
+      orchidee_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } }, // M useful
+      dore_roux: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } },     // M useful
+      amande_ebene: { fecond: { M: 0, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } },  // lone M useful -> salvage
+      amande_roux: { fecond: { M: 10, F: 0 }, fertile: { M: 0, F: 0 }, sterile: { M: 1, F: 0 } },  // M sex_surplus donor
+    };
+    const salvagePlan = buildCloningPlan(
+      'muldo',
+      salvageStock,
+      makeDemandForNodes([
+        'ebene_roux',
+        'indigo_roux',
+        'orchidee_roux',
+        'dore_roux',
+        'amande_ebene',
+        'amande_roux',
+      ]),
+      salvageSettings
+    ).find((p) => p.generation === 4)!;
+    expect(
+      salvagePlan.pairs.map((p) => ({
+        bucket: getCloningPairDisplayBucket(p),
+        kind: p.kind,
+        sexes: `${p.left.sex}${p.right.sex}`,
+      }))
+    ).toEqual([
+      { bucket: 3, kind: 'mixed_useful', sexes: 'FF' },
+      { bucket: 3, kind: 'mixed_useful', sexes: 'MM' },
+      { bucket: 3, kind: 'salvage_50_50', sexes: 'MM' },
+    ]);
   });
 
   it('getDirectDependentChildren returns only G+1 active children (never G10 totals)', () => {

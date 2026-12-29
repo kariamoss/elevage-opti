@@ -44,6 +44,7 @@ interface MountChoiceButtonProps {
   sex: Sex;
   onClick: () => void;
   title: string;
+  disabled?: boolean;
 }
 
 const MountChoiceButton: React.FC<MountChoiceButtonProps> = ({
@@ -51,13 +52,15 @@ const MountChoiceButton: React.FC<MountChoiceButtonProps> = ({
   sex,
   onClick,
   title,
+  disabled = false,
 }) => {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
       title={title}
-      className="inline-flex min-h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-emerald-400/35 bg-[#1a1d24] px-2.5 py-1 text-sm font-semibold text-zinc-100 transition hover:border-emerald-400/60 hover:bg-emerald-500/15 hover:text-emerald-200"
+      className="inline-flex min-h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-emerald-400/35 bg-[#1a1d24] px-2.5 py-1 text-sm font-semibold text-zinc-100 transition hover:border-emerald-400/60 hover:bg-emerald-500/15 hover:text-emerald-200 disabled:pointer-events-none disabled:opacity-60"
     >
       <Check className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
       <MountIcon node={node} sizeClass="h-7 w-7" px={28} />
@@ -106,18 +109,12 @@ const HeldMountsLine: React.FC<HeldMountsLineProps> = ({
   );
 };
 
-function formatNeutralPriorityLabel(hint?: string): string | null {
-  if (!hint) return null;
-  if (hint.startsWith('0 ')) return '· 0 non stérile';
-  if (hint.toLowerCase().startsWith('équilibre')) return '· équilibre';
-  return null;
-}
-
 interface CloningPairRowProps {
   pair: CloningPairPlan;
   byId: Record<string, MountNode>;
   onResolve: (pair: CloningPairPlan, chosen: 'left' | 'right') => void;
   highlightBeginnerCue?: boolean;
+  disabled?: boolean;
 }
 
 const CloningPairRow: React.FC<CloningPairRowProps> = ({
@@ -125,6 +122,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
   byId,
   onResolve,
   highlightBeginnerCue = false,
+  disabled = false,
 }) => {
   const leftNode = byId[pair.left.nodeId];
   const rightNode = byId[pair.right.nodeId];
@@ -133,8 +131,6 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
     : pair.explanation;
 
   if (pair.kind === 'identical') {
-    const priorityLabel = formatNeutralPriorityLabel(pair.priorityHint);
-
     return (
       <div
         title={rowTitle}
@@ -152,18 +148,14 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
               {pair.repeatCount} paires
             </span>
           )}
-          {priorityLabel && (
-            <span className="shrink-0 text-xs text-zinc-400 tabular-nums">
-              {priorityLabel}
-            </span>
-          )}
         </div>
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() => onResolve(pair, 'left')}
           title={rowTitle}
-          className={`${EMERALD_ACTION_BTN} shrink-0 font-mono tabular-nums ${
+          className={`${EMERALD_ACTION_BTN} shrink-0 font-mono tabular-nums disabled:pointer-events-none disabled:opacity-60 ${
             highlightBeginnerCue ? 'animate-beginner-cue' : ''
           }`}
         >
@@ -177,7 +169,6 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
   if (pair.kind === 'same_color') {
     const maleSide: 'left' | 'right' = pair.left.sex === 'M' ? 'left' : 'right';
     const femaleSide: 'left' | 'right' = pair.left.sex === 'F' ? 'left' : 'right';
-    const priorityLabel = formatNeutralPriorityLabel(pair.priorityHint);
 
     return (
       <div
@@ -197,9 +188,9 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           <span className="shrink-0 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-300 tabular-nums">
             50/50
           </span>
-          {priorityLabel && (
-            <span className="shrink-0 text-xs text-zinc-400 tabular-nums">
-              {priorityLabel}
+          {pair.repeatCount > 1 && (
+            <span className="shrink-0 font-mono text-xs text-zinc-400 tabular-nums">
+              {pair.repeatCount} paires
             </span>
           )}
         </div>
@@ -212,20 +203,22 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           <span className="text-sm text-zinc-400">Obtenue :</span>
           <button
             type="button"
+            disabled={disabled}
             onClick={() => onResolve(pair, maleSide)}
             title={`${leftNode.name} ♂ obtenue (consomme ♂ + ♀ stériles)`}
             aria-label={`${leftNode.name} mâle obtenue`}
-            className={`${EMERALD_ACTION_BTN} font-mono`}
+            className={`${EMERALD_ACTION_BTN} font-mono disabled:pointer-events-none disabled:opacity-60`}
           >
             <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
             <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
           </button>
           <button
             type="button"
+            disabled={disabled}
             onClick={() => onResolve(pair, femaleSide)}
             title={`${leftNode.name} ♀ obtenue (consomme ♂ + ♀ stériles)`}
             aria-label={`${leftNode.name} femelle obtenue`}
-            className={`${EMERALD_ACTION_BTN} font-mono`}
+            className={`${EMERALD_ACTION_BTN} font-mono disabled:pointer-events-none disabled:opacity-60`}
           >
             <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
             <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
@@ -236,7 +229,6 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
   }
 
   const badgeLabel = pair.kind === 'salvage_50_50' ? 'Sauvetage 50/50' : '50/50';
-  const priorityLabel = formatNeutralPriorityLabel(pair.priorityHint);
 
   return (
     <div
@@ -252,17 +244,13 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
         <span className="text-sm text-zinc-400">
           Cloner les 2 · Cliquer l’obtenue
         </span>
-        {priorityLabel && (
-          <span className="shrink-0 text-xs text-zinc-400 tabular-nums">
-            {priorityLabel}
-          </span>
-        )}
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <MountChoiceButton
           node={leftNode}
           sex={pair.left.sex}
+          disabled={disabled}
           onClick={() => onResolve(pair, 'left')}
           title={`Cloner ${leftNode.name} + ${rightNode.name} — obtenue : ${leftNode.name}`}
         />
@@ -272,6 +260,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
         <MountChoiceButton
           node={rightNode}
           sex={pair.right.sex}
+          disabled={disabled}
           onClick={() => onResolve(pair, 'right')}
           title={`Cloner ${leftNode.name} + ${rightNode.name} — obtenue : ${rightNode.name}`}
         />
@@ -544,11 +533,47 @@ export const CloningPhase: React.FC = () => {
   );
 
   const anchoredOrderByGenRef = useRef<Record<string, string[]>>({});
+  const lockTimersByGenRef = useRef<Record<number, number>>({});
+  const [lockedGens, setLockedGens] = useState<Set<number>>(() => new Set());
   const lastSpeciesRef = useRef(sp);
   if (lastSpeciesRef.current !== sp) {
     anchoredOrderByGenRef.current = {};
     lastSpeciesRef.current = sp;
   }
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of Object.values(lockTimersByGenRef.current)) {
+        window.clearTimeout(timerId);
+      }
+      lockTimersByGenRef.current = {};
+    };
+  }, []);
+
+  const handleResolveCloningPair = (pair: CloningPairPlan, chosen: 'left' | 'right') => {
+    if (lockedGens.has(pair.generation)) return;
+    resolveCloningPair(pair, chosen);
+    if (pair.repeatCount === 1) {
+      const gen = pair.generation;
+      setLockedGens((prev) => {
+        const next = new Set(prev);
+        next.add(gen);
+        return next;
+      });
+      if (lockTimersByGenRef.current[gen]) {
+        window.clearTimeout(lockTimersByGenRef.current[gen]);
+      }
+      lockTimersByGenRef.current[gen] = window.setTimeout(() => {
+        delete lockTimersByGenRef.current[gen];
+        setLockedGens((prev) => {
+          if (!prev.has(gen)) return prev;
+          const next = new Set(prev);
+          next.delete(gen);
+          return next;
+        });
+      }, 250);
+    }
+  };
 
   const stabilizedPairsByGen = useMemo(() => {
     const result: Record<number, { orderedPairs: CloningPairPlan[]; nextAnchoredIds: string[] }> = {};
@@ -1039,7 +1064,8 @@ export const CloningPhase: React.FC = () => {
                             key={pair.id}
                             pair={pair}
                             byId={meta.byId}
-                            onResolve={(p, chosen) => resolveCloningPair(p, chosen)}
+                            disabled={lockedGens.has(gen)}
+                            onResolve={handleResolveCloningPair}
                             highlightBeginnerCue={
                               isBeginnerStep3 &&
                               totalToDestroy === 0 &&
