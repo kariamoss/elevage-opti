@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -80,7 +80,7 @@ export const SERENITY_MOOD_ASSETS: Record<1 | 2 | 3 | 4, { src: string; alt: str
   4: { src: '/assets/dofus/ui-serenity-4.png', alt: 'Sérénité :D vert (+2 001 à +5 000)' },
 };
 
-const SER_ZONE_ORDER: SerZonePreset[] = ['neg2k_0', '0_pos2k', 'exact'];
+const SER_ZONE_ORDER: SerZonePreset[] = ['neg2k_0', '0_pos2k'];
 
 function serPct(val: number): number {
   return clamp(((val + 5000) / 10000) * 100, 0, 100);
@@ -154,12 +154,37 @@ export const EnclosGaugeCard: React.FC<{
     startVal: number;
     initMin: number;
     initMax: number;
+    origMin: number;
+    origMax: number;
+    latestMin: number;
+    latestMax: number;
+    rafId: number | null;
+    prevCursor: string;
+    prevUserSelect: string;
   } | null>(null);
+  const [dragState, setDragState] = useState<{
+    mode: 'edge' | 'move';
+    min: number;
+    max: number;
+  } | null>(null);
+  const isDragging = dragState !== null;
   const [manualDraft, setManualDraft] = useState<{
     batchAnchorId: string;
     min: number;
     max: number;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (d.rafId !== null) window.cancelAnimationFrame(d.rafId);
+      document.body.style.cursor = d.prevCursor;
+      document.body.style.userSelect = d.prevUserSelect;
+      dragRef.current = null;
+    };
+  }, []);
+
   const gs = currentEnclos.gauges[gauge.key];
   const liveBatch =
     gauge.type === 'ser'
@@ -178,12 +203,22 @@ export const EnclosGaugeCard: React.FC<{
   );
   const displayedFuel = liveBatch ? liveBatch.liveFuel : gs.fuel;
   const drain = calcDrainMeta(displayedFuel, state.rates10s);
+  const effectiveSerMin = dragState
+    ? dragState.min
+    : isManualEdited && manualDraft
+    ? manualDraft.min
+    : undefined;
+  const effectiveSerMax = dragState
+    ? dragState.max
+    : isManualEdited && manualDraft
+    ? manualDraft.max
+    : undefined;
   const serPlan =
     gauge.type === 'ser'
       ? computeSerenityPlan(
           gauge.key,
-          isManualEdited && liveBatch && manualDraft
-            ? { ...gs, fuel: liveBatch.liveFuel, serMin: manualDraft.min, serMax: manualDraft.max }
+          effectiveSerMin !== undefined && effectiveSerMax !== undefined
+            ? { ...gs, fuel: displayedFuel, serMin: effectiveSerMin, serMax: effectiveSerMax }
             : gs,
           state.rates10s,
           state.serSafetyMargin
@@ -196,22 +231,35 @@ export const EnclosGaugeCard: React.FC<{
   const statCur = gs.statCur ?? 0;
   const rawSerMin = gs.serMin ?? gs.serCur ?? 0;
   const rawSerMax = gs.serMax ?? gs.serCur ?? 0;
-  const displayedMin = isManualEdited && serPlan
+  const isSerRangeInverted = dragState
+    ? false
+    : isManualEdited && manualDraft
+    ? manualDraft.min > manualDraft.max
+    : !liveBatch && rawSerMin > rawSerMax;
+  const displayedMin = dragState
+    ? dragState.min
+    : isManualEdited && serPlan
     ? serPlan.serMin
     : liveBatch
     ? liveBatch.liveMin
     : serPlan
     ? serPlan.serMin
     : rawSerMin;
-  const displayedMax = isManualEdited && serPlan
+  const displayedMax = dragState
+    ? dragState.max
+    : isManualEdited && serPlan
     ? serPlan.serMax
     : liveBatch
     ? liveBatch.liveMax
     : serPlan
     ? serPlan.serMax
     : rawSerMax;
-  const serTarget = gs.serTarget ?? 0;
-  const serZone: SerZonePreset = gs.serZone ?? 'neg2k_0';
+  const serZone: SerZonePreset =
+    gs.serZone === 'neg2k_0' || gs.serZone === '0_pos2k'
+      ? gs.serZone
+      : gauge.key === 'serPos'
+      ? '0_pos2k'
+      : 'neg2k_0';
   const xpLevel = gs.xpLevel ?? 1;
   const xpPct = Math.round(gs.xpPct ?? 0);
   const xpTarget = gs.xpTarget ?? 50;
@@ -247,26 +295,50 @@ export const EnclosGaugeCard: React.FC<{
 
   const startEdgeDrag = (e: React.PointerEvent<HTMLElement>, anchor: number) => {
     e.stopPropagation();
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'ew-resize';
+    document.body.style.userSelect = 'none';
     dragRef.current = {
       mode: 'edge',
       anchor,
       startVal: anchor,
-      initMin: anchor,
-      initMax: anchor,
+      initMin: displayedMin,
+      initMax: displayedMax,
+      origMin: displayedMin,
+      origMax: displayedMax,
+      latestMin: displayedMin,
+      latestMax: displayedMax,
+      rafId: null,
+      prevCursor,
+      prevUserSelect,
     };
+    setDragState({ mode: 'edge', min: displayedMin, max: displayedMax });
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const startBodyDrag = (e: React.PointerEvent<HTMLElement>) => {
     if (!serPlan) return;
     e.stopPropagation();
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'grabbing';
+    document.body.style.userSelect = 'none';
     dragRef.current = {
       mode: 'move',
       anchor: 0,
       startVal: clientXToSer(e.clientX),
       initMin: displayedMin,
       initMax: displayedMax,
+      origMin: displayedMin,
+      origMax: displayedMax,
+      latestMin: displayedMin,
+      latestMax: displayedMax,
+      rafId: null,
+      prevCursor,
+      prevUserSelect,
     };
+    setDragState({ mode: 'move', min: displayedMin, max: displayedMax });
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -288,20 +360,47 @@ export const EnclosGaugeCard: React.FC<{
     const d = dragRef.current;
     if (!d) return;
     const v = clientXToSer(e.clientX);
+    let nextMin: number;
+    let nextMax: number;
     if (d.mode === 'edge') {
-      applyEditedRange(v, d.anchor);
+      nextMin = clamp(Math.round(Math.min(v, d.anchor)), -5000, 5000);
+      nextMax = clamp(Math.round(Math.max(v, d.anchor)), -5000, 5000);
     } else {
       const rawDelta = v - d.startVal;
       const delta = clamp(rawDelta, -5000 - d.initMin, 5000 - d.initMax);
-      applyEditedRange(d.initMin + delta, d.initMax + delta);
+      nextMin = clamp(Math.round(d.initMin + delta), -5000, 5000);
+      nextMax = clamp(Math.round(d.initMax + delta), -5000, 5000);
+    }
+    if (nextMin === d.latestMin && nextMax === d.latestMax) return;
+    d.latestMin = nextMin;
+    d.latestMax = nextMax;
+    if (d.rafId === null) {
+      d.rafId = window.requestAnimationFrame(() => {
+        const cur = dragRef.current;
+        if (!cur) return;
+        cur.rafId = null;
+        setDragState({ mode: cur.mode, min: cur.latestMin, max: cur.latestMax });
+      });
     }
   };
 
   const handleDragEnd = (e: React.PointerEvent<HTMLElement>) => {
-    if (!dragRef.current) return;
+    const d = dragRef.current;
+    if (!d) return;
+    if (d.rafId !== null) {
+      window.cancelAnimationFrame(d.rafId);
+      d.rafId = null;
+    }
+    document.body.style.cursor = d.prevCursor;
+    document.body.style.userSelect = d.prevUserSelect;
     dragRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const changed = d.latestMin !== d.origMin || d.latestMax !== d.origMax;
+    setDragState(null);
+    if (changed) {
+      applyEditedRange(d.latestMin, d.latestMax);
     }
   };
 
@@ -349,9 +448,13 @@ export const EnclosGaugeCard: React.FC<{
         )}
       </div>
 
-      <div className="bg-[#0c0d10]/60 px-4 py-3 space-y-2.5">
+      <div
+        className={`bg-[#0c0d10]/60 px-4 py-3 space-y-2.5 ${
+          serPlan ? 'min-h-[11.5rem] flex flex-col' : ''
+        }`}
+      >
         {serPlan ? (
-          liveBatch && !isManualEdited ? (
+          liveBatch && !isManualEdited && !dragState ? (
             (() => {
               const doneWave = liveBatch.batch.find((w) => w.done);
               const nextPending = liveBatch.batch.find((w) => !w.done);
@@ -463,6 +566,9 @@ export const EnclosGaugeCard: React.FC<{
               const hasFuelError = !hasBlockedIssue && !isReady && !serPlan.allOk;
               const otherKey: GaugeKey = gauge.key === 'serPos' ? 'serNeg' : 'serPos';
               const otherLabel = otherKey === 'serPos' ? 'Sérénité +' : 'Sérénité −';
+              const canFlipToOpposite =
+                currentEnclos.active.includes(gauge.key) ||
+                state.enclos.some((e) => e.active.includes(otherKey));
               const recLabel = serPlan.recommendedKey === 'serPos' ? 'Sérénité +' : 'Sérénité −';
               const inZoneMoodText = serPlan.inZoneMood === 2 ? ':(' : ':)';
 
@@ -516,10 +622,14 @@ export const EnclosGaugeCard: React.FC<{
                         : hasFuelError
                         ? serPlan.waves.length > 1 && serPlan.firstFailIndex !== null
                           ? `Panne avant Vague ${serPlan.firstFailIndex + 1}`
-                          : gs.fuel > 0
+                          : displayedFuel > 0
                           ? `Panne après ${fmtDuration(
-                              simulatePoints(gs.fuel, serPlan.totalPts, gs.mode, state.rates10s)
-                                .totalSec
+                              simulatePoints(
+                                displayedFuel,
+                                serPlan.totalPts,
+                                gs.mode,
+                                state.rates10s
+                              ).totalSec
                             )}`
                           : 'Jauge vide'
                         : serPlan.waves.length > 1
@@ -576,13 +686,23 @@ export const EnclosGaugeCard: React.FC<{
                         Pour amener [{fmtSer(serPlan.serMin)} .. {fmtSer(serPlan.serMax)}] vers{' '}
                         {SER_ZONE_META[serPlan.zone].shortLabel}, utilisez {recLabel}.
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => flipSerenityGauge(gauge.key)}
-                        className="min-h-7 rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
-                      >
-                        Passer sur {otherLabel}
-                      </button>
+                      {canFlipToOpposite && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            flipSerenityGauge(
+                              gauge.key,
+                              isManualEdited && manualDraft
+                                ? { min: manualDraft.min, max: manualDraft.max }
+                                : undefined
+                            );
+                            setManualDraft(null);
+                          }}
+                          className="min-h-7 rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
+                        >
+                          Passer sur {otherLabel}
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -612,13 +732,23 @@ export const EnclosGaugeCard: React.FC<{
                             {serPlan.straddleTrimField === 'serMax' ? 'Max' : 'Min'} →{' '}
                             {fmtSer(serPlan.straddleTrimValue)}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => flipSerenityGauge(gauge.key)}
-                            className="min-h-7 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 whitespace-nowrap transition hover:border-white/30"
-                          >
-                            {otherLabel}
-                          </button>
+                          {canFlipToOpposite && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                flipSerenityGauge(
+                                  gauge.key,
+                                  isManualEdited && manualDraft
+                                    ? { min: manualDraft.min, max: manualDraft.max }
+                                    : undefined
+                                );
+                                setManualDraft(null);
+                              }}
+                              className="min-h-7 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 whitespace-nowrap transition hover:border-white/30"
+                            >
+                              {otherLabel}
+                            </button>
+                          )}
                         </div>
                       </div>
                     )}
@@ -665,7 +795,7 @@ export const EnclosGaugeCard: React.FC<{
                       </div>
                     )}
 
-                  <div className="flex flex-wrap gap-2 pt-0.5">
+                  <div className="mt-auto flex flex-wrap gap-2 pt-0.5">
                     {isManualEdited && liveBatch && manualDraft ? (
                       <>
                         <button
@@ -1062,7 +1192,13 @@ export const EnclosGaugeCard: React.FC<{
                 <div className="space-y-1">
                   <div
                     ref={rulerRef}
-                    className="relative h-9 touch-none cursor-default rounded border border-white/15 select-none"
+                    className={`relative h-9 touch-none rounded border border-white/15 select-none ${
+                      dragState?.mode === 'edge'
+                        ? 'cursor-ew-resize'
+                        : dragState?.mode === 'move'
+                        ? 'cursor-grabbing'
+                        : 'cursor-default'
+                    }`}
                   >
                     <div className="flex h-full w-full overflow-hidden rounded">
                       <div
@@ -1116,34 +1252,34 @@ export const EnclosGaugeCard: React.FC<{
                     </div>
 
                     {/* Zone cible surlignée */}
-                    {serZone === 'exact' ? (
-                      <div
-                        className="pointer-events-none absolute top-0 bottom-0 z-10 w-[2px] -translate-x-1/2 bg-white"
-                        style={{ left: `${serPct(serTarget)}%` }}
-                        title={`Cible : ${fmtSer(serTarget)}`}
-                      />
-                    ) : (
-                      <div
-                        className="pointer-events-none absolute top-0 bottom-0 z-10 border-x border-white/55 bg-white/[0.08]"
-                        style={{
-                          left: `${serPct(serPlan.rawTgtMin)}%`,
-                          width: `${Math.max(
-                            0.5,
-                            serPct(serPlan.rawTgtMax) - serPct(serPlan.rawTgtMin)
-                          )}%`,
-                        }}
-                        title={`Zone cible : ${SER_ZONE_META[serZone].label}`}
-                      />
-                    )}
+                    <div
+                      className="pointer-events-none absolute top-0 bottom-0 z-10 border-x border-white/55 bg-white/[0.08]"
+                      style={{
+                        left: `${serPct(serPlan.rawTgtMin)}%`,
+                        width: `${Math.max(
+                          0.5,
+                          serPct(serPlan.rawTgtMax) - serPct(serPlan.rawTgtMin)
+                        )}%`,
+                      }}
+                      title={`Zone cible : ${SER_ZONE_META[serZone].label}`}
+                    />
 
-                    {/* Barre de plage actuelle [displayedMin .. displayedMax] en ambre : corps = main (déplacer), bords = click (redimensionner / inverser) */}
+                    {/* Barre de plage actuelle [displayedMin .. displayedMax] en ambre : corps = main (déplacer), bords = ↔ (redimensionner / inverser) */}
                     <div
                       onPointerDown={startBodyDrag}
                       onPointerMove={handleDragMove}
                       onPointerUp={handleDragEnd}
                       onPointerCancel={handleDragEnd}
                       title="Glissez la barre pour déplacer le lot"
-                      className="absolute top-0.5 bottom-0.5 z-20 cursor-grab active:cursor-grabbing rounded-sm border-y border-[#f5b82e] bg-[#f5b82e]/32 shadow-[0_0_0_1px_rgba(12,13,16,0.45)] transition-[left,width] duration-200"
+                      className={`absolute top-0.5 bottom-0.5 z-20 rounded-sm border-y border-[#f5b82e] bg-[#f5b82e]/32 shadow-[0_0_0_1px_rgba(12,13,16,0.45)] ${
+                        dragState?.mode === 'edge'
+                          ? 'cursor-ew-resize'
+                          : 'cursor-grab active:cursor-grabbing'
+                      } ${
+                        isDragging
+                          ? 'transition-none'
+                          : 'transition-[left,width] duration-200'
+                      }`}
                       style={{
                         left: `${serPct(displayedMin)}%`,
                         width: `${Math.max(
@@ -1152,7 +1288,7 @@ export const EnclosGaugeCard: React.FC<{
                         )}%`,
                       }}
                     >
-                      {/* Poignée gauche (curseur click, peut traverser la borne opposée) */}
+                      {/* Poignée gauche (curseur ↔, peut traverser la borne opposée) */}
                       <div
                         role="slider"
                         aria-label={`Poignée Min (${fmtSer(displayedMin)})`}
@@ -1164,12 +1300,16 @@ export const EnclosGaugeCard: React.FC<{
                         onPointerUp={handleDragEnd}
                         onPointerCancel={handleDragEnd}
                         title="Glissez pour ajuster la borne Min"
-                        className="absolute -left-1.5 top-0 bottom-0 z-30 flex w-3 cursor-pointer items-center justify-start"
+                        className="absolute -left-1.5 top-0 bottom-0 z-30 flex w-3 cursor-ew-resize items-center justify-start"
                       >
-                        <span className="ml-1.5 h-full w-1.5 rounded-l-sm bg-[#f5b82e]" />
+                        <span
+                          className={`ml-1.5 h-full w-1.5 rounded-l-sm bg-[#f5b82e] ${
+                            isDragging ? 'transition-none' : ''
+                          }`}
+                        />
                       </div>
 
-                      {/* Poignée droite (curseur click, peut traverser la borne opposée) */}
+                      {/* Poignée droite (curseur ↔, peut traverser la borne opposée) */}
                       <div
                         role="slider"
                         aria-label={`Poignée Max (${fmtSer(displayedMax)})`}
@@ -1181,9 +1321,13 @@ export const EnclosGaugeCard: React.FC<{
                         onPointerUp={handleDragEnd}
                         onPointerCancel={handleDragEnd}
                         title="Glissez pour ajuster la borne Max"
-                        className="absolute -right-1.5 top-0 bottom-0 z-30 flex w-3 cursor-pointer items-center justify-end"
+                        className="absolute -right-1.5 top-0 bottom-0 z-30 flex w-3 cursor-ew-resize items-center justify-end"
                       >
-                        <span className="mr-1.5 h-full w-1.5 rounded-r-sm bg-[#f5b82e]" />
+                        <span
+                          className={`mr-1.5 h-full w-1.5 rounded-r-sm bg-[#f5b82e] ${
+                            isDragging ? 'transition-none' : ''
+                          }`}
+                        />
                       </div>
                     </div>
 
@@ -1235,7 +1379,11 @@ export const EnclosGaugeCard: React.FC<{
 
                 {/* Saisie Min / Max côte à côte */}
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-2.5 py-1.5">
+                  <div
+                    className={`flex items-center justify-between gap-2 rounded-md border bg-[#0c0d10] px-2.5 py-1.5 ${
+                      isSerRangeInverted ? 'border-amber-400/50' : 'border-white/10'
+                    }`}
+                  >
                     <label htmlFor={`${uid}-sermin`} className="text-xs font-semibold text-zinc-400">
                       Min
                     </label>
@@ -1247,7 +1395,9 @@ export const EnclosGaugeCard: React.FC<{
                       liveCommit
                       ariaLabel={`Sérénité minimum du lot ${gauge.label}`}
                       value={
-                        isManualEdited && manualDraft
+                        dragState
+                          ? dragState.min
+                          : isManualEdited && manualDraft
                           ? manualDraft.min
                           : liveBatch
                           ? liveBatch.liveMin
@@ -1271,7 +1421,11 @@ export const EnclosGaugeCard: React.FC<{
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-2.5 py-1.5">
+                  <div
+                    className={`flex items-center justify-between gap-2 rounded-md border bg-[#0c0d10] px-2.5 py-1.5 ${
+                      isSerRangeInverted ? 'border-amber-400/50' : 'border-white/10'
+                    }`}
+                  >
                     <label htmlFor={`${uid}-sermax`} className="text-xs font-semibold text-zinc-400">
                       Max
                     </label>
@@ -1283,7 +1437,9 @@ export const EnclosGaugeCard: React.FC<{
                       liveCommit
                       ariaLabel={`Sérénité maximum du lot ${gauge.label}`}
                       value={
-                        isManualEdited && manualDraft
+                        dragState
+                          ? dragState.max
+                          : isManualEdited && manualDraft
                           ? manualDraft.max
                           : liveBatch
                           ? liveBatch.liveMax
@@ -1308,8 +1464,24 @@ export const EnclosGaugeCard: React.FC<{
                   </div>
                 </div>
 
-                {/* 3 zones cibles (auto-bascule Sér−/Sér+ au clic) */}
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Zone cible de sérénité">
+                {isSerRangeInverted && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
+                    <span className="tabular-nums">
+                      Bornes inversées — calculées comme [{fmtSer(displayedMin)} ..{' '}
+                      {fmtSer(displayedMax)}].
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSerRange(gauge.key, displayedMin, displayedMax)}
+                      className="rounded border border-amber-400/50 bg-[#1a1d24] px-2 py-0.5 text-[0.6875rem] font-semibold text-amber-100 hover:bg-amber-500/20"
+                    >
+                      Inverser
+                    </button>
+                  </div>
+                )}
+
+                {/* 2 zones cibles (auto-bascule Sér−/Sér+ au clic) */}
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Zone cible de sérénité">
                   {SER_ZONE_ORDER.map((zk) => {
                     const meta = SER_ZONE_META[zk];
                     const isMatch = serZone === zk;
@@ -1355,40 +1527,6 @@ export const EnclosGaugeCard: React.FC<{
                     );
                   })}
                 </div>
-
-                {/* Slider + valeur cible uniquement en mode Exact */}
-                {serZone === 'exact' && (
-                  <div className="flex items-center gap-2.5">
-                    <label
-                      htmlFor={`${uid}-sertgt`}
-                      className="w-12 shrink-0 text-xs font-semibold text-zinc-300"
-                    >
-                      Cible
-                    </label>
-                    <input
-                      type="range"
-                      min={-5000}
-                      max={5000}
-                      step={10}
-                      value={serTarget}
-                      aria-label={`Sérénité cible exacte ${gauge.label}`}
-                      onChange={(e) => updateSer(gauge.key, 'serTarget', Number(e.target.value))}
-                      className="dofus-slider flex-1"
-                      style={sliderStyle(serTarget, -5000, 5000, '#e4e4e7')}
-                    />
-                    <NumericDraftInput
-                      id={`${uid}-sertgt`}
-                      min={-5000}
-                      max={5000}
-                      step={10}
-                      liveCommit
-                      ariaLabel={`Sérénité cible exacte ${gauge.label} (nombre)`}
-                      value={serTarget}
-                      onCommit={(val) => updateSer(gauge.key, 'serTarget', val)}
-                      className="w-20 shrink-0 rounded border border-white/20 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
-                    />
-                  </div>
-                )}
 
                 {/* Plan des vagues en cours OU prévisualisé */}
                 {liveBatch && !isManualEdited ? (

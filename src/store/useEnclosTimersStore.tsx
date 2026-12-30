@@ -78,7 +78,7 @@ export interface EnclosTimersContextValue {
   updateStatCur: (key: GaugeKey, val: number) => void;
   updateSer: (
     key: GaugeKey,
-    field: 'serCur' | 'serMin' | 'serMax' | 'serTarget',
+    field: 'serCur' | 'serMin' | 'serMax',
     val: number
   ) => void;
   setSerRange: (key: GaugeKey, serMin: number, serMax: number) => void;
@@ -98,7 +98,10 @@ export interface EnclosTimersContextValue {
     label: string
   ) => void;
   updateXp: (field: 'xpLevel' | 'xpPct' | 'xpTarget', val: number) => void;
-  flipSerenityGauge: (fromKey: GaugeKey) => void;
+  flipSerenityGauge: (
+    fromKey: GaugeKey,
+    overrideRange?: { min: number; max: number }
+  ) => void;
   setMassScope: (scope: MassScope) => void;
   applyMassFuel: (mode: 'set' | 'add', value: number) => void;
   startTimer: (key: GaugeKey, kind: 'goal' | 'drop') => void;
@@ -137,6 +140,65 @@ function loadInitialState(): EnclosTimersState {
     // Fallback to clean state
   }
   return createDefaultEnclosState();
+}
+
+export function clearDoneTimersInState(
+  draft: EnclosTimersState,
+  nowMs: number
+): void {
+  const doneSerByKey = new Map<string, { enclosId: number; gaugeKey: GaugeKey }>();
+  for (const t of draft.timers) {
+    if (t.done && t.type === 'ser' && t.kind === 'goal') {
+      doneSerByKey.set(`${t.enclosId}:${t.gaugeKey}`, {
+        enclosId: t.enclosId,
+        gaugeKey: t.gaugeKey,
+      });
+    }
+  }
+
+  const prevLiveByKey = new Map<
+    string,
+    ReturnType<typeof computeLiveSerenityBatchState>
+  >();
+  for (const [key, info] of doneSerByKey.entries()) {
+    const gs = draft.enclos[info.enclosId]?.gauges[info.gaugeKey];
+    if (!gs) continue;
+    prevLiveByKey.set(
+      key,
+      computeLiveSerenityBatchState(
+        draft.timers,
+        info.enclosId,
+        info.gaugeKey,
+        gs,
+        draft.rates10s,
+        nowMs
+      )
+    );
+  }
+
+  draft.timers = draft.timers.filter((t) => !t.done);
+
+  for (const [key, info] of doneSerByKey.entries()) {
+    const gs = draft.enclos[info.enclosId]?.gauges[info.gaugeKey];
+    const prevLive = prevLiveByKey.get(key);
+    if (!gs || !prevLive) continue;
+    const remLive = computeLiveSerenityBatchState(
+      draft.timers,
+      info.enclosId,
+      info.gaugeKey,
+      gs,
+      draft.rates10s,
+      nowMs
+    );
+    gs.fuel = prevLive.liveFuel;
+    if (remLive) {
+      gs.serMin = remLive.liveMin;
+      gs.serMax = remLive.liveMax;
+    } else {
+      gs.serMin = prevLive.liveMin;
+      gs.serMax = prevLive.liveMax;
+    }
+  }
 }
 
 function cloneState(s: EnclosTimersState): EnclosTimersState {
@@ -687,7 +749,6 @@ export const EnclosTimersProvider: React.FC<{
               gs.serMin = def.serMin;
               gs.serMax = def.serMax;
               gs.serZone = def.serZone;
-              gs.serTarget = def.serTarget;
             }
           }
         }
@@ -712,7 +773,6 @@ export const EnclosTimersProvider: React.FC<{
               gs.serMin = def.serMin;
               gs.serMax = def.serMax;
               gs.serZone = def.serZone;
-              gs.serTarget = def.serTarget;
             }
           }
         }
@@ -779,8 +839,10 @@ export const EnclosTimersProvider: React.FC<{
         const encId = draft.selectedEnclos;
         const enc = draft.enclos[encId];
         const gs = enc.gauges[key];
-        gs.serMin = clamp(Math.round(nextMin), -5000, 5000);
-        gs.serMax = clamp(Math.round(nextMax), -5000, 5000);
+        const clampedA = clamp(Math.round(nextMin), -5000, 5000);
+        const clampedB = clamp(Math.round(nextMax), -5000, 5000);
+        gs.serMin = Math.min(clampedA, clampedB);
+        gs.serMax = Math.max(clampedA, clampedB);
         if (typeof nextFuel === 'number') {
           gs.fuel = clamp(Math.round(nextFuel), 0, MAX_FUEL);
         }
@@ -856,8 +918,7 @@ export const EnclosTimersProvider: React.FC<{
       const rawB = liveBatch ? liveBatch.liveMax : gs.serMax ?? gs.serCur ?? 0;
       const serMin = clamp(Math.round(Math.min(rawA, rawB)), -5000, 5000);
       const serMax = clamp(Math.round(Math.max(rawA, rawB)), -5000, 5000);
-      const exactTarget = clamp(Math.round(gs.serTarget ?? 0), -5000, 5000);
-      const recommended = recommendSerenityGauge(serMin, serMax, zone, exactTarget);
+      const recommended = recommendSerenityGauge(serMin, serMax, zone);
       const shouldSwitch = recommended !== key && (key === 'serNeg' || key === 'serPos');
 
       if (shouldSwitch || liveBatch) {
@@ -883,13 +944,11 @@ export const EnclosTimersProvider: React.FC<{
             dst.serMin = serMin;
             dst.serMax = serMax;
             dst.serCur = src.serCur;
-            dst.serTarget = exactTarget;
             dst.serZone = zone;
             const srcDef = createDefaultGaugeState(key);
             src.serMin = srcDef.serMin;
             src.serMax = srcDef.serMax;
             src.serZone = srcDef.serZone;
-            src.serTarget = srcDef.serTarget;
             enc.active = enc.active.map((k) => (k === key ? recommended : k));
           } else {
             src.serMin = serMin;
@@ -945,21 +1004,43 @@ export const EnclosTimersProvider: React.FC<{
         return next;
       });
     },
-    flipSerenityGauge: (fromKey) => {
+    flipSerenityGauge: (fromKey, overrideRange) => {
       const other: GaugeKey = fromKey === 'serPos' ? 'serNeg' : 'serPos';
+      const activeEnc = state.enclos[state.selectedEnclos];
+      if (!activeEnc.active.includes(fromKey)) {
+        const fallbackIdx = state.enclos.findIndex((e) => e.active.includes(other));
+        if (fallbackIdx === -1) return;
+        setState((prev) => ({ ...prev, selectedEnclos: fallbackIdx }));
+        notify(`Basculé sur ${state.enclos[fallbackIdx].name} (${GAUGE_MAP[other].label})`, 'info', false);
+        return;
+      }
       mutateWithUndo(`Basculé sur ${GAUGE_MAP[other].label}`, (draft) => {
         const enc = draft.enclos[draft.selectedEnclos];
         const curGs = enc.gauges[fromKey];
+        const nextMin = overrideRange
+          ? clamp(Math.round(Math.min(overrideRange.min, overrideRange.max)), -5000, 5000)
+          : curGs.serMin;
+        const nextMax = overrideRange
+          ? clamp(Math.round(Math.max(overrideRange.min, overrideRange.max)), -5000, 5000)
+          : curGs.serMax;
+        if (overrideRange) {
+          draft.timers = draft.timers.filter(
+            (t) =>
+              !(
+                t.enclosId === enc.id &&
+                t.kind === 'goal' &&
+                (t.gaugeKey === 'serNeg' || t.gaugeKey === 'serPos')
+              )
+          );
+        }
         enc.gauges[other].serCur = curGs.serCur;
-        enc.gauges[other].serMin = curGs.serMin;
-        enc.gauges[other].serMax = curGs.serMax;
+        enc.gauges[other].serMin = nextMin;
+        enc.gauges[other].serMax = nextMax;
         enc.gauges[other].serZone = curGs.serZone;
-        enc.gauges[other].serTarget = curGs.serTarget;
         const fromDef = createDefaultGaugeState(fromKey);
         curGs.serMin = fromDef.serMin;
         curGs.serMax = fromDef.serMax;
         curGs.serZone = fromDef.serZone;
-        curGs.serTarget = fromDef.serTarget;
         enc.active = enc.active.map((k) => (k === fromKey ? other : k));
       });
     },
@@ -1082,8 +1163,9 @@ export const EnclosTimersProvider: React.FC<{
     },
     clearDoneTimers: () => {
       if (doneTimerCount === 0) return;
+      const now = Date.now();
       mutateWithUndo('Timers terminés effacés', (draft) => {
-        draft.timers = draft.timers.filter((t) => !t.done);
+        clearDoneTimersInState(draft, now);
       });
     },
     setAlarmMode: (alarmMode) => setState((prev) => ({ ...prev, alarmMode })),

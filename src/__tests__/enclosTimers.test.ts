@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { computeFuelTankSummary } from '../components/guide/FuelTankLab';
 import {
   DEFAULT_RATES_10S,
   GAUGE_DEFS,
   GAUGE_MAP,
   MAX_FUEL,
+  SER_ZONE_META,
   calcDrainMeta,
   ceilTo10s,
   computeLiveSerenityBatchState,
@@ -12,6 +14,7 @@ import {
   createDefaultEnclosState,
   fmtDurationExact,
   formatTimerLiveStatus,
+  getTierForFuel,
   levelAndPctFromXp,
   mergeEnclosState,
   recommendSerenityGauge,
@@ -21,6 +24,7 @@ import {
   targetGenChance,
   xpForLevel,
 } from '../engine/enclosTimers';
+import { clearDoneTimersInState } from '../store/useEnclosTimersStore';
 
 describe('enclosTimers engine (Dofus 3.7)', () => {
   it('computes unified 3.7 XP curve anchors and inverse lookup', () => {
@@ -36,6 +40,17 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
     expect(targetGenChance(50, false)).toBeCloseTo(45, 5);
     expect(targetGenChance(50, true)).toBeCloseTo(65, 5);
     expect(targetGenChance(167, true)).toBe(100);
+  });
+
+  it('assigns strict fuel tier boundaries (80k=T1, 140k=T2, 180k=T3, 200k=T4)', () => {
+    expect(getTierForFuel(0)).toBeNull();
+    expect(getTierForFuel(80_000)?.code).toBe('T1');
+    expect(getTierForFuel(80_001)?.code).toBe('T2');
+    expect(getTierForFuel(140_000)?.code).toBe('T2');
+    expect(getTierForFuel(140_001)?.code).toBe('T3');
+    expect(getTierForFuel(180_000)?.code).toBe('T3');
+    expect(getTierForFuel(180_001)?.code).toBe('T4');
+    expect(getTierForFuel(200_000)?.code).toBe('T4');
   });
 
   it('computes 10s-tick tier drain times for 200k fuel at 10/20/30/40 per 10s', () => {
@@ -156,7 +171,7 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       expect(crossSingle.waves[0].trackTarget).toBe(0);
       expect(crossSingle.waves[0].mood).toBe(3);
 
-      // Single wave toward 0: [-3800, -2200] -> -2k..0 stops at 0 without safety margin
+      // Single wave toward neg2k_0 max (-1): [-3800, -2200] in T2 (20/10s) steps back 1 tick to avoid overshooting -1 into 0
       const towardSingle = computeSerenityPlan(
         'serPos',
         { fuel: 140000, mode: 'natural', serMin: -3800, serMax: -2200, serZone: 'neg2k_0' },
@@ -165,11 +180,11 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       );
       expect(towardSingle.effectiveMargin).toBe(0);
       expect(towardSingle.waves).toHaveLength(1);
-      expect(towardSingle.waves[0].cumPts).toBe(2200);
-      expect(towardSingle.waves[0].arrMin).toBe(-1600);
-      expect(towardSingle.waves[0].arrMax).toBe(0);
+      expect(towardSingle.waves[0].cumPts).toBe(2180);
+      expect(towardSingle.waves[0].arrMin).toBe(-1620);
+      expect(towardSingle.waves[0].arrMax).toBe(-20);
       expect(towardSingle.waves[0].trackStart).toBe(-2200);
-      expect(towardSingle.waves[0].trackTarget).toBe(0);
+      expect(towardSingle.waves[0].trackTarget).toBe(-20);
       expect(towardSingle.waves[0].mood).toBe(2);
     });
 
@@ -210,20 +225,20 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       );
       expect(plan.effectiveMargin).toBe(100);
       expect(plan.waves).toHaveLength(2);
-      expect(plan.waves[0].cumPts).toBe(2000);
+      expect(plan.waves[0].cumPts).toBe(1999);
       expect(plan.waves[0].arrMin).toBe(-2000);
-      expect(plan.waves[0].arrMax).toBe(-100);
+      expect(plan.waves[0].arrMax).toBe(-101);
       expect(plan.waves[0].trackStart).toBe(-2100);
-      expect(plan.waves[0].trackTarget).toBe(-100);
+      expect(plan.waves[0].trackTarget).toBe(-101);
       expect(plan.waves[0].mood).toBe(2);
-      expect(plan.waves[0].actionText).toBe('Retirer celles en :( [−2\u202f000 .. −100]');
+      expect(plan.waves[0].actionText).toBe('Retirer celles en :( [−2\u202f000 .. −101]');
 
-      expect(plan.waves[1].cumPts).toBe(4000);
-      expect(plan.waves[1].arrMin).toBe(-800);
-      expect(plan.waves[1].arrMax).toBe(0);
-      expect(plan.waves[1].trackStart).toBe(-4000);
-      expect(plan.waves[1].trackTarget).toBe(0);
-      expect(plan.waves[1].actionText).toBe('Retirer tout le reste (−800 .. 0)');
+      expect(plan.waves[1].cumPts).toBe(3980);
+      expect(plan.waves[1].arrMin).toBe(-820);
+      expect(plan.waves[1].arrMax).toBe(-19);
+      expect(plan.waves[1].trackStart).toBe(-3999);
+      expect(plan.waves[1].trackTarget).toBe(-19);
+      expect(plan.waves[1].actionText).toBe('Retirer tout le reste (−820 .. −19)');
     });
 
     it('splits crossing-0 multi-wave batches into N equal L/N slices closer to 0 (both directions)', () => {
@@ -248,7 +263,7 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       expect(posPlan.waves[1].trackStart).toBe(-4500);
       expect(posPlan.waves[1].trackTarget).toBe(0);
 
-      // Exact mirror in Ser-: [+1000, +4500] -> [-2000, 0]
+      // Mirror in Ser-: [+1000, +4500] -> [-2000, -1] (stops at -1 so mounts stay in :( Endu+Matu)
       const negPlan = computeSerenityPlan(
         'serNeg',
         { fuel: 140000, mode: 'natural', serMin: 1000, serMax: 4500, serZone: 'neg2k_0' },
@@ -257,20 +272,20 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       );
       expect(negPlan.effectiveMargin).toBe(100);
       expect(negPlan.waves).toHaveLength(2);
-      expect(negPlan.waves[0].cumPts).toBe(2750);
-      expect(negPlan.waves[0].arrMin).toBe(-1750);
-      expect(negPlan.waves[0].arrMax).toBe(0);
+      expect(negPlan.waves[0].cumPts).toBe(2751);
+      expect(negPlan.waves[0].arrMin).toBe(-1751);
+      expect(negPlan.waves[0].arrMax).toBe(-1);
       expect(negPlan.waves[0].trackStart).toBe(2750);
-      expect(negPlan.waves[0].trackTarget).toBe(0);
-      expect(negPlan.waves[1].cumPts).toBe(4500);
-      expect(negPlan.waves[1].arrMin).toBe(-1750);
-      expect(negPlan.waves[1].arrMax).toBe(0);
+      expect(negPlan.waves[0].trackTarget).toBe(-1);
+      expect(negPlan.waves[1].cumPts).toBe(4501);
+      expect(negPlan.waves[1].arrMin).toBe(-1751);
+      expect(negPlan.waves[1].arrMax).toBe(-1);
       expect(negPlan.waves[1].trackStart).toBe(4500);
-      expect(negPlan.waves[1].trackTarget).toBe(0);
+      expect(negPlan.waves[1].trackTarget).toBe(-1);
     });
 
     it('flags partial fuel exhaustion on later waves and clamps serSafetyMargin / legacy zones in state', () => {
-      // Fuel = 2500 pts: Wave 1 (2000 pts) succeeds, Wave 2 (4000 pts) runs out of fuel
+      // Fuel = 2500 pts: Wave 1 (1999 pts) succeeds, Wave 2 (3998 pts) runs out of fuel
       const lowFuelPlan = computeSerenityPlan(
         'serPos',
         { fuel: 2500, mode: 'natural', serMin: -4800, serMax: -2100, serZone: 'neg2k_0' },
@@ -283,14 +298,14 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       expect(lowFuelPlan.allOk).toBe(false);
       expect(lowFuelPlan.feasibleCount).toBe(1);
       expect(lowFuelPlan.firstFailIndex).toBe(1);
-      expect(lowFuelPlan.shortage).toBe(1500);
+      expect(lowFuelPlan.shortage).toBe(1498);
 
       const mergedMargin = mergeEnclosState({
         serSafetyMargin: 999,
         enclos: [{ gauges: { serPos: { serZone: 'neg2k_pos2k' } } }],
       });
       expect(mergedMargin.serSafetyMargin).toBe(500);
-      expect(mergedMargin.enclos[0].gauges.serPos.serZone).toBe('neg2k_0');
+      expect(mergedMargin.enclos[0].gauges.serPos.serZone).toBe('0_pos2k');
       expect(createDefaultEnclosState().serSafetyMargin).toBe(100);
     });
 
@@ -330,7 +345,7 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       );
       expect(straddlePlan.straddleWrongSide).toBe(true);
       expect(straddlePlan.straddleTrimField).toBe('serMax');
-      expect(straddlePlan.straddleTrimValue).toBe(0);
+      expect(straddlePlan.straddleTrimValue).toBe(-1);
 
       expect(recommendSerenityGauge(-4500, -1000, '0_pos2k')).toBe('serPos');
       expect(recommendSerenityGauge(1000, 4500, 'neg2k_0')).toBe('serNeg');
@@ -340,7 +355,7 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
       });
       expect(legacy.enclos[0].gauges.serPos.serMin).toBe(-3200);
       expect(legacy.enclos[0].gauges.serPos.serMax).toBe(-3200);
-      expect(legacy.enclos[0].gauges.serPos.serZone).toBe('exact');
+      expect(legacy.enclos[0].gauges.serPos.serZone).toBe('0_pos2k');
     });
 
     it('advances serenity batch by discrete 10s ticks according to fuel tier and narrows range after wave withdrawal', () => {
@@ -493,6 +508,186 @@ describe('enclosTimers engine (Dofus 3.7)', () => {
         expect(w.cumSec % 10).toBe(0);
         expect(w.stepSec % 10).toBe(0);
       }
+    });
+
+    it('treats 0 as outside neg2k_0 (Endu+Matu ends at -1) and flags straddleWrongSide on multi-mount exact ranges', () => {
+      expect(SER_ZONE_META.neg2k_0.max).toBe(-1);
+
+      const atZero = computeSerenityPlan(
+        'serPos',
+        { fuel: 140000, mode: 'natural', serMin: 0, serMax: 0, serZone: 'neg2k_0' },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(atZero.alreadyInZone).toBe(false);
+      expect(atZero.wrongDir).toBe(true);
+      expect(atZero.recommendedKey).toBe('serNeg');
+    });
+
+    it('finalizes fuel and serMin/serMax in clearDoneTimersInState instead of reverting card values', () => {
+      const t0 = 1_000_000;
+      const draft = createDefaultEnclosState();
+      draft.enclos[0].gauges.serPos = {
+        fuel: 180000,
+        mode: 'natural',
+        serMin: -3500,
+        serMax: -1505,
+        serZone: '0_pos2k',
+      };
+      draft.timers = [
+        {
+          id: 'w1',
+          enclosId: 0,
+          enclosName: 'Enclos 1',
+          gaugeKey: 'serPos',
+          kind: 'goal',
+          type: 'ser',
+          shortLabel: 'Sér.+ (1/2)',
+          label: 'Vague 1/2',
+          color: '#e879f9',
+          startFuel: 180000,
+          drainMode: 'natural',
+          batchInitMin: -3500,
+          batchInitMax: -1505,
+          waveInitMin: -2502,
+          waveInitMax: -1505,
+          dir: 1,
+          startAt: t0,
+          endAt: t0 + 840_000,
+          done: true,
+        },
+      ];
+
+      clearDoneTimersInState(draft, t0 + 840_000);
+      expect(draft.timers).toHaveLength(0);
+      // 840s in T3 (+30/10s) = 2520 pts consumed / gained
+      expect(draft.enclos[0].gauges.serPos.fuel).toBe(177480);
+      expect(draft.enclos[0].gauges.serPos.serMin).toBe(18);
+      expect(draft.enclos[0].gauges.serPos.serMax).toBe(1015);
+    });
+
+    it('keeps Guide Ch.02 FuelTankLab aligned with calcDrainMeta at 0k and 200k', () => {
+      const empty = computeFuelTankSummary(0);
+      expect(empty.isEmpty).toBe(true);
+      expect(empty.ratePer10s).toBe(0);
+      expect(empty.speedMult).toBe(0);
+      expect(empty.totalSec).toBe(0);
+      expect(empty.durationLabel).toBe('0s');
+
+      const full = computeFuelTankSummary(200_000);
+      expect(full.isEmpty).toBe(false);
+      expect(full.ratePer10s).toBe(40);
+      expect(full.speedMult).toBe(4);
+      expect(full.totalSec).toBe(128340);
+      expect(full.durationLabel).toBe('35h 39m');
+    });
+
+    it('V2 P0-2: prevents 10s-tick overshoot past -1 on serPos neg2k_0 across all tiers T1-T4', () => {
+      const tiers = [80000, 140000, 180000, 200000];
+      for (const fuel of tiers) {
+        for (const startVal of [-2200, -2170]) {
+          const plan = computeSerenityPlan(
+            'serPos',
+            { fuel, mode: 'maintained', serMin: startVal, serMax: startVal, serZone: 'neg2k_0' },
+            DEFAULT_RATES_10S,
+            100
+          );
+          expect(plan.waves).toHaveLength(1);
+          const w = plan.waves[0];
+          const stepped = simulateSteppedProgress(fuel, 'maintained', DEFAULT_RATES_10S, w.cumSec);
+          const landed = startVal + stepped.pts;
+          expect(landed).toBeLessThanOrEqual(-1);
+          expect(landed).toBeGreaterThanOrEqual(-2000);
+          expect(w.arrMax).toBeLessThanOrEqual(-1);
+        }
+      }
+    });
+
+    it('V2 P0-3: caps computeLiveSerenityBatchState and clearDoneTimersInState at max(endAt) when all waves are done', () => {
+      const t0 = 1_000_000;
+      const draft = createDefaultEnclosState();
+      draft.enclos[0].gauges.serPos = {
+        fuel: 140000,
+        mode: 'natural',
+        serMin: -2500,
+        serMax: -2500,
+        serZone: 'neg2k_0',
+      };
+      draft.timers = [
+        {
+          id: 'done-late',
+          enclosId: 0,
+          enclosName: 'Enclos 1',
+          gaugeKey: 'serPos',
+          kind: 'goal',
+          type: 'ser',
+          shortLabel: 'Sér.+',
+          label: 'Vague unique',
+          color: '#e879f9',
+          startFuel: 140000,
+          drainMode: 'natural',
+          batchInitMin: -2500,
+          batchInitMax: -2500,
+          waveInitMin: -2500,
+          waveInitMax: -2500,
+          dir: 1,
+          startAt: t0,
+          endAt: t0 + 1_240_000,
+          done: true,
+        },
+      ];
+
+      // Clear 2 hours after completion: elapsed must stay capped at 1240s (2480 pts in T2)
+      const liveLate = computeLiveSerenityBatchState(
+        draft.timers,
+        0,
+        'serPos',
+        draft.enclos[0].gauges.serPos,
+        DEFAULT_RATES_10S,
+        t0 + 1_240_000 + 7_200_000
+      );
+      expect(liveLate?.pts).toBe(2480);
+      expect(liveLate?.liveFuel).toBe(137520);
+      expect(liveLate?.liveMin).toBe(-20);
+      expect(liveLate?.liveMax).toBe(-20);
+
+      clearDoneTimersInState(draft, t0 + 1_240_000 + 7_200_000);
+      expect(draft.enclos[0].gauges.serPos.fuel).toBe(137520);
+      expect(draft.enclos[0].gauges.serPos.serMin).toBe(-20);
+      expect(draft.enclos[0].gauges.serPos.serMax).toBe(-20);
+    });
+
+    it('migrates persisted legacy serZone="exact" cleanly to valid Dofus 3.7 zones', () => {
+      const migrated = mergeEnclosState({
+        enclos: [
+          {
+            gauges: {
+              serNeg: { serMin: 500, serMax: 1500, serZone: 'exact', serTarget: 0 },
+              serPos: { serMin: -1500, serMax: -500, serZone: 'exact', serTarget: 0 },
+            },
+          },
+        ],
+      });
+
+      expect(migrated.enclos[0].gauges.serNeg.serZone).toBe('neg2k_0');
+      expect(migrated.enclos[0].gauges.serPos.serZone).toBe('0_pos2k');
+      expect(Object.keys(SER_ZONE_META)).toEqual(['neg2k_0', '0_pos2k']);
+
+      // computeSerenityPlan also falls back safely if an unmigrated 'exact' slips in
+      const safePlan = computeSerenityPlan(
+        'serNeg',
+        {
+          fuel: 140000,
+          mode: 'natural',
+          serMin: 500,
+          serMax: 1500,
+          serZone: 'exact' as never,
+        },
+        DEFAULT_RATES_10S,
+        100
+      );
+      expect(safePlan.zone).toBe('neg2k_0');
+      expect(safePlan.waves.length).toBeGreaterThan(0);
     });
   });
 });

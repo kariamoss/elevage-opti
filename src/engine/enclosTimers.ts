@@ -19,7 +19,7 @@ export type GaugeType = 'ser' | 'stat' | 'xp';
 export type DrainMode = 'natural' | 'maintained';
 export type AlarmMode = 'chime10' | 'insistent15' | 'loop';
 export type MassScope = 'active' | 'all';
-export type SerZonePreset = 'neg2k_0' | '0_pos2k' | 'exact';
+export type SerZonePreset = 'neg2k_0' | '0_pos2k';
 
 export const SER_SAFETY_MARGIN = 100;
 
@@ -36,12 +36,12 @@ export const SER_ZONE_META: Record<
   }
 > = {
   neg2k_0: {
-    label: '−2k → 0',
-    shortLabel: '−2k → 0',
+    label: '−2k → −1',
+    shortLabel: '−2k → −1',
     hint: ':(',
-    tooltip: 'État :( violet — Endurance + Maturité (−2 000 à 0)',
+    tooltip: 'État :( violet — Endurance + Maturité (−2 000 à −1)',
     min: -2000,
-    max: 0,
+    max: -1,
     moods: [2],
   },
   '0_pos2k': {
@@ -52,15 +52,6 @@ export const SER_ZONE_META: Record<
     min: 0,
     max: 2000,
     moods: [3],
-  },
-  exact: {
-    label: 'Exact',
-    shortLabel: 'Exact',
-    hint: 'Cible précise',
-    tooltip: 'Valeur cible précise (−5 000 à +5 000)',
-    min: 0,
-    max: 0,
-    moods: [],
   },
 };
 
@@ -210,7 +201,6 @@ export interface GaugeState {
   serMin?: number;
   serMax?: number;
   serZone?: SerZonePreset;
-  serTarget?: number;
   xpLevel?: number;
   xpPct?: number;
   xpTarget?: number;
@@ -686,7 +676,10 @@ export function computeLiveSerenityBatchState(
   const startFuel = anchor.startFuel ?? gs.fuel;
   const mode = anchor.drainMode ?? gs.mode;
   const dir: -1 | 1 = anchor.dir ?? (key === 'serPos' ? 1 : -1);
-  const elapsedSec = Math.max(0, (nowMs - startAt) / 1000);
+  const allDone = batch.every((t) => t.done);
+  const maxEndAt = batch.reduce((m, t) => Math.max(m, t.endAt), startAt);
+  const effectiveNowMs = allDone ? Math.min(nowMs, maxEndAt) : nowMs;
+  const elapsedSec = Math.max(0, (effectiveNowMs - startAt) / 1000);
   const step = simulateSteppedProgress(startFuel, mode, rates10s, elapsedSec);
 
   const remInitMin = Math.min(
@@ -714,14 +707,7 @@ export function computeLiveSerenityBatchState(
   };
 }
 
-export function getSerZoneBounds(
-  zone: SerZonePreset,
-  exactTarget = 0
-): [number, number] {
-  if (zone === 'exact') {
-    const t = clamp(Math.round(exactTarget), -5000, 5000);
-    return [t, t];
-  }
+export function getSerZoneBounds(zone: SerZonePreset): [number, number] {
   const meta = SER_ZONE_META[zone];
   return [meta.min, meta.max];
 }
@@ -729,12 +715,11 @@ export function getSerZoneBounds(
 export function recommendSerenityGauge(
   serMin: number,
   serMax: number,
-  zone: SerZonePreset,
-  exactTarget = 0
+  zone: SerZonePreset
 ): 'serNeg' | 'serPos' {
   const lo = Math.min(serMin, serMax);
   const hi = Math.max(serMin, serMax);
-  const [tgtMin, tgtMax] = getSerZoneBounds(zone, exactTarget);
+  const [tgtMin, tgtMax] = getSerZoneBounds(zone);
   if (hi <= tgtMax && lo < tgtMin) return 'serPos';
   if (lo >= tgtMin && hi > tgtMax) return 'serNeg';
   const mid = (lo + hi) / 2;
@@ -770,7 +755,6 @@ export interface SerenityPlan {
   serMax: number;
   spread: number;
   zone: SerZonePreset;
-  exactTarget: number;
   rawTgtMin: number;
   rawTgtMax: number;
   safeTgtMin: number;
@@ -813,15 +797,17 @@ interface RawPlusOneWave {
 function solveBalancedCrossingWaves(
   lo: number,
   hi: number,
-  margin: number
+  margin: number,
+  targetLo = 0,
+  targetHi = 2000
 ): RawPlusOneWave[] {
   const L = hi - lo;
-  const safeHi = 2000 - margin;
-  const safeW = Math.max(100, safeHi); // largeur utile [0 .. 2000 - margin]
+  const safeHi = targetHi - margin;
+  const safeW = Math.max(100, safeHi - targetLo); // largeur utile [targetLo .. targetHi - margin]
 
-  // 1 seule vague seulement si le lot tient dans [0 .. 2000 - margin]
+  // 1 seule vague seulement si le lot tient dans [targetLo .. targetHi - margin]
   if (L <= safeW) {
-    const delta = Math.max(0, 0 - lo);
+    const delta = Math.max(0, targetLo - lo);
     return [
       {
         cumPts: delta,
@@ -830,17 +816,17 @@ function solveBalancedCrossingWaves(
         arrLo: lo + delta,
         arrHi: hi + delta,
         trackLo: lo,
-        trackTarget: 0,
+        trackTarget: targetLo,
       },
     ];
   }
 
-  // Multi-vagues : découpe en N tranches égales de largeur L / N <= 2000 - margin
+  // Multi-vagues : découpe en N tranches égales de largeur L / N <= targetHi - targetLo - margin
   const nTotal = Math.ceil(L / safeW);
   const firstSliceW = L / nTotal;
 
   // Si les montures de tête dépassent déjà safeHi - firstSliceW, on évacue d'abord jusqu'à safeHi
-  if (hi - firstSliceW > 0) {
+  if (hi - firstSliceW > targetLo) {
     const delta1 = Math.max(0, safeHi - hi);
     const cut = hi - safeW;
     const wave1: RawPlusOneWave = {
@@ -852,7 +838,13 @@ function solveBalancedCrossingWaves(
       trackLo: hi,
       trackTarget: hi + delta1,
     };
-    const rem = solveBalancedCrossingWaves(lo + delta1, cut + delta1, margin);
+    const rem = solveBalancedCrossingWaves(
+      lo + delta1,
+      cut + delta1,
+      margin,
+      targetLo,
+      targetHi
+    );
     return [
       wave1,
       ...rem.map((w) => ({
@@ -872,7 +864,7 @@ function solveBalancedCrossingWaves(
   for (let k = 1; k <= nTotal; k++) {
     const sliceHi = k === 1 ? hi : Math.round(hi - (k - 1) * sliceW);
     const sliceLo = k === nTotal ? lo : Math.round(hi - k * sliceW);
-    const cumPts = Math.max(0, 0 - sliceLo);
+    const cumPts = Math.max(0, targetLo - sliceLo);
     waves.push({
       cumPts,
       initLo: sliceLo,
@@ -880,7 +872,7 @@ function solveBalancedCrossingWaves(
       arrLo: sliceLo + cumPts,
       arrHi: sliceHi + cumPts,
       trackLo: sliceLo,
-      trackTarget: 0,
+      trackTarget: targetLo,
     });
   }
   return waves;
@@ -891,46 +883,23 @@ function solvePlusOneWaves(
   hi: number,
   zone: SerZonePreset,
   dir: -1 | 1,
-  exactTarget: number,
   margin: number
 ): { waves: RawPlusOneWave[]; safeLo: number; safeHi: number; usedMargin: number } {
   const L = hi - lo;
-
-  if (zone === 'exact') {
-    const tgt = exactTarget * dir;
-    const mid = Math.round((lo + hi) / 2);
-    const delta = Math.max(0, tgt - mid);
-    if (delta === 0) return { waves: [], safeLo: tgt, safeHi: tgt, usedMargin: 0 };
-    return {
-      waves: [
-        {
-          cumPts: delta,
-          initLo: lo,
-          initHi: hi,
-          arrLo: lo + delta,
-          arrHi: hi + delta,
-          trackLo: mid,
-          trackTarget: tgt,
-        },
-      ],
-      safeLo: tgt,
-      safeHi: tgt,
-      usedMargin: 0,
-    };
-  }
 
   const isMovingTowardZero =
     (zone === 'neg2k_0' && dir === 1) || (zone === '0_pos2k' && dir === -1);
 
   if (isMovingTowardZero) {
-    const effMargin = hi <= -margin ? margin : 0;
+    const targetHi = zone === 'neg2k_0' ? -1 : 0;
+    const effMargin = hi <= targetHi - margin ? margin : 0;
     const safeLo = -2000;
-    const safeHi = -effMargin;
+    const safeHi = targetHi - effMargin;
     const safeW = Math.max(100, safeHi - safeLo);
 
-    // 1 seule vague si le lot tient dans [-2000 .. -margin] : on vise 0 directement
+    // 1 seule vague si le lot tient dans [-2000 .. targetHi - margin] : on vise targetHi (-1 pour neg2k_0, 0 pour 0_pos2k)
     if (L <= safeW) {
-      const delta = Math.max(0, 0 - hi);
+      const delta = Math.max(0, targetHi - hi);
       return {
         waves: [
           {
@@ -940,16 +909,16 @@ function solvePlusOneWaves(
             arrLo: lo + delta,
             arrHi: hi + delta,
             trackLo: hi,
-            trackTarget: 0,
+            trackTarget: targetHi,
           },
         ],
         safeLo: -2000,
-        safeHi: 0,
+        safeHi: targetHi,
         usedMargin: 0,
       };
     }
 
-    // Multi-vagues : les vagues intermédiaires s'arrêtent à -margin pour ne pas franchir 0 ; la dernière vague atteint 0
+    // Multi-vagues : les vagues intermédiaires s'arrêtent à targetHi - margin ; la dernière vague atteint targetHi
     const n = Math.ceil(L / safeW);
     const waves: RawPlusOneWave[] = [];
     let curHi = hi;
@@ -961,10 +930,10 @@ function solvePlusOneWaves(
         k === 1
           ? Math.max(0, safeHi - curHi)
           : isLast
-          ? 2000
+          ? targetHi - safeLo
           : safeW;
       cumPts += step;
-      const targetEdge = isLast ? 0 : safeHi;
+      const targetEdge = isLast ? targetHi : safeHi;
       waves.push({
         cumPts,
         initLo: cut,
@@ -979,12 +948,13 @@ function solvePlusOneWaves(
     return { waves, safeLo, safeHi, usedMargin: effMargin };
   }
 
-  // Traversée de 0 vers [0, +2000]
-  const waves = solveBalancedCrossingWaves(lo, hi, margin);
+  // Traversée de 0 vers [0, +2000] (ou [-2000, -1] en miroir pour neg2k_0 -> targetLo = 1)
+  const targetLo = zone === 'neg2k_0' ? 1 : 0;
+  const waves = solveBalancedCrossingWaves(lo, hi, margin, targetLo, 2000);
   const usedMargin = waves.length >= 2 ? margin : 0;
   return {
     waves,
-    safeLo: 0,
+    safeLo: targetLo,
     safeHi: 2000 - usedMargin,
     usedMargin,
   };
@@ -1006,12 +976,13 @@ export function computeSerenityPlan(
   const spread = serMax - serMin;
   const rawZone = gs.serZone as string | undefined;
   const zone: SerZonePreset =
-    rawZone === 'neg2k_0' || rawZone === '0_pos2k' || rawZone === 'exact'
+    rawZone === 'neg2k_0' || rawZone === '0_pos2k'
       ? rawZone
+      : serKey === 'serPos'
+      ? '0_pos2k'
       : 'neg2k_0';
-  const exactTarget = clamp(Math.round(gs.serTarget ?? 0), -5000, 5000);
-  const [rawTgtMin, rawTgtMax] = getSerZoneBounds(zone, exactTarget);
-  const recommendedKey = recommendSerenityGauge(serMin, serMax, zone, exactTarget);
+  const [rawTgtMin, rawTgtMax] = getSerZoneBounds(zone);
+  const recommendedKey = recommendSerenityGauge(serMin, serMax, zone);
 
   // Mirror into +1 coordinates
   const lo = dir === 1 ? serMin : -serMax;
@@ -1031,40 +1002,28 @@ export function computeSerenityPlan(
   let trimInZoneField: 'serMin' | 'serMax' | null = null;
   let trimInZoneValue: number | null = null;
 
-  if (zone === 'neg2k_0' || zone === '0_pos2k') {
-    if (serMin >= rawTgtMin && serMax <= rawTgtMax) {
-      alreadyInZone = true;
-    } else if (lo > tgtHi) {
-      wrongDir = true;
-    } else if (hi > tgtHi) {
-      straddleWrongSide = true;
-      straddleTrimField = dir === 1 ? 'serMax' : 'serMin';
-      straddleTrimValue = dir === 1 ? rawTgtMax : rawTgtMin;
-    } else if (lo < tgtLo && hi > tgtLo) {
-      // Certaines montures sont déjà dans la zone cible tandis que d'autres doivent encore y aller
-      hasInZoneMounts = true;
-      inZoneMood = zone === 'neg2k_0' ? 2 : 3;
-      if (dir === 1) {
-        inZoneFrom = rawTgtMin;
-        inZoneTo = serMax;
-        trimInZoneField = 'serMax';
-        trimInZoneValue = rawTgtMin;
-      } else {
-        inZoneFrom = serMin;
-        inZoneTo = rawTgtMax;
-        trimInZoneField = 'serMin';
-        trimInZoneValue = rawTgtMax;
-      }
-    }
-  } else {
-    // exact
-    const mid = Math.round((lo + hi) / 2);
-    if (lo === hi && lo === tgtLo) {
-      alreadyInZone = true;
-    } else if (lo > tgtLo || mid > tgtLo) {
-      wrongDir = true;
-    } else if (mid === tgtLo) {
-      alreadyInZone = true;
+  if (serMin >= rawTgtMin && serMax <= rawTgtMax) {
+    alreadyInZone = true;
+  } else if (lo > tgtHi) {
+    wrongDir = true;
+  } else if (hi > tgtHi) {
+    straddleWrongSide = true;
+    straddleTrimField = dir === 1 ? 'serMax' : 'serMin';
+    straddleTrimValue = dir === 1 ? rawTgtMax : rawTgtMin;
+  } else if (lo < tgtLo && hi > tgtLo) {
+    // Certaines montures sont déjà dans la zone cible tandis que d'autres doivent encore y aller
+    hasInZoneMounts = true;
+    inZoneMood = zone === 'neg2k_0' ? 2 : 3;
+    if (dir === 1) {
+      inZoneFrom = rawTgtMin;
+      inZoneTo = serMax;
+      trimInZoneField = 'serMax';
+      trimInZoneValue = rawTgtMin;
+    } else {
+      inZoneFrom = serMin;
+      inZoneTo = rawTgtMax;
+      trimInZoneField = 'serMin';
+      trimInZoneValue = rawTgtMax;
     }
   }
 
@@ -1077,7 +1036,7 @@ export function computeSerenityPlan(
   const canRunSolver = !wrongDir && !straddleWrongSide && !alreadyInZone && !hasInZoneMounts;
 
   if (canRunSolver) {
-    const res = solvePlusOneWaves(lo, hi, zone, dir, exactTarget, configuredMargin);
+    const res = solvePlusOneWaves(lo, hi, zone, dir, configuredMargin);
     rawWaves = res.waves;
     safeLo = res.safeLo;
     safeHi = res.safeHi;
@@ -1092,32 +1051,96 @@ export function computeSerenityPlan(
   const waves: SerenityWave[] = rawWaves.map((rw, idx) => {
     const initMin = (dir === 1 ? rw.initLo : -rw.initHi) || 0;
     const initMax = (dir === 1 ? rw.initHi : -rw.initLo) || 0;
-    const arrMin = (dir === 1 ? rw.arrLo : -rw.arrHi) || 0;
-    const arrMax = (dir === 1 ? rw.arrHi : -rw.arrLo) || 0;
+    const rawArrMin = (dir === 1 ? rw.arrLo : -rw.arrHi) || 0;
+    const rawArrMax = (dir === 1 ? rw.arrHi : -rw.arrLo) || 0;
     const trackStart = (dir === 1 ? rw.trackLo : -rw.trackLo) || 0;
-    const trackTarget = (dir === 1 ? rw.trackTarget : -rw.trackTarget) || 0;
+    const rawTrackTarget = (dir === 1 ? rw.trackTarget : -rw.trackTarget) || 0;
     const sim = simulatePoints(gs.fuel, rw.cumPts, gs.mode, rates10s);
-    const stepPts = Math.max(0, rw.cumPts - prevCumPts);
-    const stepSec = sim.ok ? Math.max(0, sim.totalSec - prevCumSec) : 0;
-    prevCumPts = rw.cumPts;
-    if (sim.ok) prevCumSec = sim.totalSec;
 
-    const mood: 1 | 2 | 3 | 4 | null =
-      zone === 'neg2k_0'
-        ? 2
-        : zone === '0_pos2k'
-        ? 3
-        : zone === 'exact' && arrMin === arrMax
-        ? arrMin < -2000
-          ? 1
-          : arrMin < 0
-          ? 2
-          : arrMin <= 2000
-          ? 3
-          : 4
-        : null;
+    let waveSim = sim;
+    let effectiveCumPts = rw.cumPts;
+    let effectiveCumSec = sim.totalSec;
+    let arrMin = rawArrMin;
+    let arrMax = rawArrMax;
+    let trackTarget = rawTrackTarget;
 
-    const moodLabel = zone === 'neg2k_0' ? ':(' : zone === '0_pos2k' ? ':)' : null;
+    // Verify discrete 10s-tick arrival on neg2k_0 so the final tick never overshoots -1 into :) Amour
+    // (or drops below -2000 in serNeg when the previous tick already placed the batch inside [-2000..-1]).
+    if (zone === 'neg2k_0' && sim.ok && sim.totalSec >= 10) {
+      const landedStep = simulateSteppedProgress(
+        gs.fuel,
+        gs.mode,
+        rates10s,
+        sim.totalSec
+      );
+      const landedMin = clamp(initMin + dir * landedStep.pts, -5000, 5000);
+      const landedMax = clamp(initMax + dir * landedStep.pts, -5000, 5000);
+
+      if (dir === 1 && landedMax > -1) {
+        const prevSec = sim.totalSec - 10;
+        const prevStep = simulateSteppedProgress(
+          gs.fuel,
+          gs.mode,
+          rates10s,
+          prevSec
+        );
+        const prevMin = clamp(initMin + prevStep.pts, -5000, 5000);
+        const prevMax = clamp(initMax + prevStep.pts, -5000, 5000);
+        if (prevMax <= -1) {
+          effectiveCumSec = prevSec;
+          effectiveCumPts = prevStep.pts;
+          arrMin = prevMin;
+          arrMax = prevMax;
+          trackTarget = clamp(trackStart + prevStep.pts, -5000, 5000);
+          const adjustedSim = simulatePoints(gs.fuel, prevStep.pts, gs.mode, rates10s);
+          waveSim = {
+            ...adjustedSim,
+            totalSec: prevSec,
+            fuelUsed:
+              gs.mode === 'maintained'
+                ? prevStep.pts
+                : Math.max(0, gs.fuel - prevStep.fuelLeft),
+            fuelLeft: prevStep.fuelLeft,
+          };
+        }
+      } else if (dir === -1 && landedMin < -2000) {
+        const prevSec = sim.totalSec - 10;
+        const prevStep = simulateSteppedProgress(
+          gs.fuel,
+          gs.mode,
+          rates10s,
+          prevSec
+        );
+        const prevMin = clamp(initMin - prevStep.pts, -5000, 5000);
+        const prevMax = clamp(initMax - prevStep.pts, -5000, 5000);
+        if (prevMin >= -2000 && prevMax <= -1) {
+          effectiveCumSec = prevSec;
+          effectiveCumPts = prevStep.pts;
+          arrMin = prevMin;
+          arrMax = prevMax;
+          trackTarget = clamp(trackStart - prevStep.pts, -5000, 5000);
+          const adjustedSim = simulatePoints(gs.fuel, prevStep.pts, gs.mode, rates10s);
+          waveSim = {
+            ...adjustedSim,
+            totalSec: prevSec,
+            fuelUsed:
+              gs.mode === 'maintained'
+                ? prevStep.pts
+                : Math.max(0, gs.fuel - prevStep.fuelLeft),
+            fuelLeft: prevStep.fuelLeft,
+          };
+        }
+      }
+    }
+
+    const stepPts = Math.max(0, effectiveCumPts - prevCumPts);
+    const stepSec = waveSim.ok ? Math.max(0, effectiveCumSec - prevCumSec) : 0;
+    prevCumPts = effectiveCumPts;
+    if (waveSim.ok) prevCumSec = effectiveCumSec;
+
+    const mood: 2 | 3 = zone === 'neg2k_0' ? 2 : 3;
+
+    const moodLabel = zone === 'neg2k_0' ? ':(' : ':)';
 
     let actionText: string;
     if (rawWaves.length === 1) {
@@ -1128,14 +1151,12 @@ export function computeSerenityPlan(
     } else if (idx === rawWaves.length - 1) {
       actionText = `Retirer tout le reste (${fmtSer(arrMin)} .. ${fmtSer(arrMax)})`;
     } else {
-      actionText = moodLabel
-        ? `Retirer celles en ${moodLabel} [${fmtSer(arrMin)} .. ${fmtSer(arrMax)}]`
-        : `Retirer celles dans [${fmtSer(arrMin)} .. ${fmtSer(arrMax)}]`;
+      actionText = `Retirer celles en ${moodLabel} [${fmtSer(arrMin)} .. ${fmtSer(arrMax)}]`;
     }
 
     return {
       index: idx + 1,
-      cumPts: rw.cumPts,
+      cumPts: effectiveCumPts,
       stepPts,
       initMin,
       initMax,
@@ -1144,13 +1165,13 @@ export function computeSerenityPlan(
       trackStart,
       trackTarget,
       mood,
-      cumSec: sim.totalSec,
+      cumSec: effectiveCumSec,
       stepSec,
-      ok: sim.ok,
-      fuelUsed: sim.fuelUsed,
-      fuelLeft: sim.fuelLeft,
-      shortage: sim.shortage,
-      segments: sim.segments,
+      ok: waveSim.ok,
+      fuelUsed: waveSim.fuelUsed,
+      fuelLeft: waveSim.fuelLeft,
+      shortage: waveSim.shortage,
+      segments: waveSim.segments,
       actionText,
     };
   });
@@ -1167,7 +1188,6 @@ export function computeSerenityPlan(
     serMax,
     spread,
     zone,
-    exactTarget,
     rawTgtMin,
     rawTgtMax,
     safeTgtMin,
@@ -1333,10 +1353,10 @@ export function formatTimerLiveStatus(timer: EnclosTimerItem, nowMs: number): st
 export function createDefaultGaugeState(key: GaugeKey): GaugeState {
   const base = { fuel: 140000, mode: 'natural' as DrainMode };
   if (key === 'serNeg') {
-    return { ...base, serCur: 2000, serMin: 1200, serMax: 2800, serZone: 'neg2k_0', serTarget: 0 };
+    return { ...base, serCur: 2000, serMin: 1200, serMax: 2800, serZone: 'neg2k_0' };
   }
   if (key === 'serPos') {
-    return { ...base, serCur: -2000, serMin: -2800, serMax: -1200, serZone: '0_pos2k', serTarget: 0 };
+    return { ...base, serCur: -2000, serMin: -2800, serMax: -1200, serZone: '0_pos2k' };
   }
   if (key === 'xp') return { ...base, xpLevel: 1, xpPct: 0, xpTarget: 50 };
   return { ...base, statCur: 0 };
@@ -1465,7 +1485,6 @@ export function mergeEnclosState(
           }
           if (g.type === 'ser') {
             if (typeof sg.serCur === 'number') dst.serCur = clamp(Math.round(sg.serCur), -5000, 5000);
-            if (typeof sg.serTarget === 'number') dst.serTarget = clamp(Math.round(sg.serTarget), -5000, 5000);
             if (typeof sg.serMin === 'number' && typeof sg.serMax === 'number') {
               const a = clamp(Math.round(sg.serMin), -5000, 5000);
               const b = clamp(Math.round(sg.serMax), -5000, 5000);
@@ -1476,16 +1495,11 @@ export function mergeEnclosState(
               dst.serMin = c;
               dst.serMax = c;
             }
-            if (
-              sg.serZone === 'neg2k_0' ||
-              sg.serZone === '0_pos2k' ||
-              sg.serZone === 'exact'
-            ) {
+            // Defensive migration: fold legacy 'exact' / 'neg2k_pos2k' / unknown zones onto valid Dofus 3.7 zones
+            if (sg.serZone === 'neg2k_0' || sg.serZone === '0_pos2k') {
               dst.serZone = sg.serZone;
-            } else if (sg.serZone === 'neg2k_pos2k') {
-              dst.serZone = 'neg2k_0';
-            } else if (typeof sg.serCur === 'number' && typeof sg.serMin !== 'number') {
-              dst.serZone = 'exact';
+            } else {
+              dst.serZone = g.key === 'serPos' ? '0_pos2k' : 'neg2k_0';
             }
           }
           if (g.type === 'xp') {
