@@ -14,8 +14,9 @@ export interface NodeDemandInfo {
   nodeId: string;
   isGoalBirth: boolean;
   downstreamGrossNeed: number; // How many of this mount are needed as parents for higher gens
-  hasActiveChildInAnyRecipe: boolean; // True if G<10 and any direct G+1 child (any recipe) still has netBirthsToProduce > 0
+  hasActiveChildInAnyRecipe: boolean; // True if G<10 and any direct child (any recipe, any higher gen) still has netBirthsToProduce > 0
   isUsefulDownstream: boolean; // downstreamGrossNeed > 0 || hasActiveChildInAnyRecipe
+  isUsefulForAnyMissingAchievement: boolean; // True if useful when ignoring temporary focus filters (targetGeneration / targetNodeId)
   netBirthsToProduce: number;  // How many new births of this mount we still need
   chosenRecipe: [string, string] | null;
   rankedRecipes: [string, string][];
@@ -57,9 +58,10 @@ export function computeStockScarcityAdjustment(owned: number): number {
 }
 
 /**
- * Returns direct G+1 children of `parentId` that currently need to be bred
- * (`netBirthsToProduce > 0`), preferring children whose chosen recipe uses `parentId`
- * and prioritizing missing birth achievements, then highest `netBirthsToProduce`.
+ * Returns direct children of `parentId` (across all recipes and generation jumps)
+ * that currently need to be bred (`netBirthsToProduce > 0`), preferring children
+ * whose chosen recipe uses `parentId` and prioritizing missing birth achievements,
+ * then highest `netBirthsToProduce`.
  */
 export function getDirectDependentChildren(
   species: SpeciesId,
@@ -72,9 +74,7 @@ export function getDirectDependentChildren(
   if (!parentNode) return [];
 
   const direct = (meta.childrenByParentId[parentId] ?? []).filter(
-    (c) =>
-      c.generation === parentNode.generation + 1 &&
-      (demand.byNode[c.id]?.netBirthsToProduce ?? 0) > 0
+    (c) => (demand.byNode[c.id]?.netBirthsToProduce ?? 0) > 0
   );
   if (direct.length === 0) return [];
 
@@ -97,15 +97,23 @@ export function getDirectDependentChildren(
   });
 }
 
-export function analyzeSpeciesDemand(
+function analyzeSpeciesDemandInternal(
   species: SpeciesId,
   stock: SpeciesStock,
   achievements: SpeciesAchievements,
   settings: SpeciesSettings,
-  policy: MakinaPolicy
+  policy: MakinaPolicy,
+  skipUnfilteredPass: boolean
 ): DemandAnalysis {
   const meta = SPECIES_REGISTRY[species];
   const maxGen = settings.targetGeneration ?? 10;
+  const hasFocusFilter = maxGen < 10 || settings.targetNodeId !== null;
+  const baseRate = computeTargetGenRate(
+    settings.parentLevel,
+    settings.parentLevel,
+    false,
+    policy.almanaxBonusActive
+  );
 
   // 1. Determine active missing achievement goals
   const goalSet = new Set<string>();
@@ -131,6 +139,7 @@ export function analyzeSpeciesDemand(
   }
 
   const downstreamGrossNeed: Record<string, number> = {};
+  const monoSexDeadlockMinProduce: Record<string, number> = {};
   const unlockedTargetsMap: Record<string, Set<string>> = {};
   const netBirthsToProduce: Record<string, number> = {};
   const chosenRecipeMap: Record<string, [string, string] | null> = {};
@@ -139,6 +148,7 @@ export function analyzeSpeciesDemand(
 
   for (const node of meta.nodes) {
     downstreamGrossNeed[node.id] = 0;
+    monoSexDeadlockMinProduce[node.id] = 0;
     unlockedTargetsMap[node.id] = new Set<string>();
     netBirthsToProduce[node.id] = 0;
     chosenRecipeMap[node.id] = null;
@@ -154,14 +164,15 @@ export function analyzeSpeciesDemand(
       const sc = getStockForNode(stock, node.id);
       const owned = getEffectiveOwned(sc);
       const grossDown = downstreamGrossNeed[node.id];
+      const deadlockFloor = monoSexDeadlockMinProduce[node.id] ?? 0;
 
       // If birth achievement is missing, we MUST birth at least 1 regardless of bought stock;
       // once born, that newborn also helps satisfy downstreamGrossNeed!
       let toProduce = 0;
       if (isGoal) {
-        toProduce = Math.max(1, grossDown - owned);
+        toProduce = Math.max(1, grossDown - owned, deadlockFloor);
       } else {
-        toProduce = Math.max(0, grossDown - owned);
+        toProduce = Math.max(0, grossDown - owned, deadlockFloor);
       }
       netBirthsToProduce[node.id] = toProduce;
 
@@ -174,28 +185,34 @@ export function analyzeSpeciesDemand(
           const ownA = getEffectiveOwned(scA);
           const ownB = getEffectiveOwned(scB);
 
-          // Unified active (fecond + fertile) opposite-sex pair bonus so promoting fertile -> fecond never flips a recipe
+          // Unified active (fecond + fertile) + clonable sterile opposite-sex metrics
+          // so promoting fertile -> fecond or rotating fecond -> sterile never flips a recipe
           const actAM = scA.fecond.M + scA.fertile.M;
           const actAF = scA.fecond.F + scA.fertile.F;
           const actBM = scB.fecond.M + scB.fertile.M;
           const actBF = scB.fecond.F + scB.fertile.F;
           const activePairs =
             Math.min(actAM, actBF) + Math.min(actBM, actAF);
-          const getOwnedSideBonus = (activeCount: number, effectiveOwned: number): number => {
-            if (activeCount > 0) return 24;
-            if (effectiveOwned > 0) return 16;
-            return 0;
-          };
+          const effAM = actAM + Math.floor(scA.sterile.M / 2);
+          const effAF = actAF + Math.floor(scA.sterile.F / 2);
+          const effBM = actBM + Math.floor(scB.sterile.M / 2);
+          const effBF = actBF + Math.floor(scB.sterile.F / 2);
+          const effectiveCrossPairs =
+            Math.min(effAM, effBF) + Math.min(effBM, effAF);
+          const getOwnedSideBonus = (effectiveOwned: number): number =>
+            effectiveOwned > 0 ? 24 : 0;
           const ownedSideBonus =
-            getOwnedSideBonus(actAM + actAF, ownA) +
-            getOwnedSideBonus(actBM + actBF, ownB);
+            getOwnedSideBonus(ownA) + getOwnedSideBonus(ownB);
           const missingParentBirthBonus =
-            (goalSet.has(pA) ? 8 : 0) + (goalSet.has(pB) ? 8 : 0);
+            ownA === 0 && ownB === 0
+              ? (goalSet.has(pA) ? 8 : 0) + (goalSet.has(pB) ? 8 : 0)
+              : 0;
           const pivotBonus = (pivotCentrality[pA] ?? 0) + (pivotCentrality[pB] ?? 0);
 
           const score =
-            activePairs * 30 +
-            Math.min(ownA, ownB) * 14 +
+            activePairs * 12 +
+            effectiveCrossPairs * 6 +
+            Math.min(ownA, ownB) * 24 +
             ownedSideBonus +
             (ownA + ownB) * 3 +
             missingParentBirthBonus +
@@ -209,7 +226,10 @@ export function analyzeSpeciesDemand(
         chosenRecipeMap[node.id] = scored[0].recipe;
 
         if (toProduce > 0) {
-          const useOpti = gen >= policy.optimakinaMinGen;
+          const useOpti =
+            policy.optimakinaMinGen <= 10 &&
+            gen >= policy.optimakinaMinGen &&
+            baseRate < policy.optimakinaMaxBaseRate;
           const rate =
             computeTargetGenRate(
               settings.parentLevel,
@@ -228,6 +248,38 @@ export function analyzeSpeciesDemand(
           const [bestA, bestB] = scored[0].recipe;
           downstreamGrossNeed[bestA] += parentDemandPerSide;
           downstreamGrossNeed[bestB] += parentDemandPerSide;
+
+          // Detect strict mono-sex deadlock between two G2+ parents that both have stock
+          const nodeA = meta.byId[bestA];
+          const nodeB = meta.byId[bestB];
+          if (nodeA && nodeB && nodeA.generation >= 2 && nodeB.generation >= 2) {
+            const scA = getStockForNode(stock, bestA);
+            const scB = getStockForNode(stock, bestB);
+            const ownA = getEffectiveOwned(scA);
+            const ownB = getEffectiveOwned(scB);
+            if (ownA > 0 && ownB > 0) {
+              const effMA = scA.fecond.M + scA.fertile.M + Math.floor(scA.sterile.M / 2);
+              const effFA = scA.fecond.F + scA.fertile.F + Math.floor(scA.sterile.F / 2);
+              const effMB = scB.fecond.M + scB.fertile.M + Math.floor(scB.sterile.M / 2);
+              const effFB = scB.fecond.F + scB.fertile.F + Math.floor(scB.sterile.F / 2);
+              const possibleCrossPairs =
+                Math.min(effMA, effFB) + Math.min(effFA, effMB);
+              const floor = Math.max(
+                0,
+                Math.min(parentDemandPerSide, 2) - possibleCrossPairs
+              );
+              if (floor > 0) {
+                monoSexDeadlockMinProduce[bestA] = Math.max(
+                  monoSexDeadlockMinProduce[bestA] ?? 0,
+                  floor
+                );
+                monoSexDeadlockMinProduce[bestB] = Math.max(
+                  monoSexDeadlockMinProduce[bestB] ?? 0,
+                  floor
+                );
+              }
+            }
+          }
 
           // Propagate unlocked targets for clear UI explanations
           const myTargets = new Set<string>(unlockedTargetsMap[node.id]);
@@ -270,6 +322,18 @@ export function analyzeSpeciesDemand(
     }
   }
 
+  const unfilteredDemand =
+    !skipUnfilteredPass && hasFocusFilter
+      ? analyzeSpeciesDemandInternal(
+          species,
+          stock,
+          achievements,
+          { ...settings, targetGeneration: 10, targetNodeId: null },
+          policy,
+          true
+        )
+      : null;
+
   // Compute sex-specific utility for every node (G1..G10)
   const byNode: Record<string, NodeDemandInfo> = {};
 
@@ -278,11 +342,12 @@ export function analyzeSpeciesDemand(
     const hasActiveChildInAnyRecipe =
       node.generation < 10 &&
       (meta.childrenByParentId[node.id] ?? []).some(
-        (c) =>
-          c.generation === node.generation + 1 &&
-          (netBirthsToProduce[c.id] ?? 0) > 0
+        (c) => (netBirthsToProduce[c.id] ?? 0) > 0
       );
     const isUsefulDownstream = grossDown > 0 || hasActiveChildInAnyRecipe;
+    const isUsefulForAnyMissingAchievement = unfilteredDemand
+      ? unfilteredDemand.byNode[node.id]?.isUsefulDownstream ?? isUsefulDownstream
+      : isUsefulDownstream;
     let idealM = 0;
     let idealF = 0;
 
@@ -399,6 +464,7 @@ export function analyzeSpeciesDemand(
       downstreamGrossNeed: grossDown,
       hasActiveChildInAnyRecipe,
       isUsefulDownstream,
+      isUsefulForAnyMissingAchievement,
       netBirthsToProduce: netBirthsToProduce[node.id] ?? 0,
       chosenRecipe: chosenRecipeMap[node.id] ?? null,
       rankedRecipes: rankedRecipesMap[node.id] ?? [],
@@ -412,4 +478,21 @@ export function analyzeSpeciesDemand(
     activeGoalIds: Array.from(goalSet),
     activePairPriorities,
   };
+}
+
+export function analyzeSpeciesDemand(
+  species: SpeciesId,
+  stock: SpeciesStock,
+  achievements: SpeciesAchievements,
+  settings: SpeciesSettings,
+  policy: MakinaPolicy
+): DemandAnalysis {
+  return analyzeSpeciesDemandInternal(
+    species,
+    stock,
+    achievements,
+    settings,
+    policy,
+    false
+  );
 }

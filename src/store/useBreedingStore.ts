@@ -67,11 +67,36 @@ export type StableSubTab = FertilityStatus | 'captures';
 export type OnboardingStatus = 'pending' | 'in_progress' | 'completed' | 'dismissed';
 export type OnboardingMode = 'none' | 'tool_tour' | 'beginner_guide';
 
+export type GuideChapterNumber = 1 | 2 | 3;
+
+export interface GuideProgress {
+  active: boolean;
+  lastChapter: GuideChapterNumber;
+  visitedChapters: number[];
+}
+
+export const GUIDE_CHAPTER_META: Record<
+  GuideChapterNumber,
+  { tab: 'debuter' | 'enclos' | 'reproduction'; step: string; name: string }
+> = {
+  1: { tab: 'debuter', step: '01', name: 'Débuter & Capture' },
+  2: { tab: 'enclos', step: '02', name: 'Enclos & Sérénité' },
+  3: { tab: 'reproduction', step: '03', name: 'Reproduction & Clonage' },
+};
+
+export interface GuideReturnTarget {
+  workspace: 'elevage' | 'enclos';
+  tab: ActiveTab;
+  stableSubTab?: StableSubTab;
+  stepNumber: number;
+}
+
 export interface OnboardingState {
   status: OnboardingStatus;
   mode: OnboardingMode;
   beginnerStep: number;
   beginnerCollapsed?: boolean;
+  guideProgress?: GuideProgress;
 }
 
 export interface ToastMessage {
@@ -131,6 +156,7 @@ export interface CelebrationEvent {
   subtitle?: string;
   accentColors: string[];
   anchor?: CelebrationAnchor;
+  hideBanner?: boolean;
 }
 
 export function detectAchievementCelebration(
@@ -390,37 +416,84 @@ export function getEffectiveMakinaPolicy(
   };
 }
 
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function toNonNegInt(val: unknown): number {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function toClampedInt(
+  val: unknown,
+  min: number,
+  max: number,
+  fallback: number
+): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+function sanitizeSpeciesMakinaPolicy(
+  raw: unknown,
+  fallback: SpeciesMakinaPolicy
+): SpeciesMakinaPolicy {
+  if (!isPlainObject(raw)) return { ...fallback };
+  return {
+    optimakinaMinGen: toClampedInt(
+      raw.optimakinaMinGen,
+      2,
+      11,
+      fallback.optimakinaMinGen
+    ),
+    enableOddG5Optimakina:
+      typeof raw.enableOddG5Optimakina === 'boolean'
+        ? raw.enableOddG5Optimakina
+        : fallback.enableOddG5Optimakina,
+    optimakinaMaxBaseRate: toClampedInt(
+      raw.optimakinaMaxBaseRate,
+      0,
+      100,
+      fallback.optimakinaMaxBaseRate
+    ),
+    enableAnimakinaOnBlock:
+      typeof raw.enableAnimakinaOnBlock === 'boolean'
+        ? raw.enableAnimakinaOnBlock
+        : fallback.enableAnimakinaOnBlock,
+  };
+}
+
 export function migrateMakinaPolicyFields(
   parsed: Partial<PersistedState> & LegacyPersistedFields
 ): {
   makinaPolicyBySpecies: Record<SpeciesId, SpeciesMakinaPolicy>;
   almanaxBonusActive: boolean;
 } {
-  const legacy = parsed.makinaPolicy;
-  const legacySpeciesBase: SpeciesMakinaPolicy = {
-    optimakinaMinGen:
-      typeof legacy?.optimakinaMinGen === 'number'
-        ? legacy.optimakinaMinGen
-        : DEFAULT_SPECIES_MAKINA_POLICY.optimakinaMinGen,
-    enableOddG5Optimakina:
-      typeof legacy?.enableOddG5Optimakina === 'boolean'
-        ? legacy.enableOddG5Optimakina
-        : DEFAULT_SPECIES_MAKINA_POLICY.enableOddG5Optimakina,
-    optimakinaMaxBaseRate:
-      typeof legacy?.optimakinaMaxBaseRate === 'number'
-        ? legacy.optimakinaMaxBaseRate
-        : DEFAULT_SPECIES_MAKINA_POLICY.optimakinaMaxBaseRate,
-    enableAnimakinaOnBlock:
-      typeof legacy?.enableAnimakinaOnBlock === 'boolean'
-        ? legacy.enableAnimakinaOnBlock
-        : DEFAULT_SPECIES_MAKINA_POLICY.enableAnimakinaOnBlock,
-  };
+  const legacy = isPlainObject(parsed.makinaPolicy)
+    ? (parsed.makinaPolicy as Partial<MakinaPolicy>)
+    : undefined;
+  const legacySpeciesBase = sanitizeSpeciesMakinaPolicy(
+    legacy,
+    DEFAULT_SPECIES_MAKINA_POLICY
+  );
 
-  const incomingBySpecies = parsed.makinaPolicyBySpecies;
+  const incomingBySpecies = isPlainObject(parsed.makinaPolicyBySpecies)
+    ? parsed.makinaPolicyBySpecies
+    : undefined;
   const makinaPolicyBySpecies: Record<SpeciesId, SpeciesMakinaPolicy> = {
-    dragodinde: { ...legacySpeciesBase, ...(incomingBySpecies?.dragodinde ?? {}) },
-    muldo: { ...legacySpeciesBase, ...(incomingBySpecies?.muldo ?? {}) },
-    volkorne: { ...legacySpeciesBase, ...(incomingBySpecies?.volkorne ?? {}) },
+    dragodinde: sanitizeSpeciesMakinaPolicy(
+      incomingBySpecies?.dragodinde,
+      legacySpeciesBase
+    ),
+    muldo: sanitizeSpeciesMakinaPolicy(
+      incomingBySpecies?.muldo,
+      legacySpeciesBase
+    ),
+    volkorne: sanitizeSpeciesMakinaPolicy(
+      incomingBySpecies?.volkorne,
+      legacySpeciesBase
+    ),
   };
 
   const almanaxBonusActive =
@@ -468,13 +541,19 @@ export function applyManualStockEdit(
   status: FertilityStatus,
   sex: Sex,
   valueOrDelta: { mode: 'set'; value: number } | { mode: 'delta'; delta: number }
-): void {
+): boolean {
   const sc = ensureNodeInStock(draft.stocks[species], nodeId);
-  if (valueOrDelta.mode === 'set') {
-    sc[status][sex] = Math.max(0, Math.round(valueOrDelta.value));
-  } else {
-    sc[status][sex] = Math.max(0, sc[status][sex] + valueOrDelta.delta);
+  const prevVal = sc[status][sex];
+  const nextVal =
+    valueOrDelta.mode === 'set'
+      ? Math.max(0, Math.round(Number.isFinite(valueOrDelta.value) ? valueOrDelta.value : prevVal))
+      : Math.max(0, prevVal + (Number.isFinite(valueOrDelta.delta) ? Math.round(valueOrDelta.delta) : 0));
+
+  if (nextVal === prevVal) {
+    return false;
   }
+
+  sc[status][sex] = nextVal;
   setSexEstimatedFlag(sc, status, false);
   if (status === 'fecond') {
     draft.sessionLines[species] = null;
@@ -482,6 +561,7 @@ export function applyManualStockEdit(
   if (draft.captureSessions) {
     draft.captureSessions[species] = null;
   }
+  return true;
 }
 
 export function applyUnifiedImportToDraft(
@@ -735,6 +815,9 @@ export function applyMatingAttemptToDraft(
 
   // 2. Update line counters & offspring
   line.completedCount += 1;
+  if (line.completedCount > line.plannedCount) {
+    line.plannedCount = line.completedCount;
+  }
   draft.stats[species].totalMatings += 1;
   let newlyUnlockedFallback = false;
 
@@ -791,19 +874,25 @@ export function applyMatingAttemptToDraft(
     }
   }
 
-  // 3. Anchored auto-reoptimization when enabled and line finished or unlocked achievement & closed
+  // 3. Anchored auto-reoptimization when enabled and line finished, unlocked achievement,
+  //    or a target birth resolved a parent need / stale Animakina recommendation.
   if (draft.autoReoptimizeMating) {
     const justFinishedByCount = line.completedCount >= line.plannedCount;
     const ranOutOfParents = mCounts.fecond.M < 1 || fCounts.fecond.F < 1;
     const nowAchieved = !!draft.achievements[species].births[line.targetId];
     const canCheckEarlyClose =
       (line.isMissingAchievement || wasMissingBeforeAction) && nowAchieved;
+    const hadAnimakina =
+      line.makina.type === 'animakina_M' || line.makina.type === 'animakina_F';
+    const checkParentTargetResolved =
+      outcome !== 'fail' && (hadAnimakina || !line.isMissingAchievement);
 
     if (
       justFinishedByCount ||
       ranOutOfParents ||
       canCheckEarlyClose ||
-      newlyUnlockedFallback
+      newlyUnlockedFallback ||
+      checkParentTargetResolved
     ) {
       const reopt = computeReoptimizedRemainingLines(
         species,
@@ -818,11 +907,16 @@ export function applyMatingAttemptToDraft(
         }
       );
 
+      const actedMakinaChanged =
+        hadAnimakina &&
+        reopt.lines.find((l) => l.id === lineId)?.makina.type !== line.makina.type;
+
       if (
         justFinishedByCount ||
         ranOutOfParents ||
         reopt.closedActedLine ||
-        newlyUnlockedFallback
+        newlyUnlockedFallback ||
+        actedMakinaChanged
       ) {
         draft.sessionLines[species] = reopt.lines;
         return {
@@ -861,15 +955,98 @@ const VALID_ONBOARDING_MODES: OnboardingMode[] = [
   'beginner_guide',
 ];
 
+export function normalizeGuideProgress(
+  raw: Partial<GuideProgress> | undefined
+): GuideProgress | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const lastChapter: GuideChapterNumber =
+    raw.lastChapter === 2 || raw.lastChapter === 3 ? raw.lastChapter : 1;
+  const visitedSet = new Set<number>();
+  if (Array.isArray(raw.visitedChapters)) {
+    for (const ch of raw.visitedChapters) {
+      if (ch === 1 || ch === 2 || ch === 3) {
+        visitedSet.add(ch);
+      }
+    }
+  }
+  const visitedChapters = Array.from(visitedSet).sort((a, b) => a - b);
+  return {
+    active: raw.active === true,
+    lastChapter,
+    visitedChapters,
+  };
+}
+
+export function withGuideProgressDeactivated(
+  onboarding: OnboardingState
+): OnboardingState {
+  if (!onboarding.guideProgress?.active) return onboarding;
+  return {
+    ...onboarding,
+    guideProgress: {
+      ...onboarding.guideProgress,
+      active: false,
+    },
+  };
+}
+
+export function withGuideChapterVisited(
+  onboarding: OnboardingState,
+  chapter: GuideChapterNumber
+): OnboardingState {
+  const prev = onboarding.guideProgress;
+  const visitedSet = new Set<number>(prev?.visitedChapters ?? []);
+  visitedSet.add(chapter);
+  const visitedChapters = Array.from(visitedSet).sort((a, b) => a - b);
+  if (
+    prev &&
+    prev.lastChapter === chapter &&
+    prev.visitedChapters.length === visitedChapters.length &&
+    prev.visitedChapters.every((v, i) => v === visitedChapters[i])
+  ) {
+    return onboarding;
+  }
+  return {
+    ...onboarding,
+    guideProgress: {
+      active: prev?.active === true,
+      lastChapter: chapter,
+      visitedChapters,
+    },
+  };
+}
+
+export function hasAnyRealStock(
+  state: Pick<PersistedState, 'stocks'>
+): boolean {
+  return SPECIES_IDS.some((id) =>
+    Object.values(state.stocks?.[id] ?? {}).some(
+      (sc) =>
+        (sc.fecond?.M ?? 0) +
+          (sc.fecond?.F ?? 0) +
+          (sc.fertile?.M ?? 0) +
+          (sc.fertile?.F ?? 0) +
+          (sc.sterile?.M ?? 0) +
+          (sc.sterile?.F ?? 0) >
+        0
+    )
+  );
+}
+
 export function createDefaultOnboarding(
   status: OnboardingStatus = 'pending',
   mode: OnboardingMode = 'none',
   beginnerStep = 0,
-  beginnerCollapsed = false
+  beginnerCollapsed = false,
+  guideProgress?: GuideProgress
 ): OnboardingState {
-  return beginnerCollapsed
+  const base: OnboardingState = beginnerCollapsed
     ? { status, mode, beginnerStep, beginnerCollapsed: true }
     : { status, mode, beginnerStep };
+  if (guideProgress) {
+    base.guideProgress = guideProgress;
+  }
+  return base;
 }
 
 export function hasAnyProgressInState(
@@ -912,7 +1089,14 @@ function normalizeOnboarding(
       ? Math.min(4, Math.floor(raw.beginnerStep))
       : 0;
   const beginnerCollapsed = raw?.beginnerCollapsed === true;
-  return createDefaultOnboarding(status, mode, beginnerStep, beginnerCollapsed);
+  const guideProgress = normalizeGuideProgress(raw?.guideProgress);
+  return createDefaultOnboarding(
+    status,
+    mode,
+    beginnerStep,
+    beginnerCollapsed,
+    guideProgress
+  );
 }
 
 function createInitialState(): PersistedState {
@@ -978,58 +1162,367 @@ function createInitialState(): PersistedState {
   };
 }
 
+function sanitizeStockCounts(raw: unknown): StockCounts | null {
+  if (!isPlainObject(raw)) return null;
+  const sanitizeSexPair = (bucket: unknown) => {
+    if (!isPlainObject(bucket)) return { M: 0, F: 0 };
+    return { M: toNonNegInt(bucket.M), F: toNonNegInt(bucket.F) };
+  };
+  const result: StockCounts = {
+    fecond: sanitizeSexPair(raw.fecond),
+    fertile: sanitizeSexPair(raw.fertile),
+    sterile: sanitizeSexPair(raw.sterile),
+  };
+  if (isPlainObject(raw.sexEstimated)) {
+    const est: Partial<Record<FertilityStatus, boolean>> = {};
+    for (const st of ['fecond', 'fertile', 'sterile'] as FertilityStatus[]) {
+      if (typeof raw.sexEstimated[st] === 'boolean') {
+        est[st] = raw.sexEstimated[st] as boolean;
+      }
+    }
+    if (Object.keys(est).length > 0) {
+      result.sexEstimated = est;
+    }
+  }
+  return result;
+}
+
+function sanitizeSpeciesStock(species: SpeciesId, raw: unknown): SpeciesStock {
+  if (!isPlainObject(raw)) return {};
+  const byId = SPECIES_REGISTRY[species].byId;
+  const clean: SpeciesStock = {};
+  for (const [nodeId, rawCounts] of Object.entries(raw)) {
+    if (!byId[nodeId]) continue;
+    const sanitized = sanitizeStockCounts(rawCounts);
+    if (sanitized) {
+      clean[nodeId] = sanitized;
+    }
+  }
+  return clean;
+}
+
+function sanitizeBooleanMap(raw: unknown): Record<string, boolean> {
+  if (!isPlainObject(raw)) return {};
+  const clean: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === 'boolean') {
+      clean[key] = value;
+    }
+  }
+  return clean;
+}
+
+function sanitizeSpeciesAchievements(raw: unknown): SpeciesAchievements {
+  if (!isPlainObject(raw)) return { captures: {}, births: {} };
+  return {
+    captures: sanitizeBooleanMap(raw.captures),
+    births: sanitizeBooleanMap(raw.births),
+  };
+}
+
+function sanitizeSpeciesSettings(
+  raw: unknown,
+  fallback: SpeciesSettings
+): SpeciesSettings {
+  if (!isPlainObject(raw)) return { ...fallback };
+  const targetGeneration =
+    raw.targetGeneration === null
+      ? null
+      : typeof raw.targetGeneration === 'number' && Number.isFinite(raw.targetGeneration)
+      ? Math.max(2, Math.min(10, Math.round(raw.targetGeneration)))
+      : fallback.targetGeneration;
+  return {
+    parentLevel: toClampedInt(raw.parentLevel, 1, 200, fallback.parentLevel),
+    enclosureCount: toClampedInt(raw.enclosureCount, 1, 6, fallback.enclosureCount),
+    targetNodeId:
+      typeof raw.targetNodeId === 'string' && raw.targetNodeId.trim()
+        ? raw.targetNodeId
+        : null,
+    targetGeneration,
+    salvageOddSterile5050:
+      typeof raw.salvageOddSterile5050 === 'boolean'
+        ? raw.salvageOddSterile5050
+        : fallback.salvageOddSterile5050,
+  };
+}
+
+function sanitizeSpeciesStats(
+  raw: unknown,
+  fallback: PersistedState['stats'][SpeciesId]
+): PersistedState['stats'][SpeciesId] {
+  if (!isPlainObject(raw)) return { ...fallback };
+  return {
+    totalMatings: toNonNegInt(raw.totalMatings),
+    totalClones: toNonNegInt(raw.totalClones),
+    totalExtractedMounts: toNonNegInt(raw.totalExtractedMounts),
+    totalExtractedResources: toNonNegInt(raw.totalExtractedResources),
+    totalEstimatedGenetons: toNonNegInt(raw.totalEstimatedGenetons),
+  };
+}
+
+const VALID_MAKINA_TYPES = [
+  'none',
+  'optimakina',
+  'animakina_M',
+  'animakina_F',
+] as const;
+
+const VALID_CAPTURE_URGENCIES = ['immediate', 'pipeline', 'longterm'] as const;
+
+function sanitizeSessionLines(
+  species: SpeciesId,
+  raw: unknown
+): MatingLine[] | null {
+  if (!Array.isArray(raw)) return null;
+  const byId = SPECIES_REGISTRY[species].byId;
+  const clean: MatingLine[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) return null;
+    const maleId = typeof item.maleId === 'string' ? item.maleId : '';
+    const femaleId = typeof item.femaleId === 'string' ? item.femaleId : '';
+    const targetId = typeof item.targetId === 'string' ? item.targetId : '';
+    if (!byId[maleId] || !byId[femaleId] || !byId[targetId]) {
+      return null;
+    }
+    if (
+      typeof item.id !== 'string' ||
+      !isPlainObject(item.makina) ||
+      typeof item.makina.type !== 'string' ||
+      !(VALID_MAKINA_TYPES as readonly string[]).includes(item.makina.type) ||
+      typeof item.makina.effectiveRate !== 'number' ||
+      !Number.isFinite(item.makina.effectiveRate) ||
+      !Number.isFinite(Number(item.plannedCount)) ||
+      !Number.isFinite(Number(item.completedCount))
+    ) {
+      return null;
+    }
+    clean.push({
+      ...(item as unknown as MatingLine),
+      plannedCount: Math.min(999, toNonNegInt(item.plannedCount)),
+      completedCount: Math.min(999, toNonNegInt(item.completedCount)),
+      targetSuccessesM: Math.min(999, toNonNegInt(item.targetSuccessesM)),
+      targetSuccessesF: Math.min(999, toNonNegInt(item.targetSuccessesF)),
+      failuresCount: Math.min(999, toNonNegInt(item.failuresCount)),
+      targetGeneration: byId[targetId].generation,
+      unlockedTargets: Array.isArray(item.unlockedTargets)
+        ? item.unlockedTargets.filter((t): t is string => typeof t === 'string')
+        : [],
+    });
+  }
+  return clean;
+}
+
+export function sanitizeCaptureSession(
+  species: SpeciesId,
+  raw: unknown
+): CaptureSession | null {
+  if (!isPlainObject(raw) || !Array.isArray(raw.order) || !isPlainObject(raw.targets)) {
+    return null;
+  }
+  const byId = SPECIES_REGISTRY[species].byId;
+  const cleanTargets: CaptureSession['targets'] = {};
+  for (const [key, rawTarget] of Object.entries(raw.targets)) {
+    if (!isPlainObject(rawTarget)) continue;
+    const nodeId = typeof rawTarget.nodeId === 'string' ? rawTarget.nodeId : '';
+    const sex = rawTarget.sex === 'M' || rawTarget.sex === 'F' ? rawTarget.sex : null;
+    if (!byId[nodeId] || !sex) continue;
+    const urgency =
+      typeof rawTarget.urgency === 'string' &&
+      (VALID_CAPTURE_URGENCIES as readonly string[]).includes(rawTarget.urgency)
+        ? (rawTarget.urgency as CaptureSession['targets'][string]['urgency'])
+        : 'immediate';
+    cleanTargets[key] = {
+      nodeId,
+      sex,
+      target: Math.min(9999, toNonNegInt(rawTarget.target)),
+      done: Math.min(9999, toNonNegInt(rawTarget.done)),
+      urgency,
+      reason: typeof rawTarget.reason === 'string' ? rawTarget.reason : '',
+      impactLabel:
+        typeof rawTarget.impactLabel === 'string' ? rawTarget.impactLabel : '',
+      recommendedCount: Math.min(9999, toNonNegInt(rawTarget.recommendedCount)),
+      proportionPercent:
+        typeof rawTarget.proportionPercent === 'number' &&
+        Number.isFinite(rawTarget.proportionPercent)
+          ? Math.max(0, Math.min(100, rawTarget.proportionPercent))
+          : 0,
+    };
+  }
+
+  const seen = new Set<string>();
+  const cleanOrder: string[] = [];
+  for (const entry of raw.order) {
+    if (typeof entry !== 'string' || seen.has(entry) || !cleanTargets[entry]) {
+      continue;
+    }
+    seen.add(entry);
+    cleanOrder.push(entry);
+  }
+
+  if (cleanOrder.length === 0) {
+    return null;
+  }
+  return { targets: cleanTargets, order: cleanOrder };
+}
+
 export function hydratePersistedState(
   parsed: Partial<PersistedState> & LegacyPersistedFields
 ): PersistedState {
   const base = createInitialState();
+  const safeParsed = isPlainObject(parsed)
+    ? (parsed as Partial<PersistedState> & LegacyPersistedFields)
+    : {};
   const { makinaPolicyBySpecies, almanaxBonusActive } =
-    migrateMakinaPolicyFields(parsed);
+    migrateMakinaPolicyFields(safeParsed);
+  const activeSpecies: SpeciesId =
+    typeof safeParsed.activeSpecies === 'string' &&
+    SPECIES_IDS.includes(safeParsed.activeSpecies as SpeciesId)
+      ? (safeParsed.activeSpecies as SpeciesId)
+      : base.activeSpecies;
   const activeTab =
-    parsed.activeTab && VALID_ACTIVE_TABS.includes(parsed.activeTab)
-      ? parsed.activeTab
+    safeParsed.activeTab && VALID_ACTIVE_TABS.includes(safeParsed.activeTab)
+      ? safeParsed.activeTab
       : base.activeTab;
 
+  const rawStocks: Record<string, unknown> = isPlainObject(safeParsed.stocks)
+    ? safeParsed.stocks
+    : {};
+  const rawAchievements: Record<string, unknown> = isPlainObject(safeParsed.achievements)
+    ? safeParsed.achievements
+    : {};
+  const rawSettings: Record<string, unknown> = isPlainObject(safeParsed.settings)
+    ? safeParsed.settings
+    : {};
+  const rawSessionLines: Record<string, unknown> = isPlainObject(safeParsed.sessionLines)
+    ? safeParsed.sessionLines
+    : {};
+  const rawCaptureSessions: Record<string, unknown> = isPlainObject(
+    safeParsed.captureSessions
+  )
+    ? safeParsed.captureSessions
+    : {};
+  const rawStats: Record<string, unknown> = isPlainObject(safeParsed.stats)
+    ? safeParsed.stats
+    : {};
+
   return {
-    ...base,
-    ...parsed,
     version: 2,
+    activeSpecies,
     activeTab,
-    isDemo: Boolean(parsed.isDemo),
-    onboarding: normalizeOnboarding(parsed.onboarding, 'pending'),
-    stocks: { ...base.stocks, ...(parsed.stocks ?? {}) },
+    isDemo: Boolean(safeParsed.isDemo),
+    onboarding: normalizeOnboarding(
+      isPlainObject(safeParsed.onboarding) ? safeParsed.onboarding : undefined,
+      'pending'
+    ),
+    stocks: {
+      dragodinde: sanitizeSpeciesStock('dragodinde', rawStocks.dragodinde),
+      muldo: sanitizeSpeciesStock('muldo', rawStocks.muldo),
+      volkorne: sanitizeSpeciesStock('volkorne', rawStocks.volkorne),
+    },
     achievements: {
-      dragodinde: {
-        captures: { ...(parsed.achievements?.dragodinde?.captures ?? {}) },
-        births: { ...(parsed.achievements?.dragodinde?.births ?? {}) },
-      },
-      muldo: {
-        captures: { ...(parsed.achievements?.muldo?.captures ?? {}) },
-        births: { ...(parsed.achievements?.muldo?.births ?? {}) },
-      },
-      volkorne: {
-        captures: { ...(parsed.achievements?.volkorne?.captures ?? {}) },
-        births: { ...(parsed.achievements?.volkorne?.births ?? {}) },
-      },
+      dragodinde: sanitizeSpeciesAchievements(rawAchievements.dragodinde),
+      muldo: sanitizeSpeciesAchievements(rawAchievements.muldo),
+      volkorne: sanitizeSpeciesAchievements(rawAchievements.volkorne),
     },
     settings: {
-      dragodinde: { ...base.settings.dragodinde, ...(parsed.settings?.dragodinde ?? {}) },
-      muldo: { ...base.settings.muldo, ...(parsed.settings?.muldo ?? {}) },
-      volkorne: { ...base.settings.volkorne, ...(parsed.settings?.volkorne ?? {}) },
+      dragodinde: sanitizeSpeciesSettings(
+        rawSettings.dragodinde,
+        base.settings.dragodinde
+      ),
+      muldo: sanitizeSpeciesSettings(rawSettings.muldo, base.settings.muldo),
+      volkorne: sanitizeSpeciesSettings(
+        rawSettings.volkorne,
+        base.settings.volkorne
+      ),
     },
     makinaPolicyBySpecies,
     almanaxBonusActive,
     autoReoptimizeMating:
-      typeof parsed.autoReoptimizeMating === 'boolean'
-        ? parsed.autoReoptimizeMating
+      typeof safeParsed.autoReoptimizeMating === 'boolean'
+        ? safeParsed.autoReoptimizeMating
         : true,
-    sessionLines: { ...base.sessionLines, ...(parsed.sessionLines ?? {}) },
-    captureSessions: { ...base.captureSessions, ...(parsed.captureSessions ?? {}) },
+    sessionLines: {
+      dragodinde: sanitizeSessionLines('dragodinde', rawSessionLines.dragodinde),
+      muldo: sanitizeSessionLines('muldo', rawSessionLines.muldo),
+      volkorne: sanitizeSessionLines('volkorne', rawSessionLines.volkorne),
+    },
+    captureSessions: {
+      dragodinde: sanitizeCaptureSession('dragodinde', rawCaptureSessions.dragodinde),
+      muldo: sanitizeCaptureSession('muldo', rawCaptureSessions.muldo),
+      volkorne: sanitizeCaptureSession('volkorne', rawCaptureSessions.volkorne),
+    },
     stats: {
-      dragodinde: { ...base.stats.dragodinde, ...(parsed.stats?.dragodinde ?? {}) },
-      muldo: { ...base.stats.muldo, ...(parsed.stats?.muldo ?? {}) },
-      volkorne: { ...base.stats.volkorne, ...(parsed.stats?.volkorne ?? {}) },
+      dragodinde: sanitizeSpeciesStats(rawStats.dragodinde, base.stats.dragodinde),
+      muldo: sanitizeSpeciesStats(rawStats.muldo, base.stats.muldo),
+      volkorne: sanitizeSpeciesStats(rawStats.volkorne, base.stats.volkorne),
     },
   };
+}
+
+export function applyFullBackupImportToAtom(
+  prev: StoreAtom,
+  jsonText: string
+): { ok: true; next: StoreAtom; clearedDemoUndo: boolean } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(jsonText) as unknown;
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.stocks)) {
+      return { ok: false, error: 'Ce fichier ne correspond pas à une sauvegarde complète.' };
+    }
+    const hydrated = hydratePersistedState(
+      parsed as Partial<PersistedState> & LegacyPersistedFields
+    );
+    hydrated.isDemo = false;
+    hydrated.onboarding = createDefaultOnboarding('completed', 'none', 0);
+    hydrated.sessionLines = { dragodinde: null, muldo: null, volkorne: null };
+    hydrated.captureSessions = { dragodinde: null, muldo: null, volkorne: null };
+
+    if (prev.present.isDemo) {
+      const nextEffectNonce = prev.effectNonce + 1;
+      return {
+        ok: true,
+        clearedDemoUndo: true,
+        next: {
+          ...prev,
+          present: hydrated,
+          undoStack: [],
+          lastReoptimizeEvent: null,
+          celebrationEvent: null,
+          effectNonce: nextEffectNonce,
+          lastEffect: {
+            nonce: nextEffectNonce,
+            toast: {
+              text: 'Sauvegarde complète restaurée.',
+              tone: 'success',
+              canUndo: false,
+            },
+          },
+        },
+      };
+    }
+
+    const next = applyMutationWithUndo(
+      prev,
+      'Restauration sauvegarde complète',
+      (draft) => {
+        draft.activeSpecies = hydrated.activeSpecies;
+        draft.stocks = hydrated.stocks;
+        draft.achievements = hydrated.achievements;
+        draft.settings = hydrated.settings;
+        draft.makinaPolicyBySpecies = hydrated.makinaPolicyBySpecies;
+        draft.almanaxBonusActive = hydrated.almanaxBonusActive;
+        draft.autoReoptimizeMating = hydrated.autoReoptimizeMating;
+        draft.stats = hydrated.stats;
+        draft.isDemo = false;
+        draft.onboarding = hydrated.onboarding;
+        draft.sessionLines = hydrated.sessionLines;
+        draft.captureSessions = hydrated.captureSessions;
+      },
+      { logKind: 'import' }
+    );
+    return { ok: true, clearedDemoUndo: false, next };
+  } catch {
+    return { ok: false, error: 'JSON invalide.' };
+  }
 }
 
 export function shouldPersistBreedingState(
@@ -1062,7 +1555,11 @@ export function buildBeginnerTransitionState(
         ...baseState,
         isDemo: false,
         activeTab: 'guide',
-        onboarding: createDefaultOnboarding('in_progress', 'beginner_guide', 0, false),
+        onboarding: createDefaultOnboarding('in_progress', 'beginner_guide', 0, false, {
+          active: true,
+          lastChapter: 1,
+          visitedChapters: [1],
+        }),
       },
       resolvedStep: 0,
       consumedBackup,
@@ -1082,12 +1579,22 @@ export function buildBeginnerTransitionState(
     return fallbackTab === 'guide' ? 'stable' : fallbackTab;
   };
 
+  const deactivatedGuide = baseState.onboarding.guideProgress
+    ? { ...baseState.onboarding.guideProgress, active: false }
+    : undefined;
+
   return {
     nextState: {
       ...baseState,
       isDemo: false,
       activeTab: stepToTab(resolvedStep, baseState.activeTab),
-      onboarding: createDefaultOnboarding('in_progress', 'beginner_guide', resolvedStep, false),
+      onboarding: createDefaultOnboarding(
+        'in_progress',
+        'beginner_guide',
+        resolvedStep,
+        false,
+        deactivatedGuide
+      ),
     },
     resolvedStep,
     consumedBackup,
@@ -1279,6 +1786,7 @@ function cloneSnapshot(state: PersistedState): Omit<PersistedState, 'activeTab'>
   return JSON.parse(
     JSON.stringify({
       version: state.version,
+      isDemo: Boolean(state.isDemo),
       activeSpecies: state.activeSpecies,
       stocks: state.stocks,
       achievements: state.achievements,
@@ -1459,6 +1967,7 @@ export function applyUndoTransition(prev: StoreAtom): StoreAtom {
   const restored: PersistedState = {
     ...prev.present,
     ...last.snapshot,
+    isDemo: Boolean(last.snapshot.isDemo ?? prev.present.isDemo),
   };
   const nextEffectNonce = prev.effectNonce + 1;
 
@@ -1527,6 +2036,7 @@ export interface BreedingStoreValue {
   matingDiffSummary: MatingReoptDiffSummary;
   lastReoptimizeEvent: ReoptimizeEvent | null;
   celebrationEvent: CelebrationEvent | null;
+  triggerCelebration: (event: Omit<CelebrationEvent, 'id'>) => void;
   dismissCelebration: () => void;
   cloningPlans: GenerationCloningPlan[];
   actionLog: ActionLogEntry[];
@@ -1606,11 +2116,22 @@ export interface BreedingStoreValue {
   hasDemoBackup: boolean;
   tourLaunchNonce: number;
   guideLaunchNonce: number;
+  guideJumpNonce: number;
+  guideJumpChapter: GuideChapterNumber | null;
   demoFreeLaunchNonce: number;
+  guideReturnTarget: GuideReturnTarget | null;
   openOnboardingSelector: () => void;
   startToolTour: () => void;
   startBeginnerGuide: () => void;
   launchBeginnerChecklist: () => void;
+  recordGuideChapter: (chapter: GuideChapterNumber) => void;
+  dismissGuideProgress: () => void;
+  resumeGuide: () => void;
+  openGuideFromChecklist: (
+    chapter: GuideChapterNumber,
+    returnTarget: GuideReturnTarget
+  ) => void;
+  clearGuideReturnTarget: () => void;
   setBeginnerStep: (step: number) => void;
   setBeginnerCollapsed: (collapsed: boolean) => void;
   completeBeginnerGuide: () => void;
@@ -1618,7 +2139,7 @@ export interface BreedingStoreValue {
   exploreDemoFree: () => void;
   dismissOnboarding: () => void;
   completeToolTour: (
-    action: 'reset' | 'keep_demo' | 'restore_backup',
+    action: 'start_checklist' | 'reset' | 'keep_demo' | 'restore_backup',
     initialSpecies?: SpeciesId
   ) => void;
   exitDemoMode: (initialSpecies?: SpeciesId) => void;
@@ -1654,7 +2175,10 @@ export const BreedingProvider: React.FC<{
   const [hasDemoBackup, setHasDemoBackup] = useState(false);
   const [tourLaunchNonce, setTourLaunchNonce] = useState(0);
   const [guideLaunchNonce, setGuideLaunchNonce] = useState(0);
+  const [guideJumpNonce, setGuideJumpNonce] = useState(0);
+  const [guideJumpChapter, setGuideJumpChapter] = useState<GuideChapterNumber | null>(null);
   const [demoFreeLaunchNonce, setDemoFreeLaunchNonce] = useState(0);
+  const [guideReturnTarget, setGuideReturnTarget] = useState<GuideReturnTarget | null>(null);
   const demoBackupRef = useRef<PersistedState | null>(null);
   const lastProcessedEffectNonceRef = useRef(0);
   const storageErrorShownRef = useRef(false);
@@ -1746,6 +2270,24 @@ export const BreedingProvider: React.FC<{
   };
 
   const dismissToast = () => setToast(null);
+  const triggerCelebration = (event: Omit<CelebrationEvent, 'id'>) =>
+    setStoreAtom((prev) => {
+      if (
+        prev.celebrationEvent !== null &&
+        prev.celebrationEvent.kind !== 'mount' &&
+        event.kind === 'mount'
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        celebrationEvent: {
+          ...event,
+          id: prev.nextCelebrationId,
+        },
+        nextCelebrationId: prev.nextCelebrationId + 1,
+      };
+    });
   const dismissCelebration = () =>
     setStoreAtom((prev) =>
       prev.celebrationEvent === null ? prev : { ...prev, celebrationEvent: null }
@@ -1764,8 +2306,12 @@ export const BreedingProvider: React.FC<{
   };
 
   const clearActionLogEntries = () => {
+    if (state.isDemo) {
+      notifyToast('Le journal des opérations est protégé en mode démo.', 'info', false);
+      return;
+    }
     clearStoredActionLog();
-    setStoreAtom((prev) => ({ ...prev, actionLog: [] }));
+    setStoreAtom((prev) => (prev.present.isDemo ? prev : { ...prev, actionLog: [] }));
   };
 
   useEffect(() => {
@@ -1880,6 +2426,7 @@ export const BreedingProvider: React.FC<{
     matingDiffSummary: matingReoptPreview.diffSummary,
     lastReoptimizeEvent,
     celebrationEvent,
+    triggerCelebration,
     dismissCelebration,
     cloningPlans,
     actionLog: storeAtom.actionLog,
@@ -1893,7 +2440,12 @@ export const BreedingProvider: React.FC<{
     undo,
     setActiveSpecies: (species) =>
       setState((prev) => ({ ...prev, activeSpecies: species })),
-    setActiveTab: (tab) => setState((prev) => ({ ...prev, activeTab: tab })),
+    setActiveTab: (tab) => {
+      if (tab !== 'guide') {
+        setGuideReturnTarget(null);
+      }
+      setState((prev) => ({ ...prev, activeTab: tab }));
+    },
     stableSubTab,
     setStableSubTab,
     openStableCaptures: () => {
@@ -1909,10 +2461,15 @@ export const BreedingProvider: React.FC<{
       mutateWithUndo(
         `Stock ${meta.byId[nodeId]?.name ?? nodeId} (${sex})`,
         (draft) => {
-          applyManualStockEdit(draft, sp, nodeId, status, sex, {
+          const changed = applyManualStockEdit(draft, sp, nodeId, status, sex, {
             mode: 'set',
             value: clamped,
           });
+          if (!changed) return false;
+          if (!draft.isDemo && hasAnyRealStock(draft)) {
+            draft.onboarding = withGuideProgressDeactivated(draft.onboarding);
+          }
+          return true;
         },
         { logKind: 'manual' }
       );
@@ -1923,10 +2480,15 @@ export const BreedingProvider: React.FC<{
       mutateWithUndo(
         `Stock ${meta.byId[nodeId]?.name ?? nodeId}`,
         (draft) => {
-          applyManualStockEdit(draft, sp, nodeId, status, sex, {
+          const changed = applyManualStockEdit(draft, sp, nodeId, status, sex, {
             mode: 'delta',
             delta,
           });
+          if (!changed) return false;
+          if (!draft.isDemo && hasAnyRealStock(draft)) {
+            draft.onboarding = withGuideProgressDeactivated(draft.onboarding);
+          }
+          return true;
         },
         { logKind: 'manual' }
       );
@@ -1965,6 +2527,9 @@ export const BreedingProvider: React.FC<{
         summaryLabel,
         (draft) => {
           applyUnifiedImportToDraft(draft, result, replaceTouchedPools);
+          if (!draft.isDemo && hasAnyRealStock(draft)) {
+            draft.onboarding = withGuideProgressDeactivated(draft.onboarding);
+          }
         },
         { logKind: 'import' }
       );
@@ -2274,6 +2839,9 @@ export const BreedingProvider: React.FC<{
             asFecond,
             computedPlan.captureSuggestions
           );
+          if (!draft.isDemo && hasAnyRealStock(draft)) {
+            draft.onboarding = withGuideProgressDeactivated(draft.onboarding);
+          }
         },
         { logKind: 'capture' }
       );
@@ -2374,46 +2942,18 @@ export const BreedingProvider: React.FC<{
     exportFullBackupJson: () => JSON.stringify(state, null, 2),
 
     importFullBackupJson: (jsonText) => {
-      try {
-        const parsed = JSON.parse(jsonText) as Partial<PersistedState> &
-          LegacyPersistedFields;
-        if (!parsed || typeof parsed !== 'object' || !parsed.stocks) {
-          return { ok: false, error: 'Ce fichier ne correspond pas à une sauvegarde complète.' };
-        }
-        markTutorialDone();
-        mutateWithUndo(
-          'Restauration sauvegarde complète',
-          (draft) => {
-            if (parsed.stocks) draft.stocks = { ...draft.stocks, ...parsed.stocks };
-            if (parsed.achievements) {
-              draft.achievements = { ...draft.achievements, ...parsed.achievements };
-            }
-            if (parsed.settings) draft.settings = { ...draft.settings, ...parsed.settings };
-            if (
-              parsed.makinaPolicyBySpecies ||
-              parsed.makinaPolicy ||
-              typeof parsed.almanaxBonusActive === 'boolean'
-            ) {
-              const migrated = migrateMakinaPolicyFields(parsed);
-              draft.makinaPolicyBySpecies = migrated.makinaPolicyBySpecies;
-              draft.almanaxBonusActive = migrated.almanaxBonusActive;
-            }
-            if (typeof parsed.autoReoptimizeMating === 'boolean') {
-              draft.autoReoptimizeMating = parsed.autoReoptimizeMating;
-            }
-            draft.isDemo = false;
-            draft.onboarding = createDefaultOnboarding('completed', 'none', 0);
-            draft.sessionLines = { dragodinde: null, muldo: null, volkorne: null };
-            draft.captureSessions = { dragodinde: null, muldo: null, volkorne: null };
-          },
-          { logKind: 'import' }
-        );
-        demoBackupRef.current = null;
-        setHasDemoBackup(false);
-        return { ok: true };
-      } catch {
-        return { ok: false, error: 'JSON invalide.' };
+      const outcome = applyFullBackupImportToAtom(storeAtom, jsonText);
+      if (!outcome.ok) {
+        return { ok: false, error: outcome.error };
       }
+      markTutorialDone();
+      setStoreAtom((prev) => {
+        const res = applyFullBackupImportToAtom(prev, jsonText);
+        return res.ok ? res.next : prev;
+      });
+      demoBackupRef.current = null;
+      setHasDemoBackup(false);
+      return { ok: true };
     },
 
     resetCurrentSpecies: () => {
@@ -2436,12 +2976,21 @@ export const BreedingProvider: React.FC<{
     hasDemoBackup,
     tourLaunchNonce,
     guideLaunchNonce,
+    guideJumpNonce,
+    guideJumpChapter,
     demoFreeLaunchNonce,
+    guideReturnTarget,
 
     openOnboardingSelector: () => {
       setState((prev) => ({
         ...prev,
-        onboarding: createDefaultOnboarding('pending', 'none', prev.onboarding.beginnerStep),
+        onboarding: createDefaultOnboarding(
+          'pending',
+          'none',
+          prev.onboarding.beginnerStep,
+          false,
+          prev.onboarding.guideProgress
+        ),
       }));
     },
 
@@ -2451,13 +3000,19 @@ export const BreedingProvider: React.FC<{
         demoBackupRef.current = JSON.parse(JSON.stringify(state)) as PersistedState;
         setHasDemoBackup(true);
       }
+      setGuideReturnTarget(null);
       markTutorialPending();
       setStableSubTab('fecond');
       const demo = createDemoBreedingState();
+      const prevGuide = state.onboarding.guideProgress
+        ? { ...state.onboarding.guideProgress, active: false }
+        : undefined;
       demo.onboarding = createDefaultOnboarding(
         'in_progress',
         'tool_tour',
-        state.onboarding.beginnerStep
+        state.onboarding.beginnerStep,
+        false,
+        prevGuide
       );
       resetStorePresent(demo);
       setTourLaunchNonce((n) => n + 1);
@@ -2465,6 +3020,7 @@ export const BreedingProvider: React.FC<{
 
     startBeginnerGuide: () => {
       markTutorialDone();
+      setGuideReturnTarget(null);
       try {
         window.localStorage.setItem('dofus_elevage_guide_subtab_v1', 'debuter');
       } catch {
@@ -2490,6 +3046,7 @@ export const BreedingProvider: React.FC<{
 
     launchBeginnerChecklist: () => {
       markTutorialDone();
+      setGuideReturnTarget(null);
       const { nextState, resolvedStep, consumedBackup } = buildBeginnerTransitionState(
         state,
         demoBackupRef.current,
@@ -2509,6 +3066,66 @@ export const BreedingProvider: React.FC<{
       }
     },
 
+    recordGuideChapter: (chapter: GuideChapterNumber) => {
+      try {
+        window.localStorage.setItem(
+          'dofus_elevage_guide_subtab_v1',
+          GUIDE_CHAPTER_META[chapter].tab
+        );
+      } catch {
+        // ignore
+      }
+      setState((prev) => {
+        const nextOnboarding = withGuideChapterVisited(prev.onboarding, chapter);
+        if (nextOnboarding === prev.onboarding) return prev;
+        return { ...prev, onboarding: nextOnboarding };
+      });
+    },
+
+    dismissGuideProgress: () => {
+      setState((prev) => {
+        const nextOnboarding = withGuideProgressDeactivated(prev.onboarding);
+        if (nextOnboarding === prev.onboarding) return prev;
+        return { ...prev, onboarding: nextOnboarding };
+      });
+    },
+
+    resumeGuide: () => {
+      const targetChapter: GuideChapterNumber =
+        state.onboarding.guideProgress?.lastChapter ?? 1;
+      try {
+        window.localStorage.setItem(
+          'dofus_elevage_guide_subtab_v1',
+          GUIDE_CHAPTER_META[targetChapter].tab
+        );
+      } catch {
+        // ignore
+      }
+      setGuideReturnTarget(null);
+      setGuideJumpChapter(targetChapter);
+      setGuideJumpNonce((n) => n + 1);
+      setState((prev) => ({ ...prev, activeTab: 'guide' }));
+    },
+
+    openGuideFromChecklist: (chapter, returnTarget) => {
+      try {
+        window.localStorage.setItem(
+          'dofus_elevage_guide_subtab_v1',
+          GUIDE_CHAPTER_META[chapter].tab
+        );
+      } catch {
+        // ignore
+      }
+      setGuideReturnTarget(returnTarget);
+      setGuideJumpChapter(chapter);
+      setGuideJumpNonce((n) => n + 1);
+      setState((prev) => ({ ...prev, activeTab: 'guide' }));
+    },
+
+    clearGuideReturnTarget: () => {
+      setGuideReturnTarget(null);
+    },
+
     setBeginnerStep: (step: number) => {
       const clamped = Math.min(4, Math.max(0, Math.floor(step)));
       setState((prev) => ({
@@ -2517,7 +3134,8 @@ export const BreedingProvider: React.FC<{
           'in_progress',
           'beginner_guide',
           clamped,
-          Boolean(prev.onboarding.beginnerCollapsed)
+          Boolean(prev.onboarding.beginnerCollapsed),
+          prev.onboarding.guideProgress
         ),
       }));
     },
@@ -2529,25 +3147,52 @@ export const BreedingProvider: React.FC<{
           prev.onboarding.status,
           prev.onboarding.mode,
           prev.onboarding.beginnerStep,
-          collapsed
+          collapsed,
+          prev.onboarding.guideProgress
         ),
       }));
     },
 
     completeBeginnerGuide: () => {
       markTutorialDone();
-      setState((prev) => ({
+      setGuideReturnTarget(null);
+      setStoreAtom((prev) => ({
         ...prev,
-        onboarding: createDefaultOnboarding('completed', 'none', 0, false),
+        celebrationEvent: null,
+        present: {
+          ...prev.present,
+          onboarding: createDefaultOnboarding(
+            'completed',
+            'none',
+            0,
+            false,
+            prev.present.onboarding.guideProgress
+              ? { ...prev.present.onboarding.guideProgress, active: false }
+              : undefined
+          ),
+        },
       }));
       notifyToast('Checklist débutant terminée — bonne chasse aux succès !', 'success', false);
     },
 
     dismissBeginnerGuide: () => {
       markTutorialDone();
-      setState((prev) => ({
+      setGuideReturnTarget(null);
+      setStoreAtom((prev) => ({
         ...prev,
-        onboarding: createDefaultOnboarding('dismissed', 'none', 0, false),
+        celebrationEvent: null,
+        present: {
+          ...prev.present,
+          onboarding: createDefaultOnboarding(
+            'dismissed',
+            'none',
+            0,
+            false,
+            prev.present.onboarding.guideProgress
+              ? { ...prev.present.onboarding.guideProgress, active: false }
+              : undefined
+          ),
+        },
       }));
     },
 
@@ -2558,6 +3203,7 @@ export const BreedingProvider: React.FC<{
         setHasDemoBackup(true);
       }
       markTutorialDone();
+      setGuideReturnTarget(null);
       const demo = createDemoBreedingState();
       demo.onboarding = createDefaultOnboarding('completed', 'none', 0);
       resetStorePresent(demo);
@@ -2566,7 +3212,26 @@ export const BreedingProvider: React.FC<{
 
     dismissOnboarding: () => {
       markTutorialDone();
+      setGuideReturnTarget(null);
       if (state.isDemo) {
+        if (demoBackupRef.current) {
+          const restored = JSON.parse(
+            JSON.stringify(demoBackupRef.current)
+          ) as PersistedState;
+          restored.isDemo = false;
+          restored.onboarding = createDefaultOnboarding(
+            'completed',
+            'none',
+            state.onboarding.beginnerStep
+          );
+          demoBackupRef.current = null;
+          setHasDemoBackup(false);
+          resetStorePresent(restored, {
+            text: 'Tes données personnelles ont été restaurées.',
+            tone: 'info',
+          });
+          return;
+        }
         demoBackupRef.current = null;
         setHasDemoBackup(false);
         const empty = createEmptyBreedingState('dragodinde');
@@ -2587,6 +3252,10 @@ export const BreedingProvider: React.FC<{
 
     completeToolTour: (action, initialSpecies = 'dragodinde') => {
       markTutorialDone();
+      setGuideReturnTarget(null);
+      const deactivatedGuide = state.onboarding.guideProgress
+        ? { ...state.onboarding.guideProgress, active: false }
+        : undefined;
 
       if (action === 'restore_backup' && demoBackupRef.current) {
         const restored = JSON.parse(
@@ -2596,7 +3265,9 @@ export const BreedingProvider: React.FC<{
         restored.onboarding = createDefaultOnboarding(
           'completed',
           'none',
-          state.onboarding.beginnerStep
+          state.onboarding.beginnerStep,
+          false,
+          deactivatedGuide
         );
         demoBackupRef.current = null;
         setHasDemoBackup(false);
@@ -2618,7 +3289,11 @@ export const BreedingProvider: React.FC<{
             onboarding: createDefaultOnboarding(
               'completed',
               'none',
-              prev.onboarding.beginnerStep
+              prev.onboarding.beginnerStep,
+              false,
+              prev.onboarding.guideProgress
+                ? { ...prev.onboarding.guideProgress, active: false }
+                : undefined
             ),
           }),
           {
@@ -2629,8 +3304,32 @@ export const BreedingProvider: React.FC<{
         return;
       }
 
+      if (action === 'start_checklist') {
+        const empty = createEmptyBreedingState(initialSpecies);
+        empty.activeTab = 'stable';
+        empty.onboarding = createDefaultOnboarding(
+          'in_progress',
+          'beginner_guide',
+          0,
+          false,
+          deactivatedGuide
+        );
+        setStableSubTab('captures');
+        resetStorePresent(empty, {
+          text: 'Étable vierge prête — suis la checklist étape 1/5 !',
+          tone: 'success',
+        });
+        return;
+      }
+
       const empty = createEmptyBreedingState(initialSpecies);
-      empty.onboarding = createDefaultOnboarding('completed', 'none', 0);
+      empty.onboarding = createDefaultOnboarding(
+        'completed',
+        'none',
+        0,
+        false,
+        deactivatedGuide
+      );
       resetStorePresent(empty, {
         text: 'Données démo réinitialisées — étable prête !',
         tone: 'success',

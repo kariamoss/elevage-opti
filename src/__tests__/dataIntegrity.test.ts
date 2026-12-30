@@ -89,29 +89,29 @@ describe('Dofus 3.7 Mount Species & Recipes Integrity', () => {
     expect(SPECIES_REGISTRY.volkorne.byId['ebene_orchidee'].colors).toEqual(['#eab1e8', '#392a30']);
   });
 
-  it('defines concise display and double-/zaap copy capture commands for all species', () => {
+  it('defines direct /travel capture commands for all species', () => {
     expect(SPECIES_REGISTRY.dragodinde.captureZone).toBe('Territoire des dragodindes sauvages');
     expect(SPECIES_REGISTRY.dragodinde.captureTravel).toEqual({
-      display: '/zaap -16,1;/travel -16,-2',
-      copy: '/zaap -16,1;/zaap -16,1;/travel -16,-2',
+      display: '/travel -16,-2',
+      copy: '/travel -16,-2',
     });
     expect(SPECIES_REGISTRY.muldo.captureZone).toBe('Bassin des Muldos');
     expect(SPECIES_REGISTRY.muldo.captureTravel).toEqual({
-      display: '/zaap 10,22;/travel 19,18',
-      copy: '/zaap 10,22;/zaap 10,22;/travel 19,18',
+      display: '/travel 19,18',
+      copy: '/travel 19,18',
     });
     expect(SPECIES_REGISTRY.volkorne.captureZone).toBe('Haras de Brâkmar');
     expect(SPECIES_REGISTRY.volkorne.captureTravel).toEqual({
-      display: '/zaap -26,37;/travel -26,41',
-      copy: '/zaap -26,37;/zaap -26,37;/travel -26,41',
+      display: '/travel -26,41',
+      copy: '/travel -26,41',
     });
     for (const speciesKey of ['dragodinde', 'muldo', 'volkorne'] as const) {
       expect(SPECIES_REGISTRY[speciesKey].captureZone.length).toBeGreaterThan(0);
       expect(SPECIES_REGISTRY[speciesKey].captureTravel.display).toMatch(
-        /^\/zaap -?\d+,-?\d+;\/travel -?\d+,-?\d+$/
+        /^\/travel -?\d+,-?\d+$/
       );
       expect(SPECIES_REGISTRY[speciesKey].captureTravel.copy).toMatch(
-        /^(\/zaap -?\d+,-?\d+);\1;\/travel -?\d+,-?\d+$/
+        /^\/travel -?\d+,-?\d+$/
       );
     }
   });

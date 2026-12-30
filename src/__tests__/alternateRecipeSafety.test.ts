@@ -211,7 +211,8 @@ describe('alternate recipe demand & destruction safety (Muldo G6 Ébène-Ivoire)
       },
     };
 
-    // Case A: targetGeneration = 6 -> Prune is out of scope
+    // Case A: targetGeneration = 6 -> Prune is out of focus, but still missing in species achievements!
+    // Under P0-2 safety, it must NOT be sent to branch_completed extractions.
     const cappedSettings: SpeciesSettings = {
       ...DEFAULT_SETTINGS,
       targetGeneration: 6,
@@ -225,6 +226,7 @@ describe('alternate recipe demand & destruction safety (Muldo G6 Ébène-Ivoire)
     );
     expect(cappedDemand.byNode['ebene_ivoire'].hasActiveChildInAnyRecipe).toBe(false);
     expect(cappedDemand.byNode['ebene_ivoire'].isUsefulDownstream).toBe(false);
+    expect(cappedDemand.byNode['ebene_ivoire'].isUsefulForAnyMissingAchievement).toBe(true);
 
     const cappedCloning = buildCloningPlan(
       'muldo',
@@ -232,15 +234,7 @@ describe('alternate recipe demand & destruction safety (Muldo G6 Ébène-Ivoire)
       cappedDemand,
       cappedSettings
     );
-    expect(cappedCloning.flatMap((g) => g.fertileExtractions)).toEqual([
-      expect.objectContaining({
-        nodeId: 'ebene_ivoire',
-        sex: 'F',
-        count: 1,
-        status: 'fertile',
-        reason: 'branch_completed',
-      }),
-    ]);
+    expect(cappedCloning.flatMap((g) => g.fertileExtractions)).toEqual([]);
 
     // Case B: All births from G7..G10 achieved (Prune and all descendants done)
     const allBirthsDone: Record<string, boolean> = { ebene_ivoire: true };

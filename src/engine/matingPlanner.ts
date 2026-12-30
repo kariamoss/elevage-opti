@@ -49,6 +49,7 @@ export interface ReoptimizeRemainingResult {
 interface InternalBuildPlanOptions {
   skipAllocationKeys?: Set<string>;
   alreadyPlannedAttemptsByTarget?: Record<string, number>;
+  demandOverride?: DemandAnalysis;
 }
 
 function pickPrimaryTargetId(
@@ -123,7 +124,9 @@ export function buildMatingPlan(
   internalOptions?: InternalBuildPlanOptions
 ): MatingPlanResult {
   const meta = SPECIES_REGISTRY[species];
-  const demand = analyzeSpeciesDemand(species, stock, achievements, settings, policy);
+  const demand =
+    internalOptions?.demandOverride ??
+    analyzeSpeciesDemand(species, stock, achievements, settings, policy);
 
   // Clone mutable fecond pools
   const remM: Record<string, number> = {};
@@ -157,15 +160,21 @@ export function buildMatingPlan(
 
   const allocations: RawAllocation[] = [];
 
-  const approxRate = Math.max(
-    0.3,
-    computeTargetGenRate(
-      settings.parentLevel,
-      settings.parentLevel,
-      false,
-      policy.almanaxBonusActive
-    ) / 100
+  const baseRatePct = computeTargetGenRate(
+    settings.parentLevel,
+    settings.parentLevel,
+    false,
+    policy.almanaxBonusActive
   );
+  const optiRatePct = computeTargetGenRate(
+    settings.parentLevel,
+    settings.parentLevel,
+    true,
+    policy.almanaxBonusActive
+  );
+  const approxRate = Math.max(0.3, baseRatePct / 100);
+  const canUseOptiForPolicy =
+    policy.optimakinaMinGen <= 10 && baseRatePct < policy.optimakinaMaxBaseRate;
 
   for (const cand of candidatePairs) {
     const { pA, pB, targetIds } = cand;
@@ -189,25 +198,25 @@ export function buildMatingPlan(
     // How many matings should we allocate to this pair right now?
     // Enough to cover netBirthsToProduce considering target rate (incl. Optimakina when eligible)
     const targetDemand = demand.byNode[primaryTargetId];
-    const useOptiForTarget = targetNode.generation >= policy.optimakinaMinGen;
+    const useOptiForTarget =
+      canUseOptiForPolicy && targetNode.generation >= policy.optimakinaMinGen;
     const targetRate = useOptiForTarget
-      ? Math.max(
-          0.3,
-          computeTargetGenRate(
-            settings.parentLevel,
-            settings.parentLevel,
-            true,
-            policy.almanaxBonusActive
-          ) / 100
-        )
+      ? Math.max(0.3, optiRatePct / 100)
       : approxRate;
-    const desiredAttempts = Math.max(
+    const rawDesiredAttempts = Math.max(
       1,
       Math.ceil((targetDemand?.netBirthsToProduce ?? 1) / targetRate)
     );
+    const alreadyPlanned =
+      internalOptions?.alreadyPlannedAttemptsByTarget?.[primaryTargetId] ?? 0;
+    const desiredAttempts =
+      alreadyPlanned > 0
+        ? rawDesiredAttempts - alreadyPlanned
+        : Math.max(rawDesiredAttempts, 2);
+    if (desiredAttempts <= 0) continue;
 
-    // If neither pA nor pB is contested by another higher-priority unallocated pair, we can use up to desiredAttempts + small buffer
-    const capAttempts = Math.min(totalAvailable, Math.max(desiredAttempts, 2));
+    // If neither pA nor pB is contested by another higher-priority unallocated pair, we can use up to desiredAttempts
+    const capAttempts = Math.min(totalAvailable, desiredAttempts);
 
     // Split intelligently between dir1 (pA M x pB F) and dir2 (pB M x pA F) proportional to availability
     let useDir1 = 0;
@@ -320,6 +329,57 @@ export function buildMatingPlan(
   });
 
   // Compute Resting Mounts (leftover fecond mounts that did not mate this wave)
+  const restingMounts = computeRestingMountsForLines({
+    species,
+    stock,
+    demand,
+    lines,
+    captureSuggestions,
+  });
+
+  return {
+    demand,
+    lines,
+    restingMounts,
+    captureSuggestions,
+  };
+}
+
+/**
+ * Computes leftover `fecond` mounts not consumed by the active/incomplete
+ * mating lines (keeps `MatingPhase` consistent when `sessionLines` is frozen).
+ */
+export function computeRestingMountsForLines(params: {
+  species: SpeciesId;
+  stock: SpeciesStock;
+  demand: DemandAnalysis;
+  lines: MatingLine[];
+  captureSuggestions: CaptureSuggestion[];
+}): RestingMountInfo[] {
+  const { species, stock, demand, lines, captureSuggestions } = params;
+  const meta = SPECIES_REGISTRY[species];
+  const remM: Record<string, number> = {};
+  const remF: Record<string, number> = {};
+  for (const node of meta.nodes) {
+    const sc = getStockForNode(stock, node.id);
+    remM[node.id] = sc.fecond.M;
+    remF[node.id] = sc.fecond.F;
+  }
+
+  for (const line of lines) {
+    const wanted = Math.max(0, line.plannedCount - line.completedCount);
+    if (wanted <= 0) continue;
+    const usable = Math.min(
+      wanted,
+      remM[line.maleId] ?? 0,
+      remF[line.femaleId] ?? 0
+    );
+    if (usable > 0) {
+      remM[line.maleId] -= usable;
+      remF[line.femaleId] -= usable;
+    }
+  }
+
   const restingMounts: RestingMountInfo[] = [];
   for (const node of meta.nodes) {
     const leftM = remM[node.id] ?? 0;
@@ -357,12 +417,7 @@ export function buildMatingPlan(
     }
   }
 
-  return {
-    demand,
-    lines,
-    restingMounts,
-    captureSuggestions,
-  };
+  return restingMounts;
 }
 
 /**
@@ -413,12 +468,11 @@ export function computeReoptimizedRemainingLines(
       const nowAchieved = !!achievements.births[line.targetId];
       const nodeDemand = demand.byNode[line.targetId];
       const netNeed = nodeDemand?.netBirthsToProduce ?? 0;
-      const grossDown = nodeDemand?.downstreamGrossNeed ?? 0;
       const isGoalNow = nodeDemand?.isGoalBirth ?? false;
 
       const shouldCloseAchieved =
         wasMissingAchievement && nowAchieved && netNeed === 0;
-      const shouldCloseObsolete = !isGoalNow && grossDown === 0 && netNeed === 0;
+      const shouldCloseObsolete = !isGoalNow && netNeed === 0;
 
       if (shouldCloseAchieved || shouldCloseObsolete) {
         if (isActed) closedActedLine = true;
@@ -471,9 +525,11 @@ export function computeReoptimizedRemainingLines(
     {
       skipAllocationKeys,
       alreadyPlannedAttemptsByTarget,
+      demandOverride: demand,
     }
   );
 
+  const meta = SPECIES_REGISTRY[species];
   const usedIds = new Set(keptLines.map((l) => l.id));
   const newUnstartedLines: MatingLine[] = freshPlan.lines.map((line) => {
     let nextId = line.id;
@@ -487,6 +543,49 @@ export function computeReoptimizedRemainingLines(
     usedIds.add(nextId);
     return nextId === line.id ? line : { ...line, id: nextId };
   });
+
+  // Recalculate Makina recommendation on kept in-progress lines using current stock & total remaining attempts
+  const totalRemainingByTarget: Record<string, number> = {};
+  for (const l of keptLines) {
+    const rem = Math.max(0, l.plannedCount - l.completedCount);
+    if (rem > 0) {
+      totalRemainingByTarget[l.targetId] =
+        (totalRemainingByTarget[l.targetId] ?? 0) + rem;
+    }
+  }
+  for (const l of newUnstartedLines) {
+    const rem = Math.max(0, l.plannedCount - l.completedCount);
+    if (rem > 0) {
+      totalRemainingByTarget[l.targetId] =
+        (totalRemainingByTarget[l.targetId] ?? 0) + rem;
+    }
+  }
+  for (let i = 0; i < keptLines.length; i++) {
+    const line = keptLines[i];
+    if (line.completedCount >= line.plannedCount) continue;
+    const targetNode = meta.byId[line.targetId];
+    if (!targetNode) continue;
+    const dInfo = demand.byNode[line.targetId];
+    const criticalSex = detectCriticalMissingSexForTarget(
+      species,
+      line.targetId,
+      stock,
+      demand
+    );
+    const freshMakina = evaluateMakinaRecommendation({
+      targetGen: targetNode.generation,
+      isOddMonocolorJump:
+        targetNode.generation % 2 === 1 && targetNode.generation >= 3,
+      isMissingAchievement: dInfo?.isGoalBirth ?? false,
+      plannedAttemptsForTarget:
+        totalRemainingByTarget[line.targetId] ??
+        Math.max(1, line.plannedCount - line.completedCount),
+      parentLevel: settings.parentLevel,
+      policy,
+      criticalMissingSexOnTarget: criticalSex,
+    });
+    keptLines[i] = { ...line, makina: freshMakina };
+  }
 
   const oldUnstartedById = new Map(oldUnstartedLines.map((l) => [l.id, l]));
   const newUnstartedById = new Map(newUnstartedLines.map((l) => [l.id, l]));
@@ -686,12 +785,22 @@ function buildRestingMountInfo(params: {
 
   const isUsefulDownstream =
     dInfo?.isUsefulDownstream ?? (dInfo?.downstreamGrossNeed ?? 0) > 0;
-  if (node.generation === 10 || !isUsefulDownstream) {
+  const isUsefulForAnyMissingAchievement =
+    dInfo?.isUsefulForAnyMissingAchievement ?? isUsefulDownstream;
+  if (node.generation === 10 || !isUsefulForAnyMissingAchievement) {
     return {
       nodeId: node.id,
       sex,
       count,
       reason: 'Branche terminée (aucun croisement supérieur restant à débloquer).',
+    };
+  }
+  if (!isUsefulDownstream) {
+    return {
+      nodeId: node.id,
+      sex,
+      count,
+      reason: 'Hors objectif courant (conservée pour les générations suivantes).',
     };
   }
 
@@ -919,7 +1028,16 @@ function buildCaptureSuggestions({
     if (!primaryTargetId || !targetNode) continue;
 
     const targetDemand = demand.byNode[primaryTargetId];
-    const useOptiForTarget = targetNode.generation >= policy.optimakinaMinGen;
+    const baseRatePct = computeTargetGenRate(
+      settings.parentLevel,
+      settings.parentLevel,
+      false,
+      policy.almanaxBonusActive
+    );
+    const useOptiForTarget =
+      policy.optimakinaMinGen <= 10 &&
+      targetNode.generation >= policy.optimakinaMinGen &&
+      baseRatePct < policy.optimakinaMaxBaseRate;
     const targetRate = useOptiForTarget
       ? Math.max(
           0.3,
@@ -1062,6 +1180,43 @@ function buildCaptureSuggestions({
   const g2Entries: G2PipelineEntry[] = [];
   const g2ShortageById: Record<string, G2PipelineEntry> = {};
 
+  // Track how many active G2 nodes share each G2+ partner and keep a mutable waiting pool
+  // so a shared partner (e.g. Volkorne Pourpre-Orchidée) is never double-counted across G2 relays.
+  const partnerG2Consumers: Record<string, Set<string>> = {};
+  for (const [pairKey, info] of Object.entries(demand.activePairPriorities)) {
+    const [p1, p2] = pairKey.split('|');
+    const hasG3 = info.targetIds.some((tId) => meta.byId[tId]?.generation === 3);
+    if (!hasG3) continue;
+    if (meta.byId[p1]?.generation === 2) {
+      if (!partnerG2Consumers[p2]) partnerG2Consumers[p2] = new Set();
+      partnerG2Consumers[p2].add(p1);
+    }
+    if (meta.byId[p2]?.generation === 2) {
+      if (!partnerG2Consumers[p1]) partnerG2Consumers[p1] = new Set();
+      partnerG2Consumers[p1].add(p2);
+    }
+  }
+  const remPartnerWaitM: Record<string, number> = {};
+  const remPartnerWaitF: Record<string, number> = {};
+  for (const pId of Object.keys(partnerG2Consumers)) {
+    remPartnerWaitM[pId] = getVirtRem(pId, 'M');
+    remPartnerWaitF[pId] = getVirtRem(pId, 'F');
+  }
+
+  // Sort active G2 candidates by base pairScore DESC before consuming shared remPartnerWaitM/F
+  // so higher-priority G2 relays always claim shared waiting partners first (never meta.nodes order).
+  const activeG2Candidates: {
+    g2: MountNode;
+    g2Demand: NonNullable<DemandAnalysis['byNode'][string]>;
+    basePairScore: number;
+    maxG3Priority: number;
+    g3Pairs: {
+      partnerId: string;
+      g3TargetIds: string[];
+      priorityScore: number;
+    }[];
+  }[] = [];
+
   for (const g2 of meta.nodes) {
     if (g2.generation !== 2) continue;
     const g2Demand = demand.byNode[g2.id];
@@ -1071,6 +1226,76 @@ function buildCaptureSuggestions({
     ) {
       continue;
     }
+
+    const g3Pairs: {
+      partnerId: string;
+      g3TargetIds: string[];
+      priorityScore: number;
+    }[] = [];
+    let hasPartnerWithStock = false;
+    let maxG3Priority = 0;
+
+    for (const [pairKey, info] of Object.entries(demand.activePairPriorities)) {
+      const [p1, p2] = pairKey.split('|');
+      const partnerId = p1 === g2.id ? p2 : p2 === g2.id ? p1 : null;
+      if (!partnerId) continue;
+      const g3TargetIds = info.targetIds.filter(
+        (tId) => meta.byId[tId]?.generation === 3
+      );
+      if (g3TargetIds.length === 0) continue;
+
+      g3Pairs.push({ partnerId, g3TargetIds, priorityScore: info.priorityScore });
+      if (info.priorityScore > maxG3Priority) {
+        maxG3Priority = info.priorityScore;
+      }
+      if (
+        computeProjectedForNode(partnerId, 'M') +
+          computeProjectedForNode(partnerId, 'F') >
+        0
+      ) {
+        hasPartnerWithStock = true;
+      }
+    }
+
+    g3Pairs.sort(
+      (a, b) =>
+        b.priorityScore - a.priorityScore ||
+        a.partnerId.localeCompare(b.partnerId)
+    );
+
+    const hasFallbackG3Child =
+      hasPartnerWithStock ||
+      (meta.childrenByParentId[g2.id] ?? []).some(
+        (c) =>
+          c.generation === 3 &&
+          ((demand.byNode[c.id]?.netBirthsToProduce ?? 0) > 0 ||
+            demand.byNode[c.id]?.isGoalBirth)
+      );
+
+    const basePairScore =
+      (hasFallbackG3Child ? 950 : 700) +
+      (g2Demand.isGoalBirth ? 150 : 0) +
+      g2Demand.unlockedTargets.length * 20;
+
+    activeG2Candidates.push({
+      g2,
+      g2Demand,
+      basePairScore,
+      maxG3Priority,
+      g3Pairs,
+    });
+  }
+
+  activeG2Candidates.sort(
+    (a, b) =>
+      b.basePairScore - a.basePairScore ||
+      b.maxG3Priority - a.maxG3Priority ||
+      b.g2Demand.netBirthsToProduce - a.g2Demand.netBirthsToProduce ||
+      a.g2.id.localeCompare(b.g2.id)
+  );
+
+  for (const cand of activeG2Candidates) {
+    const { g2, g2Demand, g3Pairs } = cand;
 
     const g2ProjM = computeProjectedForNode(g2.id, 'M');
     const g2ProjF = computeProjectedForNode(g2.id, 'F');
@@ -1082,14 +1307,8 @@ function buildCaptureSuggestions({
     let waitingPartnersNeedF = 0;
     const waitingCandidates: WaitingBlockCandidate[] = [];
 
-    for (const [pairKey, info] of Object.entries(demand.activePairPriorities)) {
-      const [p1, p2] = pairKey.split('|');
-      const partnerId = p1 === g2.id ? p2 : p2 === g2.id ? p1 : null;
-      if (!partnerId) continue;
-      const g3TargetId = info.targetIds.find(
-        (tId) => meta.byId[tId]?.generation === 3
-      );
-      if (!g3TargetId) continue;
+    for (const { partnerId, g3TargetIds, priorityScore } of g3Pairs) {
+      const g3TargetId = g3TargetIds[0];
 
       const partnerProjM = computeProjectedForNode(partnerId, 'M');
       const partnerProjF = computeProjectedForNode(partnerId, 'F');
@@ -1106,8 +1325,22 @@ function buildCaptureSuggestions({
 
       const partnerNode = meta.byId[partnerId];
       if (!partnerNode) continue;
-      const partnerWaitM = getVirtRem(partnerId, 'M');
-      const partnerWaitF = getVirtRem(partnerId, 'F');
+      const isSharedPartner = (partnerG2Consumers[partnerId]?.size ?? 0) > 1;
+      const g3NeedCap = isSharedPartner
+        ? g3TargetIds.reduce((sum, tId) => {
+            const tNet = demand.byNode[tId]?.netBirthsToProduce ?? 0;
+            if (tNet <= 0) return sum;
+            return sum + Math.max(1, Math.ceil(tNet / approxRate));
+          }, 0)
+        : Infinity;
+      const rawWaitM = remPartnerWaitM[partnerId] ?? 0;
+      const rawWaitF = remPartnerWaitF[partnerId] ?? 0;
+      const partnerWaitM = Math.min(rawWaitM, g3NeedCap);
+      const partnerWaitF = Math.min(rawWaitF, g3NeedCap);
+      if (isSharedPartner) {
+        remPartnerWaitM[partnerId] = Math.max(0, rawWaitM - partnerWaitM);
+        remPartnerWaitF[partnerId] = Math.max(0, rawWaitF - partnerWaitF);
+      }
       waitingPartnersNeedM += partnerWaitF;
       waitingPartnersNeedF += partnerWaitM;
 
@@ -1118,7 +1351,7 @@ function buildCaptureSuggestions({
           waitingCount: partnerWaitF,
           missingG2Sex: 'M',
           g3TargetNode: meta.byId[g3TargetId],
-          pairPriority: info.priorityScore,
+          pairPriority: priorityScore,
         });
       }
       if (partnerWaitM > 0) {
@@ -1128,7 +1361,7 @@ function buildCaptureSuggestions({
           waitingCount: partnerWaitM,
           missingG2Sex: 'F',
           g3TargetNode: meta.byId[g3TargetId],
-          pairPriority: info.priorityScore,
+          pairPriority: priorityScore,
         });
       }
     }
@@ -1555,11 +1788,9 @@ function buildCaptureSuggestions({
       isDir1: boolean;
     }[] = [];
 
-    if (isG1A) {
-      dirs.push({ activeNode: nodeA, activeSex: 'M', projNode: nodeB, projSex: 'F', isDir1: true });
-      dirs.push({ activeNode: nodeA, activeSex: 'F', projNode: nodeB, projSex: 'M', isDir1: false });
-    }
-    if (isG1B && cand.canonA !== cand.canonB) {
+    dirs.push({ activeNode: nodeA, activeSex: 'M', projNode: nodeB, projSex: 'F', isDir1: true });
+    dirs.push({ activeNode: nodeA, activeSex: 'F', projNode: nodeB, projSex: 'M', isDir1: false });
+    if (cand.canonA !== cand.canonB) {
       dirs.push({ activeNode: nodeB, activeSex: 'F', projNode: nodeA, projSex: 'M', isDir1: true });
       dirs.push({ activeNode: nodeB, activeSex: 'M', projNode: nodeA, projSex: 'F', isDir1: false });
     }

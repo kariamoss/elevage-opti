@@ -225,8 +225,11 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
     expect(restingAmandeM?.reason).toBe('Attend G1 Dorée ♀ → à capturer');
     expect(restingAmandeM?.diagnostic?.unblockAction).toBe('captures');
 
-    // 4) cloningOptimizer must NOT clone saturated amande_rousse; its steriles go to sex_surplus
-    //    while prioritizing rare G2 steriles (amande_doree, doree_rousse)
+    // 4) cloningOptimizer separates true surplus / immediate cloning (pauseCap=4, no totalActive>=6 cliff) / reserve:
+    //    amande_rousse has ideal={M:12, F:12}, active={M:2, F:9}, sterile={M:4, F:6}:
+    //    - F (9 >= pauseCap 4, 9 < ideal 12): 6 steriles kept in reserve (never destroyed, never cloned yet)
+    //    - M (2 < pauseCap 4): 2 identical M cloning pairs allowed up to 4
+    //    - rare G2 steriles (amande_doree, doree_rousse) still form identical cloning pairs
     const cloning = buildCloningPlan(
       'dragodinde',
       stock,
@@ -236,20 +239,32 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
     const g2Cloning = cloning.find((g) => g.generation === 2);
     expect(g2Cloning).toBeDefined();
     expect(
-      g2Cloning!.pairs.some(
-        (p) =>
-          p.left.nodeId === 'amande_rousse' || p.right.nodeId === 'amande_rousse'
+      g2Cloning!.extractions.some(
+        (e) => e.nodeId === 'amande_rousse' && e.reason === 'sex_surplus'
       )
     ).toBe(false);
-    const amandeRousseExtractions = g2Cloning!.extractions.filter(
-      (e) => e.nodeId === 'amande_rousse' && e.reason === 'sex_surplus'
-    );
+    expect(g2Cloning!.heldForNextCycle).toEqual([
+      {
+        nodeId: 'amande_rousse',
+        sex: 'F',
+        count: 6,
+        reason: '9 ♀ non stériles, sans partenaire',
+      },
+    ]);
     expect(
-      amandeRousseExtractions.reduce((s, e) => s + e.count, 0)
-    ).toBe(10);
+      g2Cloning!.pairs.some(
+        (p) =>
+          p.left.nodeId === 'amande_rousse' &&
+          p.left.sex === 'F'
+      )
+    ).toBe(false);
     expect(
-      amandeRousseExtractions.some((e) =>
-        e.reasonLabel.includes('Couleur déjà en excédent')
+      g2Cloning!.pairs.some(
+        (p) =>
+          p.kind === 'identical' &&
+          p.left.nodeId === 'amande_rousse' &&
+          p.left.sex === 'M' &&
+          p.repeatCount === 2
       )
     ).toBe(true);
 
@@ -377,7 +392,8 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
     );
     expect(restingWithPair?.diagnostic?.unblockAction).toBe('cloning');
 
-    // Cloning with odd amande_doree M + salvageOddSterile5050 must use saturated amande_rousse as 50/50 donor!
+    // Cloning keeps amande_rousse F (active 9 < ideal 12) in reserve (never destroyed as salvage donor),
+    // and pairs odd amande_doree M (1) with useful amande_rousse M (1, since active 2 < pauseCap 4) as mixed_useful!
     const cloning = buildCloningPlan(
       'dragodinde',
       stock,
@@ -385,10 +401,21 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
       salvageSettings
     );
     const g2 = cloning.find((g) => g.generation === 2)!;
-    const salvagePair = g2.pairs.find((p) => p.kind === 'salvage_50_50');
-    expect(salvagePair).toBeDefined();
-    expect(salvagePair?.left).toEqual({ nodeId: 'amande_doree', sex: 'M' });
-    expect(salvagePair?.right.nodeId).toBe('amande_rousse');
+    expect(g2.extractions).toHaveLength(0);
+    expect(g2.heldForNextCycle).toEqual([
+      {
+        nodeId: 'amande_rousse',
+        sex: 'F',
+        count: 3,
+        reason: '9 ♀ non stériles, sans partenaire',
+      },
+    ]);
+    const mixedPair = g2.pairs.find((p) => p.kind === 'mixed_useful');
+    expect(mixedPair).toBeDefined();
+    expect([mixedPair?.left, mixedPair?.right]).toEqual([
+      { nodeId: 'amande_doree', sex: 'M' },
+      { nodeId: 'amande_rousse', sex: 'M' },
+    ]);
   });
 
   it('prevents saturated G2 bias and reports clear resting diagnostics on Muldos and Volkornes', () => {
@@ -426,12 +453,26 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
       DEFAULT_SETTINGS
     );
     const muldoG2 = muldoCloning.find((g) => g.generation === 2)!;
+    // dore_pourpre F (9 active >= ideal 6) goes to true sex_surplus extraction, never cloned
     expect(
       muldoG2.pairs.some(
-        (p) =>
-          p.left.nodeId === 'dore_pourpre' || p.right.nodeId === 'dore_pourpre'
+        (p) => p.left.nodeId === 'dore_pourpre' && p.left.sex === 'F'
       )
     ).toBe(false);
+    expect(muldoG2.extractions).toEqual([
+      expect.objectContaining({
+        nodeId: 'dore_pourpre',
+        sex: 'F',
+        count: 4,
+        reason: 'sex_surplus',
+      }),
+    ]);
+    // dore_pourpre M (2 active < pauseCap 4) and dore_indigo M both form identical pairs
+    expect(
+      muldoG2.pairs.some(
+        (p) => p.left.nodeId === 'dore_pourpre' && p.left.sex === 'M'
+      )
+    ).toBe(true);
     expect(
       muldoG2.pairs.some((p) => p.left.nodeId === 'dore_indigo')
     ).toBe(true);
@@ -470,13 +511,20 @@ describe('End-to-end bottleneck optimization (demand, captures, resting, cloning
       DEFAULT_SETTINGS
     );
     const volkG2 = volkCloning.find((g) => g.generation === 2)!;
+    // orchidee_pourpre F (9 active < ideal 12) stays in reserve (not destroyed, not cloned)
     expect(
       volkG2.pairs.some(
-        (p) =>
-          p.left.nodeId === 'orchidee_pourpre' ||
-          p.right.nodeId === 'orchidee_pourpre'
+        (p) => p.left.nodeId === 'orchidee_pourpre' && p.left.sex === 'F'
       )
     ).toBe(false);
+    expect(volkG2.heldForNextCycle).toEqual([
+      {
+        nodeId: 'orchidee_pourpre',
+        sex: 'F',
+        count: 2,
+        reason: '9 ♀ non stériles, sans partenaire',
+      },
+    ]);
     expect(
       volkG2.pairs.some((p) => p.left.nodeId === 'indigo_pourpre')
     ).toBe(true);

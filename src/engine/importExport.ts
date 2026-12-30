@@ -92,7 +92,7 @@ function recordSummaryMounts(
  * (multi-species, multi-filter batches).
  */
 export function buildUniversalOcrPrompt(): string {
-  return `Tu es un assistant OCR pour l'interface d'élevage Dofus 3.7 (panneau COULEURS).
+  return `Tu es un assistant OCR pour l'interface d'élevage Dofus (panneau COULEURS).
 Je vais te fournir un ou plusieurs lots de captures d'écran correspondant à différents filtres parmi : "total", "total_male", "feconde", "feconde_male", "fertile", "fertile_male", "non_feconde", "non_feconde_male", "sterile", "sterile_male" ("fertile" = filtre natif Fertile / Enclos).
 
 Règles strictes :
@@ -124,6 +124,22 @@ Format attendu :
 function clampInt(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
   return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+function parseStrictCount(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0 || !Number.isInteger(raw)) return null;
+    return clampInt(raw, 0, 99999);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || !Number.isInteger(parsed)) return null;
+    return clampInt(parsed, 0, 99999);
+  }
+  return null;
 }
 
 interface FecondDrop {
@@ -191,17 +207,18 @@ function resolveFallbackMales(
   }
 
   if (mode === 'keep' && existingStocks) {
-    const prev = existingStocks[species]?.[nodeId]?.[status];
+    const prevNode = existingStocks[species]?.[nodeId];
+    const prev = prevNode?.[status];
     if (prev) {
       const prevTotal = prev.M + prev.F;
+      const prevExact = !prevNode?.sexEstimated?.[status];
       if (prevTotal > 0) {
         const ratio = prev.M / prevTotal;
         return {
           males: clampInt(Math.round(count * ratio), 0, count),
-          estimated: false,
+          estimated: !(count === prevTotal && prevExact),
         };
       }
-      return { males: 0, estimated: false };
     }
   }
 
@@ -244,7 +261,13 @@ function parseUnifiedBatches(
         continue;
       }
 
-      const count = Math.max(0, Math.round(Number(rec.count ?? 0)));
+      const count = parseStrictCount(rec.count);
+      if (count === null) {
+        warnings.push(
+          `[${key}] Compteur invalide ignoré pour "${rawLabel}" : "${String(rec.count)}"`
+        );
+        continue;
+      }
       const compositeKey = `${resolved.species}::${resolved.node_id}`;
       let entry = mountMap.get(compositeKey);
       if (!entry) {
@@ -682,7 +705,14 @@ export function parseStableImportJson(
     if (options.malesOnlyPass && options.existingStocks) {
       const prev = options.existingStocks[sp]?.[nodeId]?.[status] ?? { M: 0, F: 0 };
       const prevTotal = prev.M + prev.F;
-      const malesCount = clampInt(Number(rec.males ?? rec.count ?? 0), 0, prevTotal);
+      const rawMales = parseStrictCount(rec.males ?? rec.count);
+      if (rawMales === null) {
+        warnings.push(
+          `Compteur mâles invalide ignoré pour "${rawKey}" : "${String(rec.males ?? rec.count)}"`
+        );
+        continue;
+      }
+      const malesCount = clampInt(rawMales, 0, prevTotal);
       entries.push({
         species: sp,
         nodeId,
@@ -697,9 +727,13 @@ export function parseStableImportJson(
       continue;
     }
 
-    if (typeof rec.males === 'number' && typeof rec.females === 'number') {
-      const m = Math.max(0, Math.round(rec.males));
-      const f = Math.max(0, Math.round(rec.females));
+    if (rec.males !== undefined && rec.females !== undefined) {
+      const m = parseStrictCount(rec.males);
+      const f = parseStrictCount(rec.females);
+      if (m === null || f === null) {
+        warnings.push(`Compteur invalide ignoré pour "${rawKey}".`);
+        continue;
+      }
       entries.push({
         species: sp,
         nodeId,
@@ -712,11 +746,24 @@ export function parseStableImportJson(
       touchedStatusesMap[sp].add(status);
       recordSummaryMounts(emptySummary, sp, status, m + f, false);
     } else {
-      const total = Math.max(0, Math.round(Number(rec.count ?? 0)));
+      const total = parseStrictCount(rec.count);
+      if (total === null) {
+        warnings.push(
+          `Compteur invalide ignoré pour "${rawKey}" : "${String(rec.count)}"`
+        );
+        continue;
+      }
       let males: number;
       let est = false;
       if (rec.males !== undefined) {
-        males = clampInt(Number(rec.males), 0, total);
+        const parsedMales = parseStrictCount(rec.males);
+        if (parsedMales === null) {
+          warnings.push(
+            `Compteur mâles invalide ignoré pour "${rawKey}" : "${String(rec.males)}"`
+          );
+          continue;
+        }
+        males = clampInt(parsedMales, 0, total);
       } else {
         const fb = resolveFallbackMales(
           total,

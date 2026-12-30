@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { stabilizeCloningPairsOrder } from '../components/phases/CloningPhase';
+import { SPECIES_REGISTRY } from '../data';
 import {
   buildCloningPlan,
   getCloningPairDisplayBucket,
 } from '../engine/cloningOptimizer';
-import { analyzeSpeciesDemand, getDirectDependentChildren } from '../engine/demandSolver';
+import { analyzeSpeciesDemand, DemandAnalysis, getDirectDependentChildren } from '../engine/demandSolver';
 import { MakinaPolicy, SpeciesAchievements, SpeciesSettings, SpeciesStock } from '../types/breeding';
+
+function allBirthsExcept(species: 'dragodinde' | 'muldo' | 'volkorne', missingIds: string[]): Record<string, boolean> {
+  const missing = new Set(missingIds);
+  const births: Record<string, boolean> = {};
+  for (const node of SPECIES_REGISTRY[species].nodes) {
+    if (node.generation >= 2 && !missing.has(node.id)) {
+      births[node.id] = true;
+    }
+  }
+  return births;
+}
 
 const POLICY: MakinaPolicy = {
   optimakinaMinGen: 7,
@@ -27,7 +39,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
   it('sends G10 sterile mounts and completed-branch mounts to Extraction while forming 100% identical pairs on useful mounts', () => {
     // Suppose only G3 Indigo is missing on Dragodindes (all other achievements obtained!)
     // Indigo requires amande_doree x amande_rousse -> so doree_rousse has 0 downstream demand!
-    const births: Record<string, boolean> = {};
+    const births = allBirthsExcept('dragodinde', ['indigo']);
     // Target specifically 'indigo' so only indigo's ancestors are useful
     const targetedSettings: SpeciesSettings = {
       ...SETTINGS,
@@ -107,7 +119,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const demand = analyzeSpeciesDemand(
       'dragodinde',
       stock,
-      { captures: {}, births: {} },
+      { captures: {}, births: allBirthsExcept('dragodinde', ['indigo']) },
       targetedSettings,
       POLICY
     );
@@ -153,7 +165,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const demand = analyzeSpeciesDemand(
       'dragodinde',
       stock,
-      { captures: {}, births: {} },
+      { captures: {}, births: allBirthsExcept('dragodinde', ['indigo']) },
       targetedSettings,
       POLICY
     );
@@ -166,7 +178,9 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     expect(g2Plan.extractions[0].nodeId).toBe('amande_doree');
     expect(g2Plan.extractions[0].sex).toBe('M');
     expect(g2Plan.extractions[0].count).toBe(2);
-    expect(g2Plan.extractions[0].reasonLabel).toContain('besoin 0 ♂');
+    expect(g2Plan.extractions[0].reasonLabel).toBe(
+      'Sexe non requis pour les prochains croisements.'
+    );
   });
 
   it('sorts cloning pairs deterministically by display bucket (0..4), keeping priorityScore intact', () => {
@@ -197,7 +211,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const demand = analyzeSpeciesDemand(
       'dragodinde',
       stock,
-      { captures: {}, births: {} },
+      { captures: {}, births: allBirthsExcept('dragodinde', ['indigo']) },
       targetedSettings,
       POLICY
     );
@@ -434,6 +448,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
             downstreamGrossNeed: 10,
             hasActiveChildInAnyRecipe: true,
             isUsefulDownstream: true,
+            isUsefulForAnyMissingAchievement: true,
             netBirthsToProduce: 0,
             chosenRecipe: null,
             rankedRecipes: [],
@@ -514,7 +529,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     ]);
   });
 
-  it('getDirectDependentChildren returns only G+1 active children (never G10 totals)', () => {
+  it('getDirectDependentChildren returns all direct recipe children including cross-gen jumps', () => {
     const demand = analyzeSpeciesDemand(
       'dragodinde',
       {},
@@ -524,7 +539,11 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     );
     const direct = getDirectDependentChildren('dragodinde', 'amande', demand);
     expect(direct.length).toBeGreaterThan(0);
-    expect(direct.every((c) => c.generation === 2)).toBe(true);
+    const expectedIds = new Set(
+      (SPECIES_REGISTRY.dragodinde.childrenByParentId['amande'] ?? []).map((c) => c.id)
+    );
+    expect(direct.every((c) => expectedIds.has(c.id))).toBe(true);
+    expect(direct.some((c) => c.generation > 2)).toBe(true);
   });
 
   it('stabilizeCloningPairsOrder prevents rows from jumping when Valider +1 lowers priorityScore', () => {
@@ -719,7 +738,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const demand = analyzeSpeciesDemand(
       'dragodinde',
       stock,
-      { captures: {}, births: {} },
+      { captures: {}, births: allBirthsExcept('dragodinde', ['indigo']) },
       targetedSettings,
       POLICY
     );
@@ -872,7 +891,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const demand = analyzeSpeciesDemand(
       'dragodinde',
       stock,
-      { captures: {}, births: {} },
+      { captures: {}, births: allBirthsExcept('dragodinde', ['indigo']) },
       targetedSettings,
       POLICY
     );
@@ -994,7 +1013,7 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
     const demand = analyzeSpeciesDemand(
       'dragodinde',
       stock,
-      { captures: {}, births: {} },
+      { captures: {}, births: allBirthsExcept('dragodinde', ['indigo']) },
       targetedSettings,
       POLICY
     );
@@ -1039,5 +1058,213 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
         expectedResources: 10,
       }),
     ]);
+  });
+
+  describe('3-level surplus separation (immediate clone / reserve / true sex_surplus)', () => {
+    const makeDemand = (
+      idealM: number,
+      idealF: number,
+      withPartnerPair = false
+    ): DemandAnalysis => {
+      const activePairPriorities: DemandAnalysis['activePairPriorities'] = withPartnerPair
+        ? { 'ebene_orchidee|indigo_pourpre': { targetIds: ['amande'], priorityScore: 1000 } }
+        : {};
+      return {
+        activeGoalIds: [],
+        activePairPriorities,
+        byNode: {
+          indigo_pourpre: {
+            nodeId: 'indigo_pourpre',
+            isGoalBirth: false,
+            downstreamGrossNeed: idealM + idealF,
+            hasActiveChildInAnyRecipe: true,
+            isUsefulDownstream: true,
+            isUsefulForAnyMissingAchievement: true,
+            netBirthsToProduce: 0,
+            chosenRecipe: null,
+            rankedRecipes: [],
+            unlockedTargets: ['amande'],
+            idealUsefulSex: { M: idealM, F: idealF },
+          },
+        },
+      };
+    };
+
+    it('G2 Indigo-Pourpre: holds useful steriles in reserve instead of sending them to sex_surplus when partner is missing', () => {
+      const stock: SpeciesStock = {
+        indigo_pourpre: {
+          fecond: { M: 4, F: 1 },
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 3, F: 0 },
+        },
+      };
+
+      const cloning = buildCloningPlan('muldo', stock, makeDemand(6, 1), {
+        ...SETTINGS,
+        salvageOddSterile5050: true,
+      });
+      const g2Plan = cloning.find((p) => p.generation === 2)!;
+
+      // activeM=4 < idealM=6, pauseCap=4 -> 0 sex_surplus extraction, 0 cloning pair, all 3 M held in reserve
+      expect(g2Plan.extractions.filter((e) => e.reason === 'sex_surplus')).toHaveLength(0);
+      expect(g2Plan.pairs).toHaveLength(0);
+      expect(g2Plan.heldForNextCycle).toEqual([
+        {
+          nodeId: 'indigo_pourpre',
+          sex: 'M',
+          count: 3,
+          reason: '4 ♂ non stériles, sans partenaire',
+        },
+      ]);
+    });
+
+    it('sends steriles to sex_surplus with clear copy when active already covers ideal (true surplus)', () => {
+      const stock: SpeciesStock = {
+        indigo_pourpre: {
+          fecond: { M: 4, F: 1 },
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 3, F: 0 },
+        },
+      };
+
+      const cloning = buildCloningPlan('muldo', stock, makeDemand(4, 1), SETTINGS);
+      const g2Plan = cloning.find((p) => p.generation === 2)!;
+
+      expect(g2Plan.pairs).toHaveLength(0);
+      expect(g2Plan.heldForNextCycle).toHaveLength(0);
+      expect(g2Plan.extractions).toEqual([
+        expect.objectContaining({
+          nodeId: 'indigo_pourpre',
+          sex: 'M',
+          count: 3,
+          reason: 'sex_surplus',
+          reasonLabel: 'Quota couvert : 4 ♂ non stériles déjà conservés (4 requis).',
+        }),
+      ]);
+    });
+
+    it('explains surplus beyond treeDeficit * 2 clearly when active < ideal', () => {
+      const stock: SpeciesStock = {
+        indigo_pourpre: {
+          fecond: { M: 4, F: 1 },
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 5, F: 0 }, // treeDeficit=2 -> maxUsefulForTree=4 -> 1 true surplus, 4 in reserve
+        },
+      };
+
+      const cloning = buildCloningPlan('muldo', stock, makeDemand(6, 1), SETTINGS);
+      const g2Plan = cloning.find((p) => p.generation === 2)!;
+
+      expect(g2Plan.pairs).toHaveLength(0);
+      expect(g2Plan.heldForNextCycle).toEqual([
+        {
+          nodeId: 'indigo_pourpre',
+          sex: 'M',
+          count: 4,
+          reason: '4 ♂ non stériles, sans partenaire',
+        },
+      ]);
+      expect(g2Plan.extractions).toEqual([
+        expect.objectContaining({
+          nodeId: 'indigo_pourpre',
+          sex: 'M',
+          count: 1,
+          reason: 'sex_surplus',
+          reasonLabel: 'Surplus stérile : 4 stériles conservées pour combler 2 ♂ manquants.',
+        }),
+      ]);
+    });
+
+    it('has no cliff at totalActive = 6 (4M + 1F vs 4M + 2F behaves identically for M)', () => {
+      const demand = makeDemand(6, 2);
+
+      const stockTotal5: SpeciesStock = {
+        indigo_pourpre: {
+          fecond: { M: 4, F: 1 }, // totalActive = 5
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 3, F: 0 },
+        },
+      };
+      const stockTotal6: SpeciesStock = {
+        indigo_pourpre: {
+          fecond: { M: 4, F: 2 }, // totalActive = 6
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 3, F: 0 },
+        },
+      };
+
+      const g2At5 = buildCloningPlan('muldo', stockTotal5, demand, SETTINGS).find(
+        (p) => p.generation === 2
+      )!;
+      const g2At6 = buildCloningPlan('muldo', stockTotal6, demand, SETTINGS).find(
+        (p) => p.generation === 2
+      )!;
+
+      expect(g2At5.extractions).toHaveLength(0);
+      expect(g2At6.extractions).toHaveLength(0);
+      expect(g2At5.pairs).toHaveLength(0);
+      expect(g2At6.pairs).toHaveLength(0);
+      expect(g2At6.heldForNextCycle).toEqual(g2At5.heldForNextCycle);
+    });
+
+    it('automatically promotes reserved steriles back to cloning pairs when partner arrives or activeM drops', () => {
+      // Case A: partnerActiveOpp(M) goes from 0 to 3 -> pauseCap becomes max(4, 3 + 2) = 5 -> cloneDeficitM = 1 -> keepNowM = 2
+      const stockWithPartner: SpeciesStock = {
+        indigo_pourpre: {
+          fecond: { M: 4, F: 1 },
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 3, F: 0 },
+        },
+        ebene_orchidee: {
+          fecond: { M: 0, F: 3 },
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 0, F: 0 },
+        },
+      };
+      const g2WithPartner = buildCloningPlan(
+        'muldo',
+        stockWithPartner,
+        makeDemand(6, 1, true),
+        SETTINGS
+      ).find((p) => p.generation === 2)!;
+
+      expect(g2WithPartner.extractions).toHaveLength(0);
+      expect(g2WithPartner.pairs).toHaveLength(1);
+      expect(g2WithPartner.pairs[0].kind).toBe('identical');
+      expect(g2WithPartner.pairs[0].left).toEqual({ nodeId: 'indigo_pourpre', sex: 'M' });
+      expect(g2WithPartner.pairs[0].repeatCount).toBe(1); // 2 steriles cloned now
+      expect(g2WithPartner.heldForNextCycle).toEqual([
+        {
+          nodeId: 'indigo_pourpre',
+          sex: 'M',
+          count: 1,
+          reason: '4 ♂ non stériles, sans partenaire',
+        },
+      ]);
+
+      // Case B: activeM drops from 4 to 2 (without partner) -> pauseCap=4 -> cloneDeficitM=2 -> keepNowM=3 (1 pair + 1 odd held)
+      const stockLowerActive: SpeciesStock = {
+        indigo_pourpre: {
+          fecond: { M: 2, F: 1 },
+          fertile: { M: 0, F: 0 },
+          sterile: { M: 3, F: 0 },
+        },
+      };
+      const g2LowerActive = buildCloningPlan(
+        'muldo',
+        stockLowerActive,
+        makeDemand(6, 1),
+        SETTINGS
+      ).find((p) => p.generation === 2)!;
+
+      expect(g2LowerActive.extractions).toHaveLength(0);
+      expect(g2LowerActive.pairs).toHaveLength(1);
+      expect(g2LowerActive.pairs[0].kind).toBe('identical');
+      expect(g2LowerActive.pairs[0].left).toEqual({ nodeId: 'indigo_pourpre', sex: 'M' });
+      expect(g2LowerActive.pairs[0].repeatCount).toBe(1);
+      expect(g2LowerActive.heldForNextCycle).toEqual([
+        { nodeId: 'indigo_pourpre', sex: 'M' }, // 1 odd useful sterile kept safe
+      ]);
+    });
   });
 });

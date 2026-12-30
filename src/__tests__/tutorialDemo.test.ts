@@ -8,9 +8,13 @@ import {
 import {
   buildBeginnerTransitionState,
   getEffectiveMakinaPolicy,
+  hasAnyRealStock,
   hydratePersistedState,
+  normalizeGuideProgress,
   resolveInitialSession,
   shouldPersistBreedingState,
+  withGuideChapterVisited,
+  withGuideProgressDeactivated,
 } from '../store/useBreedingStore';
 import { TUTORIAL_STEPS } from '../components/common/TutorialOverlay';
 
@@ -174,7 +178,10 @@ describe('demoTutorialState & first-visit session resolution', () => {
     });
   });
 
-  it('orders TUTORIAL_STEPS chronologically: stable (+ captures) -> enclosure -> mating -> cloning', () => {
+  it('orders the 8 TUTORIAL_STEPS chronologically without forced transitions', () => {
+    expect(TUTORIAL_STEPS).toHaveLength(8);
+    expect(TUTORIAL_STEPS.every((s) => !s.advanceOnClickTarget)).toBe(true);
+
     const tabSequence = TUTORIAL_STEPS.map((s) => s.requiredTab).filter(
       (tab, idx, arr) => idx === 0 || arr[idx - 1] !== tab
     );
@@ -183,6 +190,60 @@ describe('demoTutorialState & first-visit session resolution', () => {
     const captureStep = TUTORIAL_STEPS.find((s) => s.id === 'stable-captures');
     expect(captureStep?.requiredTab).toBe('stable');
     expect(captureStep?.requiredStableSubTab).toBe('captures');
+
+    const lastStep = TUTORIAL_STEPS[TUTORIAL_STEPS.length - 1];
+    expect(lastStep.id).toBe('enclos-timers');
+    expect(lastStep.targetSelector).toBe('[data-tutorial="workspace-mode-enclos"]');
+  });
+
+  it('tracks beginner guideProgress breadcrumb, visited chapters, and auto-deactivation', () => {
+    const start = createEmptyBreedingState('dragodinde');
+    const guideStart = buildBeginnerTransitionState(start, null, 'guide');
+    expect(guideStart.nextState.activeTab).toBe('guide');
+    expect(guideStart.nextState.onboarding.guideProgress).toEqual({
+      active: true,
+      lastChapter: 1,
+      visitedChapters: [1],
+    });
+
+    const visitedCh2 = withGuideChapterVisited(guideStart.nextState.onboarding, 2);
+    expect(visitedCh2.guideProgress).toEqual({
+      active: true,
+      lastChapter: 2,
+      visitedChapters: [1, 2],
+    });
+
+    const visitedCh2Again = withGuideChapterVisited(visitedCh2, 2);
+    expect(visitedCh2Again).toBe(visitedCh2);
+
+    const deactivated = withGuideProgressDeactivated(visitedCh2);
+    expect(deactivated.guideProgress).toEqual({
+      active: false,
+      lastChapter: 2,
+      visitedChapters: [1, 2],
+    });
+
+    // Normalized persistence clamps invalid chapter values and deduplicates
+    expect(
+      normalizeGuideProgress({
+        active: true,
+        lastChapter: 3,
+        visitedChapters: [3, 1, 99, 1, 2],
+      })
+    ).toEqual({
+      active: true,
+      lastChapter: 3,
+      visitedChapters: [1, 2, 3],
+    });
+
+    // Real stock detection across all species
+    expect(hasAnyRealStock(start)).toBe(false);
+    start.stocks.dragodinde.amande = {
+      fecond: { M: 0, F: 0 },
+      fertile: { M: 1, F: 0 },
+      sterile: { M: 0, F: 0 },
+    };
+    expect(hasAnyRealStock(start)).toBe(true);
   });
 
   it('never persists demo state to STORAGE_KEY and preserves real data if refreshed during demo', () => {

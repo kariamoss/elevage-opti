@@ -141,6 +141,7 @@ export function evaluateMakinaRecommendation(
 
   // 3. Rare G5 odd monocolor jump with scarce attempts (<= 2 pairs)
   if (
+    policy.optimakinaMinGen <= 10 &&
     policy.enableOddG5Optimakina &&
     targetGen === 5 &&
     isOddMonocolorJump &&

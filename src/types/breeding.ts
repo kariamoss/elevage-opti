@@ -103,6 +103,11 @@ export interface CloningSide {
   sex: Sex;
 }
 
+export interface HeldCloningMount extends CloningSide {
+  count?: number;
+  reason?: string;
+}
+
 export interface CloningPairPlan {
   id: string;
   generation: number;
@@ -129,7 +134,7 @@ export interface GenerationCloningPlan {
   extractions: ExtractionItem[];
   fertileExtractions: ExtractionItem[];
   pairs: CloningPairPlan[];
-  heldForNextCycle: CloningSide[]; // Odd useful sterile kept safe when salvageOddSterile5050 is false
+  heldForNextCycle: HeldCloningMount[]; // Reserve steriles waiting for a partner or odd useful sterile kept safe
   estimatedSteriles: EstimatedSterileItem[];
 }
 

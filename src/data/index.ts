@@ -53,10 +53,10 @@ function expandSlugVariants(slug: string): string[] {
   return [slug];
 }
 
-function buildCaptureTravel(zaap: string, destination: string): CaptureTravelCommands {
+function buildCaptureTravel(destination: string): CaptureTravelCommands {
   return {
-    display: `/zaap ${zaap};/travel ${destination}`,
-    copy: `/zaap ${zaap};/zaap ${zaap};/travel ${destination}`,
+    display: `/travel ${destination}`,
+    copy: `/travel ${destination}`,
   };
 }
 
@@ -151,7 +151,7 @@ export const SPECIES_REGISTRY: Record<SpeciesId, SpeciesMetadata> = {
     'Dragodindes',
     'une Dragodinde',
     'Territoire des dragodindes sauvages',
-    buildCaptureTravel('-16,1', '-16,-2'),
+    buildCaptureTravel('-16,-2'),
     'Neurones de dragodinde',
     '400 Vitalité',
     'amber',
@@ -163,7 +163,7 @@ export const SPECIES_REGISTRY: Record<SpeciesId, SpeciesMetadata> = {
     'Muldos',
     'un Muldo',
     'Bassin des Muldos',
-    buildCaptureTravel('10,22', '19,18'),
+    buildCaptureTravel('19,18'),
     'Ambres de muldo',
     '1 PM',
     'cyan',
@@ -175,7 +175,7 @@ export const SPECIES_REGISTRY: Record<SpeciesId, SpeciesMetadata> = {
     'Volkornes',
     'un Volkorne',
     'Haras de Brâkmar',
-    buildCaptureTravel('-26,37', '-26,41'),
+    buildCaptureTravel('-26,41'),
     'Cornes de volkorne',
     '1 PA',
     'fuchsia',
