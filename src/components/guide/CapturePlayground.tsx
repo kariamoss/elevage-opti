@@ -101,7 +101,7 @@ export const CapturePlayground: React.FC = () => {
     <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
       <div className="space-y-1">
         <h2 className="text-base font-bold text-[#f4f4f5]">
-          Comment fonctionne une capture en 3.7 ?
+          Comment fonctionne une capture ?
         </h2>
         <p className="text-xs sm:text-[0.8125rem] leading-relaxed text-[#a1a1aa]">
           Oublie le donjon Koulosse : dès que tu équipes un filet dans ton emplacement de
@@ -276,11 +276,32 @@ export const CapturePlayground: React.FC = () => {
           </div>
         </div>
 
-        {stage === 'captured' && net.multiplier === 2 && (
+        {stage === 'captured' && (
           <p className="animate-guide-pop mt-4 rounded-lg border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
-            <strong>Tu as remarqué ?</strong> Avec un filet Multiplicateur (×2), chaque copie tire
-            son sexe indépendamment — relance le combat pour voir un couple ♂ + ♀ tomber d&apos;un
-            seul coup !
+            <strong>Tu as remarqué ?</strong>{' '}
+            {net.id === 'multi-renforce' ? (
+              <>
+                Avec un filet <strong>{net.name}</strong> (zone 3 PO · ×2), chaque monture de la
+                zone est dupliquée et chaque copie tire son sexe indépendamment — relance le combat
+                pour voir un mix ♂ / ♀ tomber d&apos;un seul coup !
+              </>
+            ) : net.id === 'multi' ? (
+              <>
+                Avec un filet <strong>{net.name}</strong> (×2), chaque copie tire son sexe
+                indépendamment — relance le combat pour voir un couple ♂ + ♀ tomber d&apos;un seul
+                coup !
+              </>
+            ) : net.id === 'renforce' ? (
+              <>
+                Avec un filet <strong>{net.name}</strong> (zone 3 PO), tu captures toutes les
+                montures sauvages proches en un seul lancer, chacune avec son propre tirage de sexe.
+              </>
+            ) : (
+              <>
+                Avec un filet <strong>{net.name}</strong>, tu captures 1 monture sauvage par combat
+                avec un tirage 50 % ♂ / 50 % ♀.
+              </>
+            )}
           </p>
         )}
       </div>

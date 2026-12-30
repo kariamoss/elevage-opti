@@ -149,6 +149,10 @@ const ITEM_TASKS = [
     queries: ['Animakina'],
   },
   {
+    file: 'kromakina.png',
+    queries: ['Kromakina'],
+  },
+  {
     file: 'geneton.png',
     queries: ['Généton'],
   },

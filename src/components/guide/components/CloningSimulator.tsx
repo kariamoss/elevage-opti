@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Dices } from 'lucide-react';
+import { ArrowRight, Dices, Sparkles } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../../data';
 import { SpeciesId } from '../../../types/breeding';
+import { DofusAssetIcon } from '../../common/DofusAssetIcon';
 import { MountBadge } from '../../common/MountBadge';
 import { SexIcon } from '../../common/SexIcon';
 
@@ -76,13 +77,20 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
   return (
     <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
       <div className="space-y-1">
-        <h2 className="text-base font-bold text-[#f4f4f5]">
-          Labo de clonage 2 → 1
+        <h2 className="flex items-center gap-3 text-base font-bold text-[#f4f4f5]">
+          <DofusAssetIcon
+            src="/assets/dofus/ui-clonage.png"
+            alt=""
+            size={52}
+            className="h-12 w-12 shrink-0"
+          />
+          <span>Clonage</span>
         </h2>
         <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
-          Le clonage garde une copie exacte (couleur, sexe et généalogie) d&apos;une des deux
-          montures <strong className="text-[#f4f4f5]">Stériles</strong> choisies : 100 % si elles
-          sont identiques, sinon 50/50 entre les deux.
+          Après chaque accouplement, les deux parents deviennent{' '}
+          <strong className="text-[#f4f4f5]">Stériles</strong>. Le clonage garde une copie exacte
+          (couleur, sexe et généalogie) d&apos;une des deux montures Stériles choisies : 100 % si
+          elles sont identiques, sinon 50/50 entre les deux.
         </p>
       </div>
 
@@ -149,7 +157,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
             <button
               type="button"
               onClick={rollClone}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-2.5 py-1 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-2.5 py-1 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b82e]/60"
             >
               <Dices className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Tester</span>
@@ -192,6 +200,16 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
             </div>
           )}
         </div>
+      </div>
+
+      <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
+        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+        <span>
+          <strong className="text-emerald-100">Maximum de clones garantis :</strong> l&apos;outil
+          te propose le clonage de tes paires identiques (100 % sûr), regroupe les stériles isolées
+          par même sexe pour limiter le hasard, et rééquilibre tes mâles et femelles pour les
+          prochains accouplements.
+        </span>
       </div>
     </section>
   );

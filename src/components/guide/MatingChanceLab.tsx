@@ -153,8 +153,8 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
               onClick={() => setOptimakina((v) => !v)}
               className={`group flex h-16 w-16 items-center justify-center rounded-xl border transition ${
                 optimakina
-                  ? 'border-white/[0.28] bg-[#27272a]'
-                  : 'border-dashed border-white/25 bg-[#151820] hover:border-white/50'
+                  ? 'border-[#f5b82e] bg-[#27272a]'
+                  : 'border-dashed border-[#f5b82e]/60 bg-[#151820] hover:border-[#f5b82e]'
               }`}
             >
               <DofusAssetIcon

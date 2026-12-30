@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { Flame, RotateCcw } from 'lucide-react';
-import { TIERS } from '../../engine/enclosTimers';
+import {
+  DEFAULT_RATES_10S,
+  TIERS,
+  calcDrainMeta,
+  fmtDurationExact,
+} from '../../engine/enclosTimers';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 
 const MAX_FUEL = 200_000;
@@ -12,48 +17,28 @@ const FUEL_ITEMS = [
   { tierIdx: 3, add: 20_000, icon: '/assets/dofus/carburant-elixir.png', ratePer10s: 40 },
 ] as const;
 
-const TIER_BOUNDS = [
-  { start: 0, end: 80_000, rate: 10 },
-  { start: 80_000, end: 140_000, rate: 20 },
-  { start: 140_000, end: 180_000, rate: 30 },
-  { start: 180_000, end: 200_000, rate: 40 },
-] as const;
-
-function computeDrainSeconds(fuel: number): number {
-  let seconds = 0;
-  for (const b of TIER_BOUNDS) {
-    const inside = Math.max(0, Math.min(fuel, b.end) - b.start);
-    if (inside > 0) {
-      seconds += (inside / b.rate) * 10;
-    }
-  }
-  return Math.round(seconds);
-}
-
-function formatDuration(totalSec: number): string {
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
-  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
-  return `${s}s`;
-}
-
-function getCurrentTierIndex(fuel: number): number {
-  if (fuel > 180_000) return 3;
-  if (fuel > 140_000) return 2;
-  if (fuel > 80_000) return 1;
-  return 0;
+export function computeFuelTankSummary(fuel: number) {
+  const clampedFuel = Math.max(0, Math.min(MAX_FUEL, Math.round(fuel)));
+  const drain = calcDrainMeta(clampedFuel, DEFAULT_RATES_10S);
+  const curTier = drain.curTier;
+  return {
+    fuel: clampedFuel,
+    isEmpty: curTier === null,
+    curTier,
+    speedMult: curTier ? curTier.idx + 1 : 0,
+    ratePer10s: curTier ? DEFAULT_RATES_10S[curTier.idx] : 0,
+    totalSec: drain.emptySec,
+    durationLabel: fmtDurationExact(drain.emptySec),
+    fillPct: (clampedFuel / MAX_FUEL) * 100,
+  };
 }
 
 export const FuelTankLab: React.FC = () => {
   const [fuel, setFuel] = useState<number>(80_000);
 
-  const currentTierIdx = getCurrentTierIndex(fuel);
-  const currentTier = TIERS[currentTierIdx];
-  const speedMult = currentTierIdx + 1;
-  const totalSec = computeDrainSeconds(fuel);
-  const fillPct = (fuel / MAX_FUEL) * 100;
+  const summary = computeFuelTankSummary(fuel);
+  const { curTier, isEmpty, speedMult, ratePer10s, durationLabel, fillPct } = summary;
+  const currentTierIdx = curTier?.idx ?? 0;
 
   return (
     <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
@@ -85,20 +70,26 @@ export const FuelTankLab: React.FC = () => {
               {(fuel / 1000).toFixed(0)}k
             </span>
             <span className="font-mono text-xs text-[#a1a1aa]">/ 200k</span>
-            <span
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-bold"
-              style={{
-                borderColor: `${currentTier.color}66`,
-                backgroundColor: `${currentTier.color}1a`,
-                color: currentTier.color,
-              }}
-            >
-              <Flame className="h-3 w-3" aria-hidden="true" />
-              Vitesse ×{speedMult} ({speedMult * 10} / 10s)
-            </span>
+            {isEmpty || !curTier ? (
+              <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 font-mono text-xs font-bold text-rose-300">
+                Vide · 0 / 10s
+              </span>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-bold"
+                style={{
+                  borderColor: `${curTier.color}66`,
+                  backgroundColor: `${curTier.color}1a`,
+                  color: curTier.color,
+                }}
+              >
+                <Flame className="h-3 w-3" aria-hidden="true" />
+                Vitesse ×{speedMult} ({ratePer10s} / 10s)
+              </span>
+            )}
           </div>
           <span className="font-mono text-xs font-semibold text-zinc-200">
-            Autonomie : <strong className="text-[#f5b82e]">{formatDuration(totalSec)}</strong>
+            Autonomie : <strong className="text-[#f5b82e]">{durationLabel}</strong>
           </span>
         </div>
 
@@ -108,7 +99,7 @@ export const FuelTankLab: React.FC = () => {
             className="guide-liquid-shimmer absolute inset-y-0 left-0 transition-all duration-500 ease-out"
             style={{
               width: `${fillPct}%`,
-              backgroundColor: `${currentTier.color}55`,
+              backgroundColor: curTier ? `${curTier.color}55` : 'transparent',
             }}
           />
           <div className="relative z-10 flex h-full">
@@ -131,7 +122,7 @@ export const FuelTankLab: React.FC = () => {
         <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
           {FUEL_ITEMS.map((item) => {
             const tier = TIERS[item.tierIdx];
-            const presetTarget = TIER_BOUNDS[item.tierIdx].end;
+            const presetTarget = tier.max;
             return (
               <button
                 key={tier.code}

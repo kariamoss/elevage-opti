@@ -1,25 +1,44 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
+  Check,
   ChevronDown,
+  Sparkles,
 } from 'lucide-react';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
-import { ActiveTab, useBreedingStore } from '../../store/useBreedingStore';
+import {
+  ActiveTab,
+  GUIDE_CHAPTER_META,
+  GuideChapterNumber,
+  GuideReturnTarget,
+  hasAnyRealStock,
+  useBreedingStore,
+} from '../../store/useBreedingStore';
 import { CaptureTravelCommand } from '../common/CaptureTravelCommand';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { SexIcon } from '../common/SexIcon';
+import { renderWithPhaseTags } from '../common/PhaseTag';
 import { CapturePlayground } from './CapturePlayground';
 import { FuelTankLab } from './FuelTankLab';
 import { MatingChanceLab } from './MatingChanceLab';
 import { CloningSimulator } from './components/CloningSimulator';
+import { ExtractionSimulator } from './components/ExtractionSimulator';
 import { EnclosSandbox } from './components/EnclosSandbox';
 
 export type GuideTab = 'debuter' | 'enclos' | 'reproduction';
 
 interface GuideViewProps {
   initialTab?: GuideTab;
+  onReturnToChecklist?: (target: GuideReturnTarget) => void;
 }
+
+const GUIDE_TAB_TO_CHAPTER: Record<GuideTab, GuideChapterNumber> = {
+  debuter: 1,
+  enclos: 2,
+  reproduction: 3,
+};
 
 const GUIDE_LAST_TAB_KEY = 'dofus_elevage_guide_subtab_v1';
 
@@ -50,19 +69,10 @@ const SPECIES_MOUNT_ASSETS: Record<string, string> = {
 };
 
 const BREEDER_WORKSHOPS = [
-  { city: 'Village Éleveurs', display: '[-20, 1]', copy: '/zaap -16,1\n/travel -20,1' },
-  { city: 'Bonta', display: '[-30, -58]', copy: '/zaap -32,-56\n/travel -30,-58' },
-  { city: 'Brâkmar', display: '[-25, 38]', copy: '/zaap -26,35\n/travel -25,38' },
-  { city: 'Sufokia', display: '[19, 23]', copy: '/zaap 13,26\n/travel 19,23' },
-] as const;
-
-const ENCLOS_POSITIONS = [
-  { n: 1, name: 'Débutant', display: '[-18, 0]', copy: '/zaap -16,1\n/travel -18,0', lvl: 'Niv. 1' },
-  { n: 2, name: 'Novice', display: '[-19, 0]', copy: '/zaap -16,1\n/travel -19,0', lvl: 'Niv. 40' },
-  { n: 3, name: 'Apprenti', display: '[-20, 0]', copy: '/zaap -16,1\n/travel -20,0', lvl: 'Niv. 80' },
-  { n: 4, name: 'Initié', display: '[-20, 2]', copy: '/zaap -16,1\n/travel -20,2', lvl: 'Niv. 120' },
-  { n: 5, name: 'Vétéran', display: '[-19, 2]', copy: '/zaap -16,1\n/travel -19,2', lvl: 'Niv. 160' },
-  { n: 6, name: 'Maître', display: '[-18, 2]', copy: '/zaap -16,1\n/travel -18,2', lvl: 'Niv. 200' },
+  { city: 'Village Éleveurs', display: '[-20, 1]', copy: '/travel -20,1' },
+  { city: 'Bonta', display: '[-30, -58]', copy: '/travel -30,-58' },
+  { city: 'Brâkmar', display: '[-25, 38]', copy: '/travel -25,38' },
+  { city: 'Sufokia', display: '[19, 23]', copy: '/travel 19,23' },
 ] as const;
 
 const XP_MILESTONES = [
@@ -123,7 +133,7 @@ const CAPTURE_FAQ = [
     question: 'Dois-je faire le donjon Koulosse pour obtenir le sort de capture ?',
     badge: 'Non, c’est terminé !',
     answer:
-      'Depuis la refonte 3.7, le sort Apprivoisement de monture s’ajoute automatiquement à ta barre de sorts dès que tu équipes un filet en consommable de combat.',
+      'Le sort Apprivoisement de monture s’ajoute automatiquement à ta barre de sorts dès que tu équipes un filet en consommable de combat.',
   },
   {
     question: 'Dois-je retirer ma monture équipée avant d’entrer en combat ?',
@@ -208,28 +218,41 @@ const BREEDING_LOOP_STEPS: readonly BreedingStepItem[] = [
     targetTab: 'cloning',
     tabLabel: '4 Cloner',
     ingameHint:
-      'Filtre « Stérile » en jeu : purge d’abord la section « À détruire » pour fabriquer ton carburant, puis clone les paires restantes.',
+      'Filtre « Stérile » en jeu : purge d’abord la section « À extraire » pour fabriquer ton carburant, puis clone les paires restantes.',
   },
 ];
 
-export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
+export const GuideView: React.FC<GuideViewProps> = ({
+  initialTab,
+  onReturnToChecklist,
+}) => {
   const {
     state,
     guideLaunchNonce,
+    guideJumpNonce,
+    guideJumpChapter,
+    guideReturnTarget,
     setActiveTab: setAppTab,
     openStableCaptures,
     startToolTour,
     launchBeginnerChecklist,
+    recordGuideChapter,
+    clearGuideReturnTarget,
   } = useBreedingStore();
+
+  const guideProgress = state.onboarding.guideProgress;
+  const isStockEmpty = !hasAnyRealStock(state);
+  const showVisitedChecks = Boolean(guideProgress?.active) && isStockEmpty;
 
   const [activeTab, setActiveTab] = useState<GuideTab>(() => {
     if (initialTab) return initialTab;
+    if (guideProgress?.active) return GUIDE_CHAPTER_META[guideProgress.lastChapter].tab;
     return readLastGuideTab() ?? 'debuter';
   });
 
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [selectedLoopId, setSelectedLoopId] =
-    useState<BreedingStepItem['id']>('enclos');
+    useState<BreedingStepItem['id']>('capture');
 
   const prevGuideNonceRef = useRef(guideLaunchNonce);
   useEffect(() => {
@@ -237,38 +260,55 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
       prevGuideNonceRef.current = guideLaunchNonce;
       setActiveTab('debuter');
       saveLastGuideTab('debuter');
+      recordGuideChapter(1);
     }
-  }, [guideLaunchNonce]);
+  }, [guideLaunchNonce, recordGuideChapter]);
+
+  const prevJumpNonceRef = useRef(guideJumpNonce);
+  useEffect(() => {
+    if (guideJumpNonce !== prevJumpNonceRef.current && guideJumpChapter) {
+      prevJumpNonceRef.current = guideJumpNonce;
+      const nextTab = GUIDE_CHAPTER_META[guideJumpChapter].tab;
+      setActiveTab(nextTab);
+      saveLastGuideTab(nextTab);
+      recordGuideChapter(guideJumpChapter);
+    }
+  }, [guideJumpNonce, guideJumpChapter, recordGuideChapter]);
 
   const handleSelectTab = (tab: GuideTab) => {
     setActiveTab(tab);
     saveLastGuideTab(tab);
+    recordGuideChapter(GUIDE_TAB_TO_CHAPTER[tab]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const selectedLoopStep =
-    BREEDING_LOOP_STEPS.find((s) => s.id === selectedLoopId) ?? BREEDING_LOOP_STEPS[1];
+    BREEDING_LOOP_STEPS.find((s) => s.id === selectedLoopId) ?? BREEDING_LOOP_STEPS[0];
 
   const tabs: {
     id: GuideTab;
+    chapterNum: GuideChapterNumber;
     step: string;
     label: string;
     subtitle: string;
   }[] = [
     {
       id: 'debuter',
+      chapterNum: 1,
       step: '01',
       label: 'Débuter & Capture',
       subtitle: 'Familles, filets et métier',
     },
     {
       id: 'enclos',
+      chapterNum: 2,
       step: '02',
       label: 'Enclos & Sérénité',
       subtitle: 'Jauges, stats et carburants',
     },
     {
       id: 'reproduction',
+      chapterNum: 3,
       step: '03',
       label: 'Reproduction & Clonage',
       subtitle: 'Boucle, Makinas et taux',
@@ -285,30 +325,35 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h1 className="text-base font-bold text-[#f4f4f5]">
-              Le Guide Interactif de l&apos;Élevage 3.7
+              Le Guide Interactif de l&apos;Élevage
             </h1>
             <p className="text-xs text-[#a1a1aa]">
               Teste chaque mécanique en direct avant de toucher à tes vraies montures en jeu.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={startToolTour}
-              className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
-            >
-              <span>Tour de l&apos;outil (démo)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={launchBeginnerChecklist}
-              className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
-            >
-              <span>Checklist 1re boucle</span>
-            </button>
-          </div>
+          {guideReturnTarget && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = guideReturnTarget;
+                  clearGuideReturnTarget();
+                  if (onReturnToChecklist) {
+                    onReturnToChecklist(target);
+                  } else if (target.tab === 'stable' && target.stableSubTab === 'captures') {
+                    openStableCaptures();
+                  } else {
+                    setAppTab(target.tab);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+                <span>Retour à l&apos;étape {guideReturnTarget.stepNumber}/5</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="border-t border-white/10 pt-3">
@@ -319,6 +364,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           >
             {tabs.map((tab) => {
               const isSelected = activeTab === tab.id;
+              const isVisited =
+                showVisitedChecks &&
+                (guideProgress?.visitedChapters.includes(tab.chapterNum) ?? false);
               return (
                 <button
                   key={tab.id}
@@ -335,11 +383,17 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                   }`}
                 >
                   <span
-                    className={`font-mono text-[0.6875rem] font-bold ${
+                    className={`inline-flex items-center gap-1 font-mono text-[0.6875rem] font-bold ${
                       isSelected ? 'text-zinc-100' : 'text-zinc-500'
                     }`}
                   >
-                    {tab.step}
+                    <span>{tab.step}</span>
+                    {isVisited && (
+                      <Check
+                        className="h-3 w-3 shrink-0 text-emerald-400"
+                        aria-label="Chapitre parcouru"
+                      />
+                    )}
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-semibold whitespace-nowrap">
@@ -434,7 +488,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                     <span>Ton métier Éleveur monte tout seul</span>
                   </h2>
                   <p className="text-xs leading-relaxed text-[#a1a1aa]">
-                    Ne vide surtout pas tes kamas dans du craft en boucle : en 3.7, le simple fait de
+                    Ne vide surtout pas tes kamas dans du craft en boucle : le simple fait de
                     capturer et de faire naître des montures fait grimper ton métier naturellement.
                   </p>
                 </div>
@@ -474,7 +528,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
 
               <div className="space-y-1.5">
                 <span className="block text-[0.6875rem] font-semibold text-[#a1a1aa]">
-                  Ateliers des éleveurs (copie /zaap + /travel)
+                  Ateliers des éleveurs (copie /travel)
                 </span>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {BREEDER_WORKSHOPS.map((w) => (
@@ -510,7 +564,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
               <h2 className="text-base font-bold text-[#f4f4f5]">
                 Où capturer tes premières G1 ?
               </h2>
-              <span className="text-xs text-[#a1a1aa]">Clic pour copier /zaap + /travel</span>
+              <span className="text-xs text-[#a1a1aa]">Clic pour copier /travel</span>
             </div>
 
             <div className="space-y-2">
@@ -542,12 +596,22 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 );
               })}
             </div>
+
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+              <span>
+                <strong className="text-emerald-100">Sauvages ciblées selon ton stock :</strong>{' '}
+                sépare les captures urgentes (pour apparier une monture déjà en enclos) de celles à
+                prévoir pour préparer les générations suivantes, sans te faire faire
+                d&apos;allers-retours.
+              </span>
+            </div>
           </section>
 
           {/* BLOC D — Questions de débutant (accordéon) */}
           <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <h2 className="text-base font-bold text-[#f4f4f5]">
-              Les 4 questions que tout le monde se pose en 3.7
+              Les 4 questions que tout le monde se pose
             </h2>
             <div className="space-y-2">
               {CAPTURE_FAQ.map((faq, idx) => {
@@ -611,9 +675,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
           aria-labelledby="guide-tab-enclos"
           className="animate-panel-enter space-y-6"
         >
-          {/* Règles clés 3.7 */}
+          {/* Règles clés */}
           <section
-            aria-label="Règles des enclos 3.7"
+            aria-label="Règles des enclos"
             className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -624,7 +688,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 enclos, 500 en étable, métier lié au compte).
               </p>
               <CaptureTravelCommand
-                travel={{ display: '[-16, 1]', copy: '/zaap -16,1' }}
+                travel={{ display: '[-16, 1]', copy: '/travel -16,1' }}
               />
             </div>
 
@@ -717,38 +781,6 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
             </div>
           </section>
 
-          {/* Positions des 6 enclos (copie /zaap + /travel) */}
-          <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[#f4f4f5]">
-                Tes 6 enclos au Village des Éleveurs
-              </h2>
-              <span className="text-xs text-[#a1a1aa]">Clic pour copier /zaap + /travel</span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {ENCLOS_POSITIONS.map((e) => (
-                <div
-                  key={e.n}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0c0d10] px-3 py-2 text-xs tabular-nums"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded border border-white/10 bg-[#13151a] font-mono text-[0.6875rem] font-bold text-[#f4f4f5]">
-                      {e.n}
-                    </span>
-                    <div>
-                      <span className="font-semibold text-zinc-200">{e.name}</span>
-                      <span className="ml-1.5 font-mono text-[0.6875rem] text-[#a1a1aa]">
-                        {e.lvl}
-                      </span>
-                    </div>
-                  </div>
-                  <CaptureTravelCommand travel={{ display: e.display, copy: e.copy }} />
-                </div>
-              ))}
-            </div>
-          </section>
-
           <div className="flex justify-end">
             <button
               type="button"
@@ -780,7 +812,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 La routine complète en 4 étapes
               </h2>
               <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
-                Une fois compris, tout l&apos;élevage 3.7 tourne autour de cette boucle calquée sur
+                Une fois compris, tout l&apos;élevage tourne autour de cette boucle calquée sur
                 les filtres de ton étable. Clique sur une carte pour voir le réflexe associé :
               </p>
             </div>
@@ -814,8 +846,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                         </span>
                         <p className="text-xs leading-relaxed text-zinc-300">{item.action}</p>
                       </div>
-                      <span className="font-mono text-[0.6875rem] font-semibold text-[#a1a1aa]">
-                        Onglet {item.tabLabel}
+                      <span className="inline-flex flex-wrap items-center gap-1 font-mono text-[0.6875rem] font-semibold text-[#a1a1aa]">
+                        <span>Onglet</span>
+                        {renderWithPhaseTags(item.tabLabel)}
                       </span>
                     </button>
 
@@ -833,7 +866,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
               key={selectedLoopStep.id}
               className="animate-panel-enter flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2.5 text-xs"
             >
-              <p className="text-zinc-200">{selectedLoopStep.ingameHint}</p>
+              <p className="leading-relaxed text-zinc-200">
+                {renderWithPhaseTags(selectedLoopStep.ingameHint)}
+              </p>
               <button
                 type="button"
                 onClick={() => {
@@ -845,36 +880,28 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 }}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
               >
-                <span>Aller à {selectedLoopStep.ctaLabel ?? selectedLoopStep.tabLabel}</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>Aller à</span>
+                  {renderWithPhaseTags(
+                    selectedLoopStep.ctaLabel ?? selectedLoopStep.tabLabel,
+                    'bare'
+                  )}
+                </span>
                 <ArrowRight className="h-3.5 w-3.5 text-[#f5b82e]" aria-hidden="true" />
               </button>
             </div>
           </section>
 
-          {/* SECTION B — Labo interactif de clonage 2 -> 1 */}
-          <CloningSimulator species={state.activeSpecies} />
-
-          {/* Encart Extraction */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/25 bg-[#13151a] px-4 py-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-rose-400/35 bg-rose-500/10 px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-rose-300">
-                À détruire / Extraire
-              </span>
-              <span className="text-zinc-200">
-                Tes stériles inutiles (branche terminée ou G10) s&apos;extraient en{' '}
-                <strong className="text-[#f4f4f5]">Neurones, Ambres ou Cornes</strong> pour crafter
-                tes carburants d&apos;enclos.
-              </span>
-            </div>
-            <span className="font-semibold text-emerald-300">
-              Purge toujours « À détruire » avant de cloner !
-            </span>
-          </div>
-
-          {/* SECTION C — Calculateur visuel de probabilités + Fiches Makinas */}
+          {/* SECTION B — Calculateur visuel de probabilités + Fiches Makinas */}
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
-            <h2 className="text-base font-bold text-[#f4f4f5]">
-              Accouplement, probabilités &amp; Makinas
+            <h2 className="flex items-center gap-3 text-base font-bold text-[#f4f4f5]">
+              <DofusAssetIcon
+                src="/assets/dofus/ui-accouplement.png"
+                alt=""
+                size={52}
+                className="h-12 w-12 shrink-0"
+              />
+              <span>Accouplement, probabilités &amp; Makinas</span>
             </h2>
 
             <MatingChanceLab
@@ -883,16 +910,6 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
             />
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <div className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 text-xs">
-                <div className="font-bold text-[#f4f4f5]">
-                  Couples prioritaires
-                </div>
-                <p className="mt-1.5 leading-relaxed text-zinc-300">
-                  Un couple mis en avant valide directement un succès G2–G10 manquant ou produit un
-                  parent indispensable pour la génération suivante.
-                </p>
-              </div>
-
               <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 text-xs">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#13151a] p-1">
                   <DofusAssetIcon
@@ -905,8 +922,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-[#f4f4f5]">Optimakina (+20 %)</div>
                   <p className="mt-1 leading-relaxed text-zinc-300">
-                    Indispensable dès G7+ pour éviter les séries d&apos;échecs. Donne aussi accès
-                    aux <strong className="text-[#f4f4f5]">capacités spéciales</strong>.
+                    Ajoute <strong className="text-[#f4f4f5]">+20 % de chance d&apos;obtenir la génération cible</strong>. Indispensable dès G7+ pour éviter les séries d&apos;échecs.
                   </p>
                 </div>
               </div>
@@ -934,6 +950,74 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                   </p>
                 </div>
               </div>
+
+              <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 text-xs">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#13151a] p-1">
+                  <DofusAssetIcon
+                    src="/assets/dofus/kromakina.png"
+                    alt="Kromakina"
+                    size={28}
+                    className="h-7 w-7"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-[#f4f4f5]">Kromakina</div>
+                  <p className="mt-1 leading-relaxed text-zinc-300">
+                    Garantit la capacité <strong className="text-[#f4f4f5]">Caméléone</strong> sur
+                    le bébé (<strong className="font-mono text-[#f4f4f5]">100 %</strong> de chance).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+              <span>
+                <strong className="text-emerald-100">Croisements calculés sur ton étable :</strong>{' '}
+                l&apos;outil priorise les couples qui débloquent tes succès manquants avec tes
+                parents déjà prêts, réajuste les accouplements restants dès qu&apos;une naissance
+                réussit, et n&apos;indique une Makina que sur les générations où elle évite un vrai
+                blocage.
+              </span>
+            </div>
+          </section>
+
+          {/* SECTION C — Labo interactif de clonage 2 -> 1 */}
+          <CloningSimulator species={state.activeSpecies} />
+
+          {/* SECTION D — Extraction */}
+          <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
+            <div className="space-y-1">
+              <h2 className="flex items-center gap-3 text-base font-bold text-[#f4f4f5]">
+                <DofusAssetIcon
+                  src="/assets/dofus/ui-extraction.png"
+                  alt=""
+                  size={52}
+                  className="h-12 w-12 shrink-0"
+                />
+                <span>Extraction</span>
+              </h2>
+              <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
+                Tes stériles inutiles (branche terminée ou G10) s&apos;extraient en{' '}
+                <strong className="text-[#f4f4f5]">Neurones, Ambres ou Cornes</strong> pour crafter
+                tes carburants d&apos;enclos. Tu peux aussi les vendre en HDV.
+              </p>
+            </div>
+            <ExtractionSimulator species={state.activeSpecies} />
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+              <span>
+                <strong className="text-emerald-100">Aucune couleur utile supprimée :</strong>{' '}
+                chaque monture est vérifiée sur l&apos;ensemble des croisements des générations
+                suivantes — seuls les surplus stériles et les couleurs qui ne servent plus à aucun
+                succès partent à l&apos;extraction.
+              </span>
+            </div>
+            <div className="flex items-start gap-2 rounded-lg border border-rose-400/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
+              <span>
+                Depuis la mise à jour 3.18, briser une monture ne donne plus de runes.
+              </span>
             </div>
           </section>
 
@@ -965,15 +1049,33 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 </li>
                 <li className="flex items-start gap-2.5">
                   <DofusAssetIcon
-                    src="/assets/dofus/carburant-extrait.png"
-                    alt="Carburant d'enclos"
+                    src="/assets/dofus/ressource-dragodinde.png"
+                    alt="Ressources d'extraction"
                     size={16}
-                    className="mt-0.5 h-4 w-4"
+                    className="mt-0.5 h-4 w-4 shrink-0"
                   />
-                  <span>
-                    <strong className="text-[#f4f4f5]">Autonomie carburant :</strong> tes montures
-                    stériles financent tes propres Extraits, Philtres, Potions et Élixirs.
-                  </span>
+                  <div className="space-y-1.5">
+                    <span className="block">
+                      <strong className="text-[#f4f4f5]">Ressources d&apos;extraction :</strong>{' '}
+                      récupérées sur tes montures stériles inutiles (G2+) :
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {SPECIES_LIST.map((spId) => (
+                        <span
+                          key={spId}
+                          className="inline-flex items-center gap-1.5 rounded border border-white/10 bg-[#0c0d10] px-2 py-0.5 text-[0.6875rem] text-zinc-200"
+                        >
+                          <DofusAssetIcon
+                            src={`/assets/dofus/ressource-${spId}.png`}
+                            alt=""
+                            size={14}
+                            className="h-3.5 w-3.5 shrink-0"
+                          />
+                          <span>{SPECIES_REGISTRY[spId].extractionResource}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <DofusAssetIcon
@@ -1061,14 +1163,14 @@ export const GuideView: React.FC<GuideViewProps> = ({ initialTab }) => {
                 onClick={launchBeginnerChecklist}
                 className="inline-flex items-center rounded-lg border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
               >
-                <span>Démarrer ma 1re boucle en jeu</span>
+                <span>Lancer directement ma 1re boucle</span>
               </button>
               <button
                 type="button"
                 onClick={startToolTour}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#f5b82e] px-4 py-2 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
               >
-                <span>Visite guidée de l&apos;outil (démo)</span>
+                <span>Visite guidée de l&apos;outil</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>

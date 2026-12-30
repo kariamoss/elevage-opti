@@ -402,62 +402,61 @@ export const EnclosSandbox: React.FC = () => {
     sim.serenity < -2000 ? 0 : sim.serenity < 0 ? 1 : sim.serenity <= 2000 ? 2 : 3;
 
   return (
-    <section className="space-y-5 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
+    <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 lg:p-4">
       {/* 1. EN-TÊTE + ÉQUATION OBJECTIF (20 000 x 3 = FÉCONDE) */}
-      <div className="space-y-3">
-        <div className="space-y-1">
+      <div className="space-y-2 lg:flex lg:items-center lg:justify-between lg:gap-4 lg:space-y-0">
+        <div className="space-y-0.5 lg:min-w-0">
           <h2 className="text-base font-bold text-[#f4f4f5]">
             Rendre une monture féconde : teste ton enclos en direct
           </h2>
-          <p className="text-xs sm:text-[0.8125rem] leading-relaxed text-[#a1a1aa]">
-            Pour accoupler une monture, ses trois stats doivent atteindre{' '}
-            <strong className="text-[#f4f4f5]">20 000</strong>. Active jusqu&apos;à{' '}
-            <strong className="text-[#f4f4f5]">2 jauges</strong> à gauche, lance la simulation et
-            regarde comment la sérénité pilote ta monture à droite :
+          <p className="text-xs leading-snug text-[#a1a1aa]">
+            Active jusqu&apos;à <strong className="text-[#f4f4f5]">2 jauges</strong> à gauche,
+            clique sur <strong className="text-[#f4f4f5]">Simuler</strong> et observe la sérénité
+            piloter les 3 stats à <strong className="text-[#f4f4f5]">20 000</strong> :
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-white/10 bg-[#0c0d10] px-4 py-3 sm:gap-5">
+        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0c0d10] px-3 py-2 sm:gap-3 lg:shrink-0">
           {[
-            { label: 'Endurance', color: '#facc15', icon: renderGaugeIcon('endu', 'h-4 w-4', 18) },
-            { label: 'Maturité', color: '#38bdf8', icon: renderGaugeIcon('matu', 'h-4 w-4', 18) },
-            { label: 'Amour', color: '#fb7185', icon: renderGaugeIcon('amour', 'h-4 w-4', 18) },
+            { label: 'Endu', color: '#facc15', icon: renderGaugeIcon('endu', 'h-3.5 w-3.5', 16) },
+            { label: 'Matu', color: '#38bdf8', icon: renderGaugeIcon('matu', 'h-3.5 w-3.5', 16) },
+            { label: 'Amour', color: '#fb7185', icon: renderGaugeIcon('amour', 'h-3.5 w-3.5', 16) },
           ].map((stat, idx) => (
             <React.Fragment key={stat.label}>
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-1.5">
                 <StatCircleRing
                   value={MAX_STAT}
                   color={stat.color}
                   active
-                  size="md"
+                  size="sm"
                   icon={stat.icon}
                 />
                 <div className="leading-tight">
                   <span
-                    className="block text-[0.6875rem] font-extrabold uppercase tracking-wide"
+                    className="block text-[0.625rem] font-extrabold uppercase tracking-wide"
                     style={{ color: stat.color }}
                   >
                     {stat.label}
                   </span>
-                  <span className="font-mono text-xs font-bold text-[#f4f4f5] tabular-nums">
+                  <span className="font-mono text-[0.6875rem] font-bold text-[#f4f4f5] tabular-nums">
                     20 000
                   </span>
                 </div>
               </div>
-              {idx < 2 && <span className="font-mono text-base text-zinc-500">+</span>}
+              {idx < 2 && <span className="font-mono text-sm text-zinc-500">+</span>}
             </React.Fragment>
           ))}
 
-          <span className="font-mono text-base text-zinc-500">=</span>
+          <span className="font-mono text-sm text-zinc-500">=</span>
 
-          <span className="rounded-full border border-lime-400/40 bg-lime-400/10 px-3.5 py-1 text-xs font-bold text-lime-300">
-            Monture féconde
+          <span className="rounded-full border border-lime-400/40 bg-lime-400/10 px-2.5 py-0.5 text-[0.6875rem] font-bold text-lime-300">
+            Féconde
           </span>
         </div>
       </div>
 
       {/* 2. BARRE DE MISSIONS + CONTRÔLES DE SIMULATION (EN UN SEUL BANDEAU) */}
-      <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#0c0d10] p-3.5">
+      <div className="space-y-1.5 rounded-xl border border-white/10 bg-[#0c0d10] px-3 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {MISSIONS.map((m) => {
@@ -524,17 +523,17 @@ export const EnclosSandbox: React.FC = () => {
       </div>
 
       {/* 3. COCKPIT PRINCIPAL CÔTE À CÔTE : ENCLOS (GAUCHE) → FICHE MONTURE (DROITE) */}
-      <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[1.15fr_auto_0.85fr]">
+      <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[1.15fr_auto_0.85fr]">
         {/* GAUCHE : Panneau Enclos fidèle au jeu */}
         <div className="flex flex-col justify-between overflow-hidden rounded-xl border border-white/15 bg-[#1b1e26] shadow-lg">
-          <div className="flex items-center justify-between border-b border-white/10 bg-gradient-to-b from-[#2b303c] to-[#20242e] px-4 py-2">
+          <div className="flex items-center justify-between border-b border-white/10 bg-gradient-to-b from-[#2b303c] to-[#20242e] px-3.5 py-1.5">
             <span className="text-xs font-bold tracking-wide text-[#f4f4f5]">Enclos</span>
             <span className="font-mono text-[0.6875rem] font-bold text-zinc-300 tabular-nums">
               {activeGauges.length}/2 jauges activées
             </span>
           </div>
 
-          <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+          <div className="flex flex-1 flex-col justify-between gap-2 p-3">
             <div className="grid grid-cols-6 gap-1.5 sm:gap-2">
               {INGAME_GAUGES.map((g) => {
                 const isActive = activeGauges.includes(g.key);
@@ -550,7 +549,7 @@ export const EnclosSandbox: React.FC = () => {
                     onMouseLeave={() => setHoveredGauge(null)}
                     onFocus={() => setHoveredGauge(g.key)}
                     onBlur={() => setHoveredGauge(null)}
-                    className={`group flex flex-col items-center rounded-lg border px-1 py-2 transition ${
+                    className={`group flex flex-col items-center rounded-lg border px-1 py-1.5 transition ${
                       isActive
                         ? isBlocked
                           ? 'border-amber-400/75 bg-amber-500/10'
@@ -559,7 +558,7 @@ export const EnclosSandbox: React.FC = () => {
                     }`}
                   >
                     {/* Tube vertical gradué */}
-                    <span className="relative flex h-28 w-5 sm:w-6 flex-col justify-end overflow-hidden rounded-sm border border-white/10 bg-[#0d0f14] p-[2px]">
+                    <span className="relative flex h-20 lg:h-[72px] w-5 sm:w-6 flex-col justify-end overflow-hidden rounded-sm border border-white/10 bg-[#0d0f14] p-[2px]">
                       {[25, 50, 75].map((pct) => (
                         <span
                           key={pct}
@@ -608,31 +607,33 @@ export const EnclosSandbox: React.FC = () => {
               </div>
             </div>
 
-            {/* Légende contextuelle compacte (survol ou jauges actives + alertes) */}
+            {/* Légende contextuelle compacte (hauteur stable au survol des jauges) */}
             <div className="space-y-1.5 rounded-lg border border-white/10 bg-[#12141a] px-3 py-2 text-xs">
-              {inspectedMeta ? (
-                <p className="text-zinc-300">
-                  <strong className={inspectedMeta.textClass}>{inspectedMeta.label} :</strong>{' '}
-                  {inspectedMeta.description}
-                </p>
-              ) : activeGauges.length > 0 ? (
-                <div className="space-y-1">
-                  {activeGauges.map((key) => {
-                    const meta = INGAME_GAUGES.find((g) => g.key === key);
-                    if (!meta) return null;
-                    return (
-                      <p key={key} className="text-zinc-300">
-                        <strong className={meta.textClass}>{meta.label} :</strong>{' '}
-                        {meta.description}
-                      </p>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="text-[#a1a1aa]">
-                  Clique sur 1 ou 2 jauges ci-dessus pour les activer (survole pour voir le rôle).
-                </p>
-              )}
+              <div className="flex min-h-[2.25rem] flex-col justify-center">
+                {inspectedMeta ? (
+                  <p className="leading-4 text-zinc-300">
+                    <strong className={inspectedMeta.textClass}>{inspectedMeta.label} :</strong>{' '}
+                    {inspectedMeta.description}
+                  </p>
+                ) : activeGauges.length > 0 ? (
+                  <div className="space-y-1">
+                    {activeGauges.map((key) => {
+                      const meta = INGAME_GAUGES.find((g) => g.key === key);
+                      if (!meta) return null;
+                      return (
+                        <p key={key} className="leading-4 text-zinc-300">
+                          <strong className={meta.textClass}>{meta.label} :</strong>{' '}
+                          {meta.description}
+                        </p>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="leading-4 text-[#a1a1aa]">
+                    Clique sur 1 ou 2 jauges ci-dessus pour les activer (survole pour voir le rôle).
+                  </p>
+                )}
+              </div>
 
               {blockedWarnings.length > 0 && (
                 <div className="space-y-1 border-t border-white/10 pt-1.5 text-[0.6875rem] text-amber-200">
@@ -667,9 +668,9 @@ export const EnclosSandbox: React.FC = () => {
         </div>
 
         {/* DROITE : Fiche Monture façon infobulle Dofus 3.7 */}
-        <div className="flex flex-col justify-between space-y-4 rounded-xl border border-white/15 bg-[#151820] p-4 shadow-lg">
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1">
+        <div className="flex flex-col justify-between space-y-2.5 rounded-xl border border-white/15 bg-[#151820] p-3 shadow-lg">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="space-y-0.5">
               <p className="text-sm font-bold text-[#f4f4f5]">Dragodinde Rousse</p>
               <p className="text-xs text-[#a1a1aa]">Anonyme</p>
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -694,20 +695,20 @@ export const EnclosSandbox: React.FC = () => {
             <DofusAssetIcon
               src="/assets/dofus/mounts/dragodinde/rousse.png"
               alt="Dragodinde Rousse"
-              size={58}
-              className="h-14 w-14 shrink-0"
+              size={48}
+              className="h-12 w-12 shrink-0"
               fallback={
                 <DofusAssetIcon
                   src="/assets/dofus/mount-dragodinde.png"
                   alt="Dragodinde"
-                  size={50}
-                  className="h-12 w-12"
+                  size={44}
+                  className="h-11 w-11"
                 />
               }
             />
           </div>
 
-          <div className="space-y-3 border-t border-white/10 pt-3">
+          <div className="space-y-2 border-t border-white/10 pt-2">
             <span className="block font-mono text-[0.625rem] font-bold tracking-widest text-[#a1a1aa]">
               STATUT EN DIRECT
             </span>
@@ -772,18 +773,18 @@ export const EnclosSandbox: React.FC = () => {
       </div>
 
       {/* 4. ESCALIER DE SÉRÉNITÉ PLEINE LARGEUR (JUSTE EN DESSOUS DANS LE MÊME BLOC) */}
-      <div className="space-y-3 border-t border-white/10 pt-4">
+      <div className="space-y-2 border-t border-white/10 pt-3">
         <div
           ref={stairRef}
           onPointerDown={(e) => {
             draggingRef.current = true;
             updateSerenityFromPointer(e.clientX);
           }}
-          className="relative cursor-ew-resize select-none rounded-xl border border-white/10 bg-[#0c0d10] px-4 pb-3.5 pt-9"
+          className="relative cursor-ew-resize select-none rounded-xl border border-white/10 bg-[#0c0d10] px-4 pb-2.5 pt-7"
         >
           {/* Pastille magenta flottante */}
           <div
-            className="pointer-events-none absolute top-2 z-20 -translate-x-1/2 rounded-md bg-fuchsia-500 px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-white tabular-nums shadow"
+            className="pointer-events-none absolute top-1.5 z-20 -translate-x-1/2 rounded-md bg-fuchsia-500 px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-white tabular-nums shadow"
             style={{
               left: `clamp(2.25rem, ${serenityPct}%, calc(100% - 2.25rem))`,
             }}
@@ -791,7 +792,7 @@ export const EnclosSandbox: React.FC = () => {
             {formatSerenity(sim.serenity)}
           </div>
 
-          <div className="relative space-y-2">
+          <div className="relative space-y-1.5">
             {AXIS_TICKS.slice(1, -1).map((t) => (
               <div
                 key={t.value}
@@ -811,7 +812,7 @@ export const EnclosSandbox: React.FC = () => {
             />
 
             {/* Bande 1 : Endurance (0% -> 50%) */}
-            <div className="relative h-12 rounded-lg bg-[#13151a]/70">
+            <div className="relative h-9 lg:h-8 rounded-lg bg-[#13151a]/70">
               <div
                 className={`absolute inset-y-0 left-0 flex w-1/2 flex-col items-start justify-center gap-0.5 rounded-lg border px-2 transition sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-3 ${
                   enduZone
@@ -835,7 +836,7 @@ export const EnclosSandbox: React.FC = () => {
             </div>
 
             {/* Bande 2 : Maturité (30% -> 70%) */}
-            <div className="relative h-12 rounded-lg bg-[#13151a]/70">
+            <div className="relative h-9 lg:h-8 rounded-lg bg-[#13151a]/70">
               <div
                 className={`absolute inset-y-0 flex flex-col items-start justify-center gap-0.5 rounded-lg border px-2 transition sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-3 ${
                   matuZone
@@ -860,7 +861,7 @@ export const EnclosSandbox: React.FC = () => {
             </div>
 
             {/* Bande 3 : Amour (50% -> 100%) */}
-            <div className="relative h-12 rounded-lg bg-[#13151a]/70">
+            <div className="relative h-9 lg:h-8 rounded-lg bg-[#13151a]/70">
               <div
                 className={`absolute inset-y-0 right-0 flex w-1/2 flex-col items-start justify-center gap-0.5 rounded-lg border px-2 transition sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-3 ${
                   amourZone
@@ -885,7 +886,7 @@ export const EnclosSandbox: React.FC = () => {
           </div>
 
           {/* Axe cliquable + 4 smileys d'humeur */}
-          <div className="mt-2.5 flex items-center justify-between font-mono text-[0.6875rem] text-[#a1a1aa] tabular-nums">
+          <div className="mt-1.5 flex items-center justify-between font-mono text-[0.6875rem] text-[#a1a1aa] tabular-nums">
             {AXIS_TICKS.map((t) => (
               <button
                 key={t.value}
@@ -905,7 +906,7 @@ export const EnclosSandbox: React.FC = () => {
             ))}
           </div>
 
-          <div className="mt-2.5 grid grid-cols-4 place-items-center gap-2 border-t border-white/10 pt-2.5">
+          <div className="mt-1.5 grid grid-cols-4 place-items-center gap-2 border-t border-white/10 pt-2">
             {[
               { idx: 0, target: -3500, color: '#f87171', src: '/assets/dofus/ui-serenity-1.png', Icon: Frown },
               { idx: 1, target: -1000, color: '#c084fc', src: '/assets/dofus/ui-serenity-2.png', Icon: Meh },
@@ -946,7 +947,7 @@ export const EnclosSandbox: React.FC = () => {
         </div>
 
         {/* Encart ASTUCE */}
-        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-lime-400/20 bg-lime-400/[0.05] px-3.5 py-2.5 text-xs leading-relaxed">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-lime-400/20 bg-lime-400/[0.05] px-3 py-1.5 text-xs leading-snug">
           <span className="shrink-0 rounded bg-lime-300 px-2 py-0.5 font-mono text-[0.625rem] font-black tracking-wider text-[#0c0d10]">
             ASTUCE
           </span>
