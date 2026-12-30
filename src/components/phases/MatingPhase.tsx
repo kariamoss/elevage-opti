@@ -11,8 +11,13 @@ import {
 } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
 import { getDirectDependentChildren } from '../../engine/demandSolver';
+import { computeRestingMountsForLines } from '../../engine/matingPlanner';
 import { getPossibleFailureOutcomes } from '../../engine/matingOutcomes';
-import { useBreedingStore, CelebrationAnchor } from '../../store/useBreedingStore';
+import {
+  GUIDE_CHAPTER_META,
+  useBreedingStore,
+  CelebrationAnchor,
+} from '../../store/useBreedingStore';
 import {
   MatingLine,
   MountNode,
@@ -23,6 +28,7 @@ import {
 import { MountBadge } from '../common/MountBadge';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { SexIcon } from '../common/SexIcon';
+import { PhaseTag, renderWithPhaseTags } from '../common/PhaseTag';
 import { createMountSearchMatcher } from '../../utils/search';
 import {
   MatingFailurePanelState,
@@ -81,6 +87,8 @@ export const MatingPhase: React.FC = () => {
     setActiveTab,
     openStableCaptures,
     notifyToast,
+    resumeGuide,
+    dismissGuideProgress,
   } = useBreedingStore();
 
   const sp = state.activeSpecies;
@@ -113,9 +121,15 @@ export const MatingPhase: React.FC = () => {
   const lastLetterKeyAtRef = useRef(0);
   const prevUndoEventNonceRef = useRef(undoEventNonce);
 
+  const guideProgress = state.onboarding.guideProgress;
+  const isGuideBreadcrumbActive = Boolean(guideProgress?.active);
+  const activeGuideMeta = guideProgress
+    ? GUIDE_CHAPTER_META[guideProgress.lastChapter]
+    : GUIDE_CHAPTER_META[1];
   const isBeginnerStep2 =
     state.onboarding.mode === 'beginner_guide' &&
     state.onboarding.status === 'in_progress' &&
+    !guideProgress?.active &&
     !state.isDemo &&
     state.onboarding.beginnerStep === 2;
 
@@ -254,6 +268,27 @@ export const MatingPhase: React.FC = () => {
     }
   }, [activeMatingLines.length]);
 
+  const effectiveRestingMounts = useMemo(() => {
+    if (!state.sessionLines[sp] || state.sessionLines[sp]!.length === 0) {
+      return computedPlan.restingMounts;
+    }
+    return computeRestingMountsForLines({
+      species: sp,
+      stock,
+      demand: computedPlan.demand,
+      lines: activeMatingLines,
+      captureSuggestions: computedPlan.captureSuggestions,
+    });
+  }, [
+    state.sessionLines,
+    sp,
+    stock,
+    activeMatingLines,
+    computedPlan.demand,
+    computedPlan.restingMounts,
+    computedPlan.captureSuggestions,
+  ]);
+
   const restingSummary = useMemo(() => {
     const order: RestingUnblockAction[] = ['enclosure', 'cloning', 'captures', 'none'];
     const byAction: Record<RestingUnblockAction, RestingMountInfo[]> = {
@@ -263,7 +298,7 @@ export const MatingPhase: React.FC = () => {
       none: [],
     };
     let total = 0;
-    for (const r of computedPlan.restingMounts) {
+    for (const r of effectiveRestingMounts) {
       const action: RestingUnblockAction = r.diagnostic?.unblockAction ?? 'none';
       byAction[action].push(r);
       total += r.count;
@@ -276,7 +311,7 @@ export const MatingPhase: React.FC = () => {
       }))
       .filter((g) => g.items.length > 0);
     return { total, groups };
-  }, [computedPlan.restingMounts]);
+  }, [effectiveRestingMounts]);
 
   // Snap keyboard focus to top displayed incomplete line on line finish or reoptimization while keeping panel open state
   useLayoutEffect(() => {
@@ -597,9 +632,12 @@ export const MatingPhase: React.FC = () => {
             .slice(1)
             .map((c) => `G${c.generation} ${c.name}`)
             .join(', ')}`;
+    const maxTargetGen = state.settings[sp].targetNodeId
+      ? meta.byId[state.settings[sp].targetNodeId!]?.generation ?? 10
+      : state.settings[sp].targetGeneration ?? 10;
     const globalUnlockTooltip =
       line.unlockedTargets.length > 0
-        ? `Débloque ${line.unlockedTargets.length} succès jusqu'en G10`
+        ? `Débloque ${line.unlockedTargets.length} succès jusqu'en G${maxTargetGen}`
         : undefined;
     const isCompletedByCount = line.completedCount >= line.plannedCount;
     const lineDone = isCompletedByCount || !canMateNow;
@@ -1109,11 +1147,22 @@ export const MatingPhase: React.FC = () => {
   return (
     <div className="space-y-4">
       {/* Compact KPI + Action Bar */}
-      <section className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-3">
+      <section
+        data-tour="mating-header"
+        className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-3"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 text-sm">
-            <h1 className="text-base font-bold text-zinc-100 mr-1">
-              Accouplements — {meta.labelPlural}
+            <h1 className="inline-flex items-center gap-2.5 text-base font-bold text-zinc-100 mr-1">
+              <span className="w-9 h-9 flex items-center justify-center shrink-0">
+                <DofusAssetIcon
+                  src="/assets/dofus/ui-accouplement.png"
+                  alt=""
+                  size={36}
+                  className="w-9 h-9 object-contain"
+                />
+              </span>
+              <span>Accouplements — {meta.labelPlural}</span>
             </h1>
             <div className="flex items-center gap-1.5 rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 text-xs">
               <span className="text-zinc-400">Essais</span>
@@ -1215,7 +1264,11 @@ export const MatingPhase: React.FC = () => {
               type="button"
               data-tutorial="mating-go-cloning"
               onClick={() => setActiveTab('cloning')}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] tabular-nums transition hover:bg-[#f7c54d]"
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm tabular-nums transition ${
+                summary.totalSterile > 0 || (activeMatingLines.length > 0 && groupedByGen.length === 0)
+                  ? 'bg-[#f5b82e] font-bold text-[#0c0d10] hover:bg-[#f7c54d]'
+                  : 'border border-white/15 bg-[#1a1d24] font-semibold text-zinc-200 hover:border-white/[0.28] hover:bg-[#27272a]'
+              }`}
             >
               <span>Trier &amp; Cloner ({summary.totalSterile})</span>
               <ArrowRight className="h-4 w-4" />
@@ -1232,7 +1285,7 @@ export const MatingPhase: React.FC = () => {
                 <code className="rounded bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs text-zinc-100">
                   feconde_male
                 </code>{' '}
-                en Étable pour un planning fiable.
+                en <PhaseTag phase="stable" /> pour un planning fiable.
               </span>
             </div>
             <button
@@ -1252,38 +1305,74 @@ export const MatingPhase: React.FC = () => {
           <p className="text-base font-semibold text-zinc-200">
             Aucun couple fécond compatible n’est prêt pour tes succès restants.
           </p>
-          <p className="text-sm text-zinc-400">
-            {summary.totalFecond === 0 && summary.totalFertile === 0
-              ? 'Commence par capturer ou importer tes premières montures en 1 Étable.'
-              : summary.totalFertile > 0
-              ? 'Passe tes montures non fécondes en fécondes dans 2 Enclos ou ajuste ton stock en 1 Étable.'
-              : 'Ajoute ou complète des paires dans 1 Étable pour débloquer le plan d’accouplement.'}
-          </p>
-          <div className="flex flex-wrap justify-center gap-2.5 pt-1">
-            {summary.totalFecond === 0 && summary.totalFertile === 0 && (
-              <button
-                type="button"
-                onClick={openStableCaptures}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
-              >
-                <span>1 Étable → Captures G1</span>
-                <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
-              </button>
+          <p className="text-sm leading-relaxed text-zinc-400">
+            {summary.totalFecond === 0 && summary.totalFertile === 0 ? (
+              <>
+                Commence par capturer ou importer tes premières montures en{' '}
+                <PhaseTag phase="stable" />.
+              </>
+            ) : summary.totalFertile > 0 ? (
+              <>
+                Passe tes montures non fécondes en fécondes dans <PhaseTag phase="enclosure" /> ou
+                ajuste ton stock en <PhaseTag phase="stable" />.
+              </>
+            ) : (
+              <>
+                Ajoute ou complète des paires dans <PhaseTag phase="stable" /> pour débloquer le
+                plan d’accouplement.
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveTab('stable')}
-              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
-            >
-              1 Étable
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('enclosure')}
-              className="rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/25 hover:bg-zinc-800"
-            >
-              2 Enclos
-            </button>
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            {isGuideBreadcrumbActive ? (
+              <>
+                <button
+                  type="button"
+                  onClick={resumeGuide}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-2 text-sm font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+                >
+                  <span>
+                    Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                  </span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissGuideProgress}
+                  className="text-xs font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
+                >
+                  Ignorer le guide
+                </button>
+              </>
+            ) : (
+              <>
+                {summary.totalFecond === 0 && summary.totalFertile === 0 && (
+                  <button
+                    type="button"
+                    onClick={openStableCaptures}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
+                  >
+                    <PhaseTag phase="stable" variant="bare" />
+                    <span>→ Captures G1</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('stable')}
+                  className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
+                >
+                  <PhaseTag phase="stable" variant="bare" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('enclosure')}
+                  className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/25 hover:bg-zinc-800"
+                >
+                  <PhaseTag phase="enclosure" variant="bare" />
+                </button>
+              </>
+            )}
           </div>
         </section>
       ) : groupedByGen.length === 0 ? (
@@ -1380,7 +1469,7 @@ export const MatingPhase: React.FC = () => {
       )}
 
       {/* Resting Fecond Mounts */}
-      {computedPlan.restingMounts.length > 0 && (
+      {effectiveRestingMounts.length > 0 && (
         <details
           open={restingOpen}
           onToggle={(e) => setRestingOpen(e.currentTarget.open)}
@@ -1391,19 +1480,21 @@ export const MatingPhase: React.FC = () => {
               Montures fécondes au repos ce tour ({restingSummary.total} sans partenaire immédiat)
             </span>
             {restingSummary.groups.some((g) => g.action !== 'none') && (
-              <span className="ml-1.5 font-mono text-xs font-normal text-zinc-400">
+              <span className="ml-2 inline-flex flex-wrap items-center gap-1.5 font-mono text-xs font-normal text-zinc-400 align-middle">
                 {restingSummary.groups
                   .filter((g) => g.action !== 'none')
-                  .map((g) => {
-                    const label =
-                      g.action === 'enclosure'
-                        ? '2 Enclos'
-                        : g.action === 'cloning'
-                        ? '4 Cloner'
-                        : 'Captures G1';
-                    return `· ${g.count} → ${label}`;
-                  })
-                  .join(' ')}
+                  .map((g) => (
+                    <span key={g.action} className="inline-flex items-center gap-1">
+                      <span>· {g.count} →</span>
+                      {g.action === 'enclosure' ? (
+                        <PhaseTag phase="enclosure" />
+                      ) : g.action === 'cloning' ? (
+                        <PhaseTag phase="cloning" />
+                      ) : (
+                        <span>Captures G1</span>
+                      )}
+                    </span>
+                  ))}
               </span>
             )}
           </summary>
@@ -1438,8 +1529,10 @@ export const MatingPhase: React.FC = () => {
               return (
                 <div key={group.action} className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0c0d10] px-3 py-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-300 tabular-nums">
-                      <span>{groupMeta.title}</span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-zinc-300 tabular-nums">
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        {renderWithPhaseTags(groupMeta.title)}
+                      </span>
                       <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-zinc-200">
                         {group.count}
                       </span>
@@ -1448,9 +1541,9 @@ export const MatingPhase: React.FC = () => {
                       <button
                         type="button"
                         onClick={groupMeta.onAction}
-                        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-zinc-100"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-zinc-100"
                       >
-                        <span>{groupMeta.actionLabel}</span>
+                        {renderWithPhaseTags(groupMeta.actionLabel, 'bare')}
                         <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
                       </button>
                     )}

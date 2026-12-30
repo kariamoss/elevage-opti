@@ -312,7 +312,7 @@ async function runSuiteForViewport(browser, baseUrl, viewportName, filter) {
     });
 
     // Guide Ch. 01 -> 02 -> 03
-    await page.getByRole('button', { name: /Débuter l'élevage 3\.7/i }).click();
+    await page.getByRole('button', { name: /Débuter l'élevage/i }).click();
     await page.locator('#guide-panel-debuter').waitFor({ state: 'visible' });
     await capture('02-guide-ch01-debuter', 'Guide Ch. 01 — Débuter & Capture');
 
@@ -320,12 +320,30 @@ async function runSuiteForViewport(browser, baseUrl, viewportName, filter) {
     await page.locator('#guide-panel-enclos').waitFor({ state: 'visible' });
     await capture('03-guide-ch02-enclos', 'Guide Ch. 02 — Enclos & Sérénité');
 
+    // Wander away to 1 Étable while guideProgress is active -> verify breadcrumb pill + empty-state resume CTA
+    await page.locator('[data-tutorial="nav-stable"]').click();
+    await waitForUiSettled(page);
+    await capture('03b-guide-breadcrumb-stable', 'Fil d’Ariane Guide actif sur 1 Étable', {
+      customChecks: async (errors) => {
+        const pillText = await page.locator('[data-tutorial="nav-guide"]').textContent();
+        if (!pillText || !pillText.includes('2/3')) {
+          errors.push(`Pastille Guide attendue "2/3", reçu: "${pillText ?? ''}"`);
+        }
+        const resumeVisible = await page.getByRole('button', { name: /Reprendre le Guide — Ch\. 02/i }).isVisible();
+        if (!resumeVisible) {
+          errors.push('Bouton "Reprendre le Guide — Ch. 02" absent dans 1 Étable');
+        }
+      },
+    });
+    await page.locator('[data-tutorial="nav-guide"]').click();
+    await page.locator('#guide-panel-enclos').waitFor({ state: 'visible' });
+
     await page.locator('#guide-tab-reproduction').click();
     await page.locator('#guide-panel-reproduction').waitFor({ state: 'visible' });
     await capture('04-guide-ch03-reproduction', 'Guide Ch. 03 — Reproduction & Clonage');
 
-    // Launch beginner checklist from Guide -> lands on 1 Étable (Captures G1)
-    await page.getByRole('button', { name: /Checklist 1re boucle/i }).click();
+    // Launch beginner checklist from Guide Ch. 03 -> lands on 1 Étable (Captures G1)
+    await page.getByRole('button', { name: /Lancer directement ma 1re boucle/i }).click();
     await page.locator('section[aria-label="Checklist débutant pas-à-pas"]').waitFor({ state: 'visible' });
     await capture('05-beginner-checklist-captures', '1 Étable (Captures G1) + Checklist débutant', {
       customChecks: async (errors) => {
@@ -369,7 +387,7 @@ async function runSuiteForViewport(browser, baseUrl, viewportName, filter) {
 
     await page.locator('[data-tutorial="stable-import-btn"]').click();
     await page.getByRole('heading', { name: /Import de l’étable/i }).waitFor({ state: 'visible' });
-    await capture('08-empty-stable-import-drawer', '1 Étable — Tiroir Import OCR');
+    await capture('08-empty-stable-import-drawer', '1 Étable — Tiroir Import');
     await page.getByRole('button', { name: /Fermer le panneau d’import/i }).click();
 
     await page.locator('[data-tutorial="nav-enclosure"]').click();
@@ -440,35 +458,78 @@ async function runSuiteForViewport(browser, baseUrl, viewportName, filter) {
     await page.keyboard.press('Escape');
 
     // =========================================================================
-    // 4. GUIDED TOUR: Spotlight + "Précédent" non-dead-end regression check
+    // 4. GUIDED TOUR (8 steps): Non-overlapping bubble + Visite terminée -> Checklist
     // =========================================================================
     await page.locator('div[aria-label="Mode démo"] button:has-text("Lancer le tour")').click();
     await page.locator('[data-tutorial-overlay="true"]').waitFor({ state: 'visible' });
-    await capture('19-tour-step-01-species', 'Tour guidé — Étape 1 (Espèces)', {
+    await capture('19-tour-step-01-species', 'Tour guidé — Étape 1/8 (Espèces & Objectif)', {
       fullPage: false,
     });
 
-    // Advance to step 7 (enclosure-mating, index 6), click promote, then go "Précédent" to verify Suivant is NOT locked
-    for (let i = 0; i < 6; i++) {
-      await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
-      await page.waitForTimeout(80);
-    }
-    await capture('20-tour-step-07-enclosure-mating', 'Tour guidé — Étape 7 (Passer en Fécondes)', {
+    // Step 2/8: 1 Étable (actions header)
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
+    await page.waitForTimeout(180);
+    await capture('19b-tour-step-02-stable', 'Tour guidé — Étape 2/8 (1 Étable)', {
       fullPage: false,
     });
 
-    await page.locator('[data-tutorial="enclosure-promote-btn"]').click();
-    await page.waitForTimeout(150);
-    await page.locator('[data-tutorial-overlay="true"] button:has-text("Précédent")').click();
+    // Step 3/8: Captures G1 (first capture card)
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
+    await page.waitForTimeout(180);
+    await capture('20-tour-step-03-captures', 'Tour guidé — Étape 3/8 (Captures G1)', {
+      fullPage: false,
+    });
+
+    // Step 4/8: 2 Enclos
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
+    await page.waitForTimeout(180);
+    await capture('20b-tour-step-04-enclosure', 'Tour guidé — Étape 4/8 (2 Enclos)', {
+      fullPage: false,
+    });
+
+    // Step 5/8: 3 Accoupler
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
+    await page.waitForTimeout(180);
+    await capture('21-tour-step-05-mating', 'Tour guidé — Étape 5/8 (3 Accoupler)', {
+      fullPage: false,
+    });
+
+    // Step 6/8: 4 Cloner
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
+    await page.waitForTimeout(180);
+    await capture('21b-tour-step-06-cloning', 'Tour guidé — Étape 6/8 (4 Cloner)', {
+      fullPage: false,
+    });
+
+    // Step 7/8: Succès & Arbre
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
+    await page.waitForTimeout(180);
+    await capture('21c-tour-step-07-achievements-tree', 'Tour guidé — Étape 7/8 (Succès & Arbre)', {
+      fullPage: false,
+    });
+
+    // Step 8/8: Enclos & Timers
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Suivant")').click();
+    await page.waitForTimeout(180);
+    await capture('22-tour-step-08-enclos-timers', 'Tour guidé — Étape 8/8 (Enclos & Timers)', {
+      fullPage: false,
+    });
+
+    // Finish tour -> verify Visite terminée modal and primary Checklist CTA
+    await page.locator('[data-tutorial-overlay="true"] button:has-text("Terminer")').click();
+    await page.locator('#tutorial-choice-title').waitFor({ state: 'visible' });
+    await capture('23-tour-choice-modal', 'Modale Visite terminée (couture Checklist)', {
+      fullPage: false,
+    });
+
+    await page.getByRole('button', { name: /Lancer ma 1re boucle/i }).click();
+    await page.locator('section[aria-label="Checklist débutant pas-à-pas"]').waitFor({ state: 'visible' });
     await waitForUiSettled(page);
-
-    const nextDisabledAfterBack = await page
-      .locator('[data-tutorial-overlay="true"] button:has-text("Suivant")')
-      .isDisabled();
-    if (nextDisabledAfterBack) {
+    const quickStartAfterTour = await page.locator('section[aria-label="Démarrage rapide"]').isVisible();
+    if (quickStartAfterTour) {
       results.push({
-        id: '20b-tour-back-regression',
-        label: 'Régression Tour — Retour Précédent sur enclosure-mating',
+        id: '23b-tour-checklist-no-quickstart',
+        label: 'Après Visite terminée → Checklist (pas de Démarrage rapide)',
         viewport: viewportName,
         screenshot: null,
         ok: false,
@@ -478,7 +539,7 @@ async function runSuiteForViewport(browser, baseUrl, viewportName, filter) {
         consoleErrors: [],
         pageErrors: [],
         failedRequests: [],
-        issues: ['Bouton "Suivant" verrouillé après retour "Précédent" sur bouton désactivé'],
+        issues: ['"Démarrage rapide" visible après lancement de la Checklist depuis Visite terminée'],
       });
     }
   } finally {

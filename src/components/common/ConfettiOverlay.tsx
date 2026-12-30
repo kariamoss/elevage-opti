@@ -698,6 +698,7 @@ export const ConfettiOverlay: React.FC<ConfettiOverlayProps> = ({
 
   const showBanner =
     celebration !== null &&
+    !celebration.hideBanner &&
     (celebration.kind === 'species' ||
       celebration.kind === 'achievement' ||
       prefersReducedMotion);

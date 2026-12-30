@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Check,
   Compass,
-  MousePointerClick,
   Play,
   RotateCcw,
   Sparkles,
@@ -14,147 +13,148 @@ import {
 import { ActiveTab, OnboardingStatus, StableSubTab } from '../../store/useBreedingStore';
 import { WorkspaceMode } from '../layout/UnifiedHeader';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
-import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
 import { SpeciesId } from '../../types/breeding';
+import { CaptureUrgency } from '../../types/breeding';
+import { URGENCY_BADGE_CONFIG } from '../phases/StablePhase';
+import { renderWithPhaseTags } from './PhaseTag';
 
 export type TutorialPhase = 'closed' | 'tour' | 'choice';
 export type TutorialSessionSource = 'first_visit' | 'replay_empty' | 'replay_with_backup';
+
+interface TutorialLegendItem {
+  urgency: CaptureUrgency;
+  label: string;
+  description: string;
+}
 
 interface TutorialStepDef {
   id: string;
   title: string;
   body: string;
+  legend?: readonly TutorialLegendItem[];
   optimizationNote?: string;
   actionHint?: string;
   targetSelector: string;
+  requiredSelectors?: readonly string[];
+  fallbackTargetSelector?: string;
   mobileTargetSelector?: string;
+  multiCutout?: boolean;
   requiredWorkspace: WorkspaceMode;
   requiredTab: ActiveTab;
   requiredStableSubTab?: StableSubTab;
   advanceOnClickTarget?: boolean;
+  blockTargetClick?: boolean;
 }
 
 export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'species',
-    title: 'Bienvenue sur Élevage.opti',
-    body: 'Un élevage Muldo fictif est chargé pour la visite. En haut, bascule entre Dragodindes, Muldos et Volkornes : chaque espèce garde son inventaire, ses succès G1–G10 et son objectif.',
-    targetSelector: '[data-tutorial="species-switcher"]',
+    title: 'Espèces & Objectif',
+    body: 'Un élevage Muldo fictif est chargé pour la visite. Bascule entre Dragodindes, Muldos et Volkornes : chaque espèce garde son stock, ses succès G1–G10 et son objectif de génération.',
+    targetSelector: '[data-tutorial="species-switcher"], [data-tutorial="goal-selector"]',
+    mobileTargetSelector: '[data-tutorial="species-switcher"]',
+    multiCutout: true,
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
     requiredStableSubTab: 'fecond',
   },
   {
     id: 'stable-inventory',
-    title: '1. Étable — Statuts & ajout des montures',
-    body: 'Ces sous-onglets reprennent les statuts de ton étable en jeu : Fécondes (prêtes), Non fécondes (enclos) et Stériles (à trier). Ajuste ensuite tes montures ♂ et ♀ sur chaque carte avec − / + ou en tapant le nombre.',
+    title: '1. Étable — Stock & import',
+    body: 'Saisis tes Fécondes, Non fécondes et Stériles avec − / +, ou clique sur « Importer » pour charger ton étable entière via un screenshot envoyé à une IA (ChatGPT, Gemini…).',
     targetSelector: '[data-tutorial="stable-inventory-section"]',
-    mobileTargetSelector: '[data-tutorial="stable-status-tabs"], [data-tutorial="stable-first-card"]',
+    requiredSelectors: ['[data-tutorial="stable-inventory-section"]'],
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
     requiredStableSubTab: 'fecond',
-  },
-  {
-    id: 'stable-import',
-    title: '1. Étable — Importer via screenshot',
-    body: 'Pour éviter de tout saisir à la main, « Importer » donne un prompt à copier : envoie-le avec des screenshots de ton étable à une IA (ChatGPT, Gemini…), puis colle sa réponse ici pour charger toutes tes montures d’un coup.',
-    targetSelector: '[data-tutorial="stable-import-btn"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'stable',
-    requiredStableSubTab: 'fecond',
+    blockTargetClick: true,
   },
   {
     id: 'stable-captures',
-    title: '1. Étable — Captures G1 conseillées',
-    body: 'Le 1er sous-onglet « Captures G1 » liste les montures sauvages G1 qui te manquent selon ton stock. Les badges « Urgent », « Relais G2+ » et « À terme » t’indiquent lesquelles capturer en priorité.',
-    targetSelector: '[data-tutorial="stable-captures-tab"], [data-tutorial="stable-captures-first"]',
-    mobileTargetSelector: '[data-tutorial="stable-captures-tab"], [data-tutorial="stable-captures-first"]',
+    title: '1. Étable → Captures G1',
+    body: 'Liste les sauvages G1 qui te manquent selon ton stock, triées par priorité pour débloquer ton prochain cycle.',
+    legend: [
+      {
+        urgency: 'immediate',
+        label: 'Urgent',
+        description: 'débloque un couple prêt.',
+      },
+      {
+        urgency: 'pipeline',
+        label: 'Relais G2+',
+        description: 'évite une pénurie G2+.',
+      },
+      {
+        urgency: 'longterm',
+        label: 'À terme',
+        description: 'pour la suite de l’arbre.',
+      },
+    ],
+    targetSelector:
+      '[data-tour="capture-header"], [data-tour="capture-first-card"], [data-tour="capture-top-card"]',
+    mobileTargetSelector: '[data-tour="capture-header"], [data-tour="capture-first-card"]',
+    fallbackTargetSelector: '[data-tour="capture-header"]',
+    requiredSelectors: ['[data-tutorial="stable-captures-tab"]', '[data-tour="capture-header"]'],
     requiredWorkspace: 'elevage',
     requiredTab: 'stable',
     requiredStableSubTab: 'captures',
+    blockTargetClick: true,
   },
   {
-    id: 'stable-plan',
-    title: '1. Étable — Lancer la suite du cycle',
-    body: 'Quand tu as des Non fécondes en attente, ce bouton t’envoie directement vers « 2. Enclos ». Dès qu’un couple Fécond est prêt, il devient « Plan d’accouplement » vers « 3. Accoupler ».',
-    targetSelector: '[data-tutorial="stable-go-mating"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'stable',
-    requiredStableSubTab: 'fecond',
-  },
-  {
-    id: 'enclosure-promote',
-    title: '2. Enclos — Relancer tes Non fécondes',
-    body: 'Cet onglet liste uniquement les montures Non fécondes encore utiles pour la suite de ton élevage. Dès qu’elles deviennent fécondes en jeu, passe-les en Fécondes d’un clic.',
-    optimizationNote: 'Les montures non fécondes dont tu n’as plus besoin sont envoyées dans « À détruire / extraire » en phase 4 : tu ne gaspilles aucune place d’enclos.',
+    id: 'enclosure',
+    title: '2. Enclos — Monter & Passer en Fécondes',
+    body: 'Seules les Non fécondes encore utiles sont listées ici. Dès qu’elles sont prêtes en jeu, clique sur « Passer en Fécondes » pour lancer la vague d’accouplements.',
+    optimizationNote: 'Les non fécondes inutiles sont automatiquement envoyées vers « À extraire » en 4 Cloner.',
     targetSelector: '[data-tutorial="enclosure-promote-section"]',
-    mobileTargetSelector: '[data-tutorial="enclosure-promote-header"], [data-tutorial="enclosure-promote-first-card"]',
+    requiredSelectors: ['[data-tutorial="enclosure-promote-section"]'],
     requiredWorkspace: 'elevage',
     requiredTab: 'enclosure',
+    blockTargetClick: true,
   },
   {
-    id: 'enclosure-mating',
-    title: 'Passer aux accouplements',
-    body: 'Clique sur « Passer en Fécondes » pour valider tes montures montées en enclos et ouvrir automatiquement « 3. Accoupler ».',
-    actionHint: 'Clique sur « Passer en Fécondes » pour continuer',
-    targetSelector: '[data-tutorial="enclosure-promote-btn"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'enclosure',
-    advanceOnClickTarget: true,
-  },
-  {
-    id: 'mating-group',
-    title: '3. Accoupler — Les meilleurs couples',
-    body: 'Les croisements sont classés par génération visée (ici Cible G3). Indique le résultat obtenu en jeu (+1 ♂, +1 ♀ ou +1 Échec) pour garder ton stock et tes succès à jour automatiquement.',
-    optimizationNote: 'L’appli choisit automatiquement les paires qui débloquent un maximum de succès manquants en un minimum de cycles.',
+    id: 'mating',
+    title: '3. Accoupler — Couples optimaux',
+    body: 'Enregistre tes succès (+1 ♂, +1 ♀) ou tes échecs (+1 Échec). Les stocks, les succès et la réoptimisation automatique des couples restants se mettent à jour instantanément.',
+    optimizationNote: 'Les paires affichées maximisent le nombre de succès débloqués en un minimum de cycles.',
     targetSelector: '[data-tutorial="mating-first-group"]',
-    mobileTargetSelector: '[data-tutorial="mating-first-group-header"], [data-tutorial="mating-first-row"]',
+    requiredSelectors: ['[data-tutorial="mating-first-group"]'],
     requiredWorkspace: 'elevage',
     requiredTab: 'mating',
+    blockTargetClick: true,
   },
   {
-    id: 'mating-cloning',
-    title: 'Passer au tri des stériles',
-    body: 'Clique sur « Trier & Cloner » pour ouvrir « 4. Cloner » et voir quelles montures stériles détruire et lesquelles cloner.',
-    actionHint: 'Clique sur « Trier & Cloner » pour continuer',
-    targetSelector: '[data-tutorial="mating-go-cloning"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'mating',
-    advanceOnClickTarget: true,
-  },
-  {
-    id: 'cloning-destroy',
-    title: '4. Cloner — À détruire / extraire (rouge)',
-    body: 'Une fois accouplées, tes montures deviennent stériles. Retire d’abord celles en rouge qui ne servent plus à aucun croisement pour récupérer leurs ressources.',
-    targetSelector: '[data-tutorial="cloning-first-gen-destroy"]',
-    mobileTargetSelector: '[data-tutorial="cloning-first-gen-destroy"]',
+    id: 'cloning',
+    title: '4. Cloner — Extraire & cloner',
+    body: 'Après accouplement, tes parents deviennent Stériles. Extrais d’abord le bloc « À extraire », puis clone le bloc vert « Paires à cloner ».',
+    optimizationNote:
+      'Aucune couleur utile supprimée : chaque monture est vérifiée sur l’ensemble des croisements des générations suivantes — seuls les surplus stériles et les couleurs qui ne servent plus à aucun succès partent à l’extraction.',
+    targetSelector: '[data-tour="cloning-destroy-block"], [data-tour="cloning-pairs-block"]',
+    requiredSelectors: ['[data-tour="cloning-destroy-block"]', '[data-tour="cloning-pairs-block"]'],
+    fallbackTargetSelector: '[data-tour="cloning-header"]',
+    multiCutout: true,
     requiredWorkspace: 'elevage',
     requiredTab: 'cloning',
-  },
-  {
-    id: 'cloning-pairs',
-    title: '4. Cloner — Paires à cloner (vert)',
-    body: 'Ensuite, clone deux stériles utiles en jeu pour obtenir une monture Non féconde, puis clique sur celle obtenue. Elle repartira ensuite en « 2. Enclos ».',
-    optimizationNote: 'L’appli repère quelles montures détruire sans risque, lesquelles cloner et lesquelles garder de côté pour le prochain cycle.',
-    targetSelector: '[data-tutorial="cloning-first-gen-pairs"]',
-    requiredWorkspace: 'elevage',
-    requiredTab: 'cloning',
+    blockTargetClick: true,
   },
   {
     id: 'achievements-tree',
-    title: 'Succès G1–G10 & Arbre généalogique',
-    body: 'Dans « Succès », suis ta progression G1–G10 et cible une monture précise pour orienter tout le plan vers elle. Dans « Arbre », consulte les recettes parents et les descendants de n’importe quelle lignée.',
+    title: 'Succès & Arbre généalogique',
+    body: 'Suis ta progression G1–G10 dans « Succès » (avec ciblage d’une monture précise) et explore les recettes parents/descendants optimales dans « Arbre ».',
     targetSelector: '[data-tutorial="nav-achievements"], [data-tutorial="nav-tree"]',
+    requiredSelectors: ['[data-tutorial="nav-achievements"]', '[data-tutorial="nav-tree"]'],
     requiredWorkspace: 'elevage',
     requiredTab: 'cloning',
+    blockTargetClick: true,
   },
   {
     id: 'enclos-timers',
-    title: 'Enclos & Timers + Guide',
-    body: 'Bascule ici pour suivre tes 6 enclos en direct avec calculateur d’objets d’élevage et alarmes sonores. L’onglet « Guide » dans la navigation ouvre l’aide-mémoire complet et permet de relancer ce tutoriel à tout moment.',
+    title: 'Enclos & Timers',
+    body: 'Bascule ici pour suivre tes 6 enclos en direct : jauges, paliers de carburants, vagues de sérénité et alarmes sonores de fin de timer.',
     targetSelector: '[data-tutorial="workspace-mode-enclos"]',
+    requiredSelectors: ['[data-tutorial="workspace-mode-enclos"]'],
     requiredWorkspace: 'elevage',
     requiredTab: 'cloning',
+    blockTargetClick: true,
   },
 ];
 
@@ -163,6 +163,13 @@ interface SpotlightRect {
   left: number;
   width: number;
   height: number;
+}
+
+interface DisplayedTourState {
+  stepIndex: number;
+  targetRects: SpotlightRect[];
+  navTabRect: SpotlightRect | null;
+  targetInteractive: boolean;
 }
 
 interface TutorialOverlayProps {
@@ -181,15 +188,16 @@ interface TutorialOverlayProps {
   onStartBeginnerGuide: () => void;
   onExploreDemoFree: () => void;
   onDismissOnboarding: () => void;
+  onChooseStartChecklist: (initialSpecies?: SpeciesId) => void;
   onChooseReset: (initialSpecies?: SpeciesId) => void;
   onChooseKeepDemo: () => void;
   onChooseRestoreBackup: () => void;
 }
 
-const VIEWPORT_MARGIN = 12;
-const SPOTLIGHT_PAD = 4;
+const SPOTLIGHT_PAD = 7;
+const DOCK_RESERVE_PX = 210;
 const NAV_GUARD_SELECTOR =
-  '[data-tutorial="stable-go-mating"], [data-tutorial="mating-go-cloning"], [data-tutorial="cloning-go-enclosure"], [data-tutorial="enclosure-promote-btn"], header nav button';
+  '[data-tutorial="stable-import-btn"], [data-tutorial="stable-go-mating"], [data-tutorial="mating-go-cloning"], [data-tutorial="cloning-go-enclosure"], [data-tutorial="enclosure-promote-btn"], header nav button';
 
 export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   phase,
@@ -207,24 +215,25 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   onStartBeginnerGuide,
   onExploreDemoFree,
   onDismissOnboarding,
+  onChooseStartChecklist,
   onChooseReset,
   onChooseKeepDemo,
   onChooseRestoreBackup,
 }) => {
   const step = TUTORIAL_STEPS[stepIndex] ?? TUTORIAL_STEPS[0];
   const maskId = useId();
-  const [targetRect, setTargetRect] = useState<SpotlightRect | null>(null);
-  const [targetInteractive, setTargetInteractive] = useState(false);
-  const [navTabRect, setNavTabRect] = useState<SpotlightRect | null>(null);
-  const [resetSpecies, setResetSpecies] = useState<SpeciesId>('dragodinde');
-  const [boxSize, setBoxSize] = useState<{ width: number; height: number }>({
-    width: 340,
-    height: 180,
-  });
+  const [displayed, setDisplayed] = useState<DisplayedTourState | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const choicePanelRef = useRef<HTMLDivElement>(null);
   const welcomePanelRef = useRef<HTMLDivElement>(null);
   const lastScrolledStepRef = useRef<number | null>(null);
+
+  const expectedSubTab =
+    step.requiredTab === 'stable' ? step.requiredStableSubTab ?? 'fecond' : undefined;
+  const isRouteReady =
+    workspaceMode === step.requiredWorkspace &&
+    activeTab === step.requiredTab &&
+    (!expectedSubTab || stableSubTab === expectedSubTab);
 
   const showWelcomeSelector = phase === 'closed' && onboardingStatus === 'pending';
 
@@ -262,153 +271,258 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     onSyncRoute,
   ]);
 
-  const measureTarget = useCallback(() => {
-    if (phase !== 'tour') {
-      setTargetRect(null);
-      setTargetInteractive(false);
-      setNavTabRect(null);
-      return;
-    }
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+  const computeStepMeasurement = useCallback(
+    (targetStep: TutorialStepDef, allowFallback: boolean): Omit<DisplayedTourState, 'stepIndex'> | null => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
 
-    // Measure current active menu tab in header so it stays un-dimmed across steps
-    if (step.id !== 'achievements-tree' && step.requiredWorkspace === 'elevage') {
-      const navEl = document.querySelector(
-        `[data-tutorial="nav-${step.requiredTab}"]`
-      ) as HTMLElement | null;
-      if (navEl) {
-        const nr = navEl.getBoundingClientRect();
-        if (nr.width > 0 && nr.height > 0 && nr.bottom > 0 && nr.top < vh) {
-          const nPad = 3;
-          const nLeft = Math.max(2, nr.left - nPad);
-          const nTop = Math.max(2, nr.top - nPad);
-          const nRight = Math.min(vw - 2, nr.right + nPad);
-          const nBottom = Math.min(vh - 2, nr.bottom + nPad);
-          setNavTabRect({
-            top: nTop,
-            left: nLeft,
-            width: Math.max(0, nRight - nLeft),
-            height: Math.max(0, nBottom - nTop),
-          });
-        } else {
-          setNavTabRect(null);
-        }
+      const isVisibleRect = (r: DOMRect) => r.width > 0 && r.height > 0;
+
+      // Ensure ALL required selectors for this step are mounted & measurable before flipping UI
+      if (!allowFallback && targetStep.requiredSelectors && targetStep.requiredSelectors.length > 0) {
+        const allPresent = targetStep.requiredSelectors.every((sel) => {
+          const el = document.querySelector(sel) as HTMLElement | null;
+          return Boolean(el && isVisibleRect(el.getBoundingClientRect()));
+        });
+        if (!allPresent) return null;
+      }
+
+      const activeSelector =
+        vw < 640 && targetStep.mobileTargetSelector
+          ? targetStep.mobileTargetSelector
+          : targetStep.targetSelector;
+
+      let elements = Array.from(document.querySelectorAll(activeSelector)) as HTMLElement[];
+      let visibleItems = elements
+        .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+        .filter(({ rect }) => isVisibleRect(rect));
+
+      if (visibleItems.length === 0 && allowFallback && targetStep.fallbackTargetSelector) {
+        elements = Array.from(
+          document.querySelectorAll(targetStep.fallbackTargetSelector)
+        ) as HTMLElement[];
+        visibleItems = elements
+          .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+          .filter(({ rect }) => isVisibleRect(rect));
+      }
+
+      if (visibleItems.length === 0) return null;
+
+      const targetInteractive = visibleItems.some(
+        ({ el }) => !el.matches(':disabled') && el.getAttribute('aria-disabled') !== 'true'
+      );
+
+      // Exact getBoundingClientRect() + uniform padding (zero artificial slicing)
+      let targetRects: SpotlightRect[];
+      if (targetStep.multiCutout) {
+        targetRects = visibleItems.map(({ rect }) => ({
+          top: rect.top - SPOTLIGHT_PAD,
+          left: rect.left - SPOTLIGHT_PAD,
+          width: rect.width + SPOTLIGHT_PAD * 2,
+          height: rect.height + SPOTLIGHT_PAD * 2,
+        }));
       } else {
-        setNavTabRect(null);
+        const unionLeft = Math.min(...visibleItems.map(({ rect }) => rect.left));
+        const unionTop = Math.min(...visibleItems.map(({ rect }) => rect.top));
+        const unionRight = Math.max(...visibleItems.map(({ rect }) => rect.right));
+        const unionBottom = Math.max(...visibleItems.map(({ rect }) => rect.bottom));
+        targetRects = [
+          {
+            top: unionTop - SPOTLIGHT_PAD,
+            left: unionLeft - SPOTLIGHT_PAD,
+            width: unionRight - unionLeft + SPOTLIGHT_PAD * 2,
+            height: unionBottom - unionTop + SPOTLIGHT_PAD * 2,
+          },
+        ];
       }
-    } else {
-      setNavTabRect(null);
-    }
 
-    const activeSelector =
-      vw < 640 && step.mobileTargetSelector
-        ? step.mobileTargetSelector
-        : step.targetSelector;
-
-    const elements = Array.from(
-      document.querySelectorAll(activeSelector)
-    ) as HTMLElement[];
-    const visibleRects = elements
-      .map((el) => ({ el, rect: el.getBoundingClientRect() }))
-      .filter(({ rect }) => rect.width > 0 || rect.height > 0);
-
-    if (visibleRects.length === 0) {
-      setTargetRect(null);
-      setTargetInteractive(false);
-      return;
-    }
-
-    const hasEnabledTarget = visibleRects.some(
-      ({ el }) => !el.matches(':disabled') && el.getAttribute('aria-disabled') !== 'true'
-    );
-    setTargetInteractive(hasEnabledTarget);
-
-    const unionLeft = Math.min(...visibleRects.map(({ rect }) => rect.left));
-    const unionTop = Math.min(...visibleRects.map(({ rect }) => rect.top));
-    const unionRight = Math.max(...visibleRects.map(({ rect }) => rect.right));
-    const unionBottom = Math.max(...visibleRects.map(({ rect }) => rect.bottom));
-
-    const left = Math.max(4, unionLeft - SPOTLIGHT_PAD);
-    const top = Math.max(4, unionTop - SPOTLIGHT_PAD);
-    const right = Math.min(vw - 4, unionRight + SPOTLIGHT_PAD);
-    const bottom = Math.min(vh - 4, unionBottom + SPOTLIGHT_PAD);
-
-    setTargetRect({
-      top,
-      left,
-      width: Math.max(0, right - left),
-      height: Math.max(0, bottom - top),
-    });
-
-    if (lastScrolledStepRef.current !== stepIndex) {
-      lastScrolledStepRef.current = stepIndex;
-      const firstEl = visibleRects[0].el;
-      const inHeader = Boolean(firstEl.closest('header'));
-      if (inHeader) {
-        if (unionTop < 0 || unionBottom > vh) {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+      // For step 3/8 (Captures G1), also spotlight the "Captures G1" sub-tab separately
+      if (targetStep.id === 'stable-captures') {
+        const subTabEl = document.querySelector(
+          '[data-tutorial="stable-captures-tab"]'
+        ) as HTMLElement | null;
+        if (subTabEl) {
+          const sr = subTabEl.getBoundingClientRect();
+          if (isVisibleRect(sr)) {
+            targetRects.unshift({
+              top: sr.top - 4,
+              left: sr.left - 4,
+              width: sr.width + 8,
+              height: sr.height + 8,
+            });
+          }
         }
-      } else if (vw < 640) {
-        if (unionTop < 12 || unionBottom > vh - 160) {
-          window.scrollTo({
-            top: Math.max(0, window.scrollY + unionTop - 12),
-            behavior: 'smooth',
+      }
+
+      // For step 6/8 (Cloning), include the "2. Paires à cloner" heading inside the 2nd cutout
+      if (targetStep.id === 'cloning') {
+        const destroyEl = document.querySelector(
+          '[data-tour="cloning-destroy-block"]'
+        ) as HTMLElement | null;
+        const pairsHeadingEl = document.querySelector(
+          '[data-tour="cloning-pairs-heading"]'
+        ) as HTMLElement | null;
+        const pairsBlockEl = document.querySelector(
+          '[data-tour="cloning-pairs-block"]'
+        ) as HTMLElement | null;
+        const cloningRects: SpotlightRect[] = [];
+        if (destroyEl && isVisibleRect(destroyEl.getBoundingClientRect())) {
+          const dr = destroyEl.getBoundingClientRect();
+          cloningRects.push({
+            top: dr.top - SPOTLIGHT_PAD,
+            left: dr.left - SPOTLIGHT_PAD,
+            width: dr.width + SPOTLIGHT_PAD * 2,
+            height: dr.height + SPOTLIGHT_PAD * 2,
           });
         }
-      } else if (unionTop < 110 || unionBottom > vh - 160) {
-        firstEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (pairsBlockEl && isVisibleRect(pairsBlockEl.getBoundingClientRect())) {
+          const pr = pairsBlockEl.getBoundingClientRect();
+          const hr =
+            pairsHeadingEl && isVisibleRect(pairsHeadingEl.getBoundingClientRect())
+              ? pairsHeadingEl.getBoundingClientRect()
+              : null;
+          const uLeft = hr ? Math.min(hr.left, pr.left) : pr.left;
+          const uTop = hr ? Math.min(hr.top, pr.top) : pr.top;
+          const uRight = hr ? Math.max(hr.right, pr.right) : pr.right;
+          const uBottom = hr ? Math.max(hr.bottom, pr.bottom) : pr.bottom;
+          cloningRects.push({
+            top: uTop - SPOTLIGHT_PAD,
+            left: uLeft - SPOTLIGHT_PAD,
+            width: uRight - uLeft + SPOTLIGHT_PAD * 2,
+            height: uBottom - uTop + SPOTLIGHT_PAD * 2,
+          });
+        }
+        if (cloningRects.length > 0) {
+          targetRects = cloningRects;
+        }
       }
-    }
-  }, [phase, step.id, step.requiredWorkspace, step.requiredTab, step.targetSelector, step.mobileTargetSelector, stepIndex]);
 
-  // Keep spotlight synced on resize, scroll, and DOM transitions
+      // Measure current active menu tab in header so it stays lightly highlighted
+      let navTabRect: SpotlightRect | null = null;
+      if (
+        targetStep.id !== 'species' &&
+        targetStep.id !== 'achievements-tree' &&
+        targetStep.id !== 'enclos-timers' &&
+        targetStep.requiredWorkspace === 'elevage'
+      ) {
+        const navEl = document.querySelector(
+          `[data-tutorial="nav-${targetStep.requiredTab}"]`
+        ) as HTMLElement | null;
+        if (navEl) {
+          const nr = navEl.getBoundingClientRect();
+          if (nr.width > 0 && nr.height > 0 && nr.bottom > 0 && nr.top < vh) {
+            navTabRect = {
+              top: nr.top - 3,
+              left: nr.left - 3,
+              width: nr.width + 6,
+              height: nr.height + 6,
+            };
+          }
+        }
+      }
+
+      return { targetRects, navTabRect, targetInteractive };
+    },
+    []
+  );
+
+  // Atomically commit new step text + spotlights ONLY once all selectors are mounted & measured
   useLayoutEffect(() => {
     if (phase !== 'tour') {
       lastScrolledStepRef.current = null;
+      setDisplayed(null);
       return;
     }
 
-    measureTarget();
-    const raf1 = window.requestAnimationFrame(() => measureTarget());
-    const t1 = window.setTimeout(() => measureTarget(), 80);
-    const t2 = window.setTimeout(() => measureTarget(), 260);
+    if (!isRouteReady) {
+      return;
+    }
 
-    const onViewportChange = () => measureTarget();
+    let cancelled = false;
+    let rafId = 0;
+    let raf2Id = 0;
+    let attemptCount = 0;
+
+    const tryCommit = (allowFallback: boolean, checkScroll: boolean) => {
+      if (cancelled) return false;
+      const measured = computeStepMeasurement(step, allowFallback);
+      if (!measured) return false;
+
+      if (checkScroll && lastScrolledStepRef.current !== stepIndex) {
+        lastScrolledStepRef.current = stepIndex;
+        const firstTop = Math.min(...measured.targetRects.map((r) => r.top));
+        const maxBottom = Math.max(...measured.targetRects.map((r) => r.top + r.height));
+        const vh = window.innerHeight;
+        const isInHeader = step.id === 'species' || step.id === 'achievements-tree' || step.id === 'enclos-timers';
+
+        if (isInHeader) {
+          if (window.scrollY > 0) {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+            return false; // Re-measure on next frame after scroll
+          }
+        } else if (maxBottom > vh - DOCK_RESERVE_PX && firstTop > 130) {
+          const neededScroll = Math.min(maxBottom - (vh - DOCK_RESERVE_PX), firstTop - 110);
+          if (neededScroll > 8) {
+            window.scrollTo({ top: Math.max(0, window.scrollY + neededScroll), behavior: 'auto' });
+            return false; // Re-measure on next frame after scroll
+          }
+        } else if (firstTop < 90 && window.scrollY > 0) {
+          window.scrollTo({ top: Math.max(0, window.scrollY + firstTop - 110), behavior: 'auto' });
+          return false;
+        }
+      }
+
+      setDisplayed({ stepIndex, ...measured });
+      return true;
+    };
+
+    const poll = () => {
+      if (cancelled) return;
+      attemptCount += 1;
+      const allowFallback = attemptCount >= 20;
+      const committed = tryCommit(allowFallback, true);
+      if (!committed && attemptCount < 40) {
+        rafId = window.requestAnimationFrame(poll);
+      } else if (committed) {
+        // One extra rAF settle after route switch / layout flush
+        raf2Id = window.requestAnimationFrame(() => {
+          if (!cancelled) {
+            tryCommit(true, false);
+          }
+        });
+      }
+    };
+
+    rafId = window.requestAnimationFrame(poll);
+
+    const onViewportChange = () => {
+      if (!cancelled) {
+        tryCommit(true, false);
+      }
+    };
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
 
-    const observer = new MutationObserver(() => measureTarget());
+    const observer = new MutationObserver(() => {
+      if (!cancelled) {
+        tryCommit(false, false);
+      }
+    });
     const rootEl = document.getElementById('root') ?? document.body;
     observer.observe(rootEl, {
       childList: true,
       subtree: true,
-      attributes: true,
-      attributeFilter: ['disabled', 'aria-disabled'],
     });
 
     return () => {
-      window.cancelAnimationFrame(raf1);
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (raf2Id) window.cancelAnimationFrame(raf2Id);
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
       observer.disconnect();
     };
-  }, [phase, stepIndex, activeTab, workspaceMode, measureTarget]);
-
-  // Measure floating card size for accurate placement without viewport clipping
-  useLayoutEffect(() => {
-    if (phase !== 'tour' || !boxRef.current) return;
-    const rect = boxRef.current.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      setBoxSize((prev) =>
-        Math.abs(prev.width - rect.width) > 1 || Math.abs(prev.height - rect.height) > 1
-          ? { width: rect.width, height: rect.height }
-          : prev
-      );
-    }
-  }, [phase, stepIndex, targetRect]);
+  }, [phase, stepIndex, step, isRouteReady, computeStepMeasurement]);
 
   // Advance automatically when the user clicks the highlighted real button
   useEffect(() => {
@@ -449,10 +563,12 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     return () => document.removeEventListener('click', handleBlockedNavClick, true);
   }, [phase, step.advanceOnClickTarget]);
 
-  // Keyboard navigation during the tour: Escape exits to choice, Left/Right moves between steps
+  // Keyboard navigation during the tour: Escape exits to choice, Left/Right/Enter moves between steps
   useEffect(() => {
     if (phase !== 'tour') return;
-    const isNextLocked = Boolean(step.advanceOnClickTarget && targetRect && targetInteractive);
+    const isNextLocked = Boolean(
+      step.advanceOnClickTarget && displayed?.targetRects.length && displayed?.targetInteractive
+    );
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -463,11 +579,12 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
       }
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'Enter' && tag === 'button') return;
 
       if (e.key === 'ArrowLeft' && stepIndex > 0) {
         e.preventDefault();
         onStepChange(stepIndex - 1);
-      } else if (e.key === 'ArrowRight' && !isNextLocked) {
+      } else if ((e.key === 'ArrowRight' || e.key === 'Enter') && !isNextLocked) {
         e.preventDefault();
         if (stepIndex + 1 < TUTORIAL_STEPS.length) {
           onStepChange(stepIndex + 1);
@@ -481,8 +598,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   }, [
     phase,
     step.advanceOnClickTarget,
-    targetRect,
-    targetInteractive,
+    displayed,
     stepIndex,
     onStepChange,
     onSkipToChoice,
@@ -492,10 +608,10 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     const welcomeChoices = [
       {
         id: 'beginner',
-        title: "Débuter l'élevage 3.7",
+        title: "Débuter l'élevage",
         meta: 'Guide + checklist',
         description:
-          'Je découvre la refonte ou je pars de zéro : bases interactives en 3 chapitres, puis visite guidée ou checklist en parallèle du jeu.',
+          "Je découvre l'élevage ou je pars de zéro : bases interactives en 3 chapitres, puis visite guidée ou checklist en parallèle du jeu.",
         icon: <Compass className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />,
         onSelect: onStartBeginnerGuide,
       },
@@ -504,7 +620,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
         title: "Découvrir l'outil",
         meta: '~1 min · visite guidée',
         description:
-          "Je connais l'élevage 3.7, guide-moi clic par clic sur un élevage démo pré-rempli.",
+          "Je connais l'élevage, guide-moi clic par clic sur un élevage démo pré-rempli.",
         icon: <Play className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />,
         onSelect: onStartToolTour,
       },
@@ -548,7 +664,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                   Bienvenue sur Élevage.opti
                 </h2>
                 <p className="mt-0.5 text-xs text-[#a1a1aa]">
-                  Choisis ton point de départ pour l&apos;élevage Dofus 3.7.
+                  Choisis ton point de départ pour l&apos;élevage Dofus.
                 </p>
               </div>
             </div>
@@ -670,64 +786,45 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => onChooseStartChecklist('dragodinde')}
+                  className="flex w-full items-center justify-between gap-3 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a]"
+                >
+                  <span>Lancer ma 1re boucle (étable vierge + Checklist)</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => onChooseReset('dragodinde')}
                   className="flex w-full items-center justify-between gap-3 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a]"
                 >
-                  <span>Réinitialiser à zéro (étable vide)</span>
+                  <span>Étable vierge sans checklist</span>
                   <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 </button>
               </>
             ) : (
               <>
-                <div className="space-y-1.5 pb-1">
-                  <span className="block text-[0.6875rem] font-semibold text-zinc-400">
-                    Espèce de départ :
-                  </span>
-                  <div
-                    role="group"
-                    aria-label="Choisir l'espèce de départ"
-                    className="grid grid-cols-3 gap-1.5"
-                  >
-                    {SPECIES_LIST.map((spId) => {
-                      const active = resetSpecies === spId;
-                      return (
-                        <button
-                          key={spId}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => setResetSpecies(spId)}
-                          className={`rounded-md border px-2 py-1.5 text-xs font-semibold transition sm:px-2.5 ${
-                            active
-                              ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
-                              : 'border-white/10 bg-[#0c0d10] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
-                          }`}
-                        >
-                          <span className="sm:hidden">
-                            {spId === 'dragodinde'
-                              ? 'Drago'
-                              : SPECIES_REGISTRY[spId].labelPlural}
-                          </span>
-                          <span className="hidden sm:inline">
-                            {SPECIES_REGISTRY[spId].labelPlural}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 <button
                   type="button"
-                  onClick={() => onChooseReset(resetSpecies)}
+                  onClick={() => onChooseStartChecklist()}
                   className="flex w-full items-center justify-between gap-3 rounded-md bg-[#f5b82e] px-3.5 py-2.5 text-left text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      Réinitialiser ({SPECIES_REGISTRY[resetSpecies].labelPlural})
-                    </span>
+                    <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Lancer ma 1re boucle (étable vierge + Checklist)</span>
                   </span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onChooseReset()}
+                  className="flex w-full items-center justify-between gap-3 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <RotateCcw className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
+                    <span>Étable vierge sans checklist</span>
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 </button>
 
                 <button
@@ -737,7 +834,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 >
                   <span className="inline-flex items-center gap-2">
                     <Play className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
-                    <span>Continuer avec les données fictives</span>
+                    <span>Continuer sur les données démo</span>
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 </button>
@@ -749,68 +846,24 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     );
   }
 
-  // Compute floating text-box position following the spotlight rect
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-  const maxCardW = vw < 640 ? 352 : 384;
-  const cardW = Math.min(maxCardW, vw - VIEWPORT_MARGIN * 2);
-  const cardH = boxSize.height || 180;
-  const gap = 12;
-
-  let boxTop = Math.max(VIEWPORT_MARGIN, (vh - cardH) / 2);
-  let boxLeft = Math.max(VIEWPORT_MARGIN, (vw - cardW) / 2);
-
-  if (targetRect) {
-    const targetRight = targetRect.left + targetRect.width;
-    const targetBottom = targetRect.top + targetRect.height;
-    const spaceBelow = vh - targetBottom - VIEWPORT_MARGIN;
-    const spaceAbove = targetRect.top - VIEWPORT_MARGIN;
-    const spaceRight = vw - targetRight - VIEWPORT_MARGIN;
-    const spaceLeft = targetRect.left - VIEWPORT_MARGIN;
-
-    // Align horizontally near the highlighted button/zone while keeping within viewport
-    const idealLeft = Math.min(
-      Math.max(VIEWPORT_MARGIN, targetRect.left),
-      vw - cardW - VIEWPORT_MARGIN
-    );
-
-    if (vw >= 640 && targetRect.left > vw * 0.55 && spaceLeft >= cardW + gap) {
-      boxLeft = targetRect.left - cardW - gap;
-      boxTop = Math.min(
-        Math.max(VIEWPORT_MARGIN, targetRect.top),
-        vh - cardH - VIEWPORT_MARGIN
-      );
-    } else if (spaceBelow >= cardH + gap) {
-      boxTop = targetBottom + gap;
-      boxLeft = idealLeft;
-    } else if (spaceAbove >= cardH + gap) {
-      boxTop = targetRect.top - cardH - gap;
-      boxLeft = idealLeft;
-    } else if (spaceRight >= cardW + gap) {
-      boxLeft = targetRight + gap;
-      boxTop = Math.min(
-        Math.max(VIEWPORT_MARGIN, targetRect.top),
-        vh - cardH - VIEWPORT_MARGIN
-      );
-    } else if (spaceLeft >= cardW + gap) {
-      boxLeft = targetRect.left - cardW - gap;
-      boxTop = Math.min(
-        Math.max(VIEWPORT_MARGIN, targetRect.top),
-        vh - cardH - VIEWPORT_MARGIN
-      );
-    } else {
-      boxTop = Math.max(VIEWPORT_MARGIN, vh - cardH - VIEWPORT_MARGIN);
-      boxLeft = idealLeft;
-    }
+  // Render the atomically committed step so text and spotlight NEVER desync or flash black
+  if (!displayed) {
+    return null;
   }
 
-  const isFirstStep = stepIndex === 0;
-  const isLastStep = stepIndex === TUTORIAL_STEPS.length - 1;
-  const isNextLocked = Boolean(step.advanceOnClickTarget && targetRect && targetInteractive);
+  const shownStepIndex = displayed.stepIndex;
+  const shownStep = TUTORIAL_STEPS[shownStepIndex] ?? TUTORIAL_STEPS[0];
+  const shownRects = displayed.targetRects;
+  const shownNavRect = displayed.navTabRect;
+  const isFirstStep = shownStepIndex === 0;
+  const isLastStep = shownStepIndex === TUTORIAL_STEPS.length - 1;
+  const isNextLocked = Boolean(
+    shownStep.advanceOnClickTarget && shownRects.length > 0 && displayed.targetInteractive
+  );
 
   return (
     <>
-      {/* Dimming scrim with SVG mask leaving both targetRect and the current menu tab un-dimmed */}
+      {/* Dimming scrim with SVG mask leaving spotlight cutouts + active nav tab un-dimmed */}
       <svg
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[60] h-full w-full"
@@ -818,38 +871,25 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
         <defs>
           <mask id={maskId}>
             <rect x="0" y="0" width="100%" height="100%" fill="white" />
-            {targetRect && (
+            {shownRects.map((sr, srIdx) => (
               <rect
-                x={targetRect.left}
-                y={targetRect.top}
-                width={targetRect.width}
-                height={targetRect.height}
-                rx={8}
+                key={`mask-${shownStepIndex}-${srIdx}`}
+                x={sr.left}
+                y={sr.top}
+                width={sr.width}
+                height={sr.height}
+                rx={10}
                 fill="black"
-                style={{
-                  x: targetRect.left,
-                  y: targetRect.top,
-                  width: targetRect.width,
-                  height: targetRect.height,
-                  transition: 'all 200ms cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
               />
-            )}
-            {navTabRect && (
+            ))}
+            {shownNavRect && (
               <rect
-                x={navTabRect.left}
-                y={navTabRect.top}
-                width={navTabRect.width}
-                height={navTabRect.height}
+                x={shownNavRect.left}
+                y={shownNavRect.top}
+                width={shownNavRect.width}
+                height={shownNavRect.height}
                 rx={6}
                 fill="black"
-                style={{
-                  x: navTabRect.left,
-                  y: navTabRect.top,
-                  width: navTabRect.width,
-                  height: navTabRect.height,
-                  transition: 'all 280ms cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
               />
             )}
           </mask>
@@ -859,122 +899,72 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
           y="0"
           width="100%"
           height="100%"
-          fill="rgba(5, 6, 8, 0.75)"
+          fill="rgba(5, 6, 8, 0.72)"
           mask={`url(#${maskId})`}
         />
       </svg>
 
-      {/* Transparent 4-panel click-blocker leaving only targetRect interactive */}
-      {targetRect ? (
-        <>
-          <div
-            aria-hidden="true"
-            className="fixed left-0 right-0 top-0 z-[60]"
-            style={{ height: Math.max(0, targetRect.top) }}
-          />
-          <div
-            aria-hidden="true"
-            className="fixed bottom-0 left-0 right-0 z-[60]"
-            style={{ top: targetRect.top + targetRect.height }}
-          />
-          <div
-            aria-hidden="true"
-            className="fixed left-0 z-[60]"
-            style={{
-              top: targetRect.top,
-              height: targetRect.height,
-              width: Math.max(0, targetRect.left),
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="fixed right-0 z-[60]"
-            style={{
-              top: targetRect.top,
-              height: targetRect.height,
-              left: targetRect.left + targetRect.width,
-            }}
-          />
-          {/* Spotlight Frame: pulsing amber when click required, clean static frame when informational */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none fixed z-[61] rounded-lg border-2 transition-all duration-200 ease-out ${
-              step.advanceOnClickTarget
-                ? 'border-[#f5b82e] animate-tutorial-click-ring'
-                : 'border-white/55 shadow-[0_0_0_1px_rgba(12,13,16,0.9),0_10px_28px_rgba(0,0,0,0.65)]'
-            }`}
-            style={{
-              top: targetRect.top,
-              left: targetRect.left,
-              width: targetRect.width,
-              height: targetRect.height,
-            }}
-          />
-        </>
-      ) : (
+      {/* Click blocker during informational tour steps */}
+      <div aria-hidden="true" className="fixed inset-0 z-[60]" />
+
+      {/* Spotlight Frame(s) */}
+      {shownRects.map((sr, srIdx) => (
+        <div
+          key={`frame-${shownStepIndex}-${srIdx}`}
+          aria-hidden="true"
+          className="pointer-events-none fixed z-[61] rounded-[10px] border-2 border-white/55 shadow-[0_0_0_1px_rgba(12,13,16,0.9),0_12px_32px_rgba(0,0,0,0.65)]"
+          style={{
+            top: sr.top,
+            left: sr.left,
+            width: sr.width,
+            height: sr.height,
+          }}
+        />
+      ))}
+
+      {/* Subtle Active Menu Tab Highlight */}
+      {shownNavRect && (
         <div
           aria-hidden="true"
-          className="fixed inset-0 z-[60]"
+          className="pointer-events-none fixed z-[61] rounded-md border border-white/40"
+          style={{
+            top: shownNavRect.top,
+            left: shownNavRect.left,
+            width: shownNavRect.width,
+            height: shownNavRect.height,
+          }}
         />
       )}
 
-      {/* Gliding Active Menu Tab Indicator (un-dimmed tab transition cue) */}
-      {navTabRect && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed z-[61] rounded-md border border-white/40 transition-[top,left,width,height] duration-300 ease-out"
-          style={{
-            top: navTabRect.top,
-            left: navTabRect.left,
-            width: navTabRect.width,
-            height: navTabRect.height,
-          }}
-        >
-          <span
-            key={step.requiredTab}
-            className="absolute inset-0 rounded-md animate-tutorial-tab-hop"
-          />
-        </div>
-      )}
-
-      {/* Floating Concise Text-Box */}
+      {/* Fixed Bottom-Center Docked Card (Suivant → always stays under cursor) */}
       <div
         ref={boxRef}
         data-tutorial-overlay="true"
         role="dialog"
         aria-modal="false"
         aria-labelledby="tutorial-step-title"
-        style={{
-          top: boxTop,
-          left: boxLeft,
-          width: cardW,
-        }}
-        className="fixed z-[62] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-lg border border-white/20 bg-[#13151a] p-3.5 text-[#f4f4f5] shadow-[0_18px_48px_rgba(0,0,0,0.82)] transition-all duration-150"
+        className="fixed bottom-4 left-1/2 z-[62] w-[min(92vw,560px)] -translate-x-1/2 max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-white/20 bg-[#13151a]/95 px-4 py-3 text-[#f4f4f5] shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md"
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
-            {step.advanceOnClickTarget ? (
-              <MousePointerClick className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-            ) : (
-              <Sparkles className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-            )}
+            <Sparkles className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />
             <h2
               id="tutorial-step-title"
-              className="text-[0.8125rem] font-bold leading-snug text-[#f4f4f5]"
+              className="text-sm font-bold leading-snug text-[#f4f4f5]"
             >
-              {step.title}
+              {renderWithPhaseTags(shownStep.title, 'bare')}
             </h2>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[0.6875rem] font-bold text-zinc-300 tabular-nums">
-              {stepIndex + 1}/{TUTORIAL_STEPS.length}
+            <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-zinc-300 tabular-nums">
+              {shownStepIndex + 1}/{TUTORIAL_STEPS.length}
             </span>
             <button
               type="button"
               onClick={onSkipToChoice}
               aria-label="Passer le tutoriel"
-              title="Passer le tutoriel"
+              title="Passer le tutoriel (Échap)"
               className="rounded p-1 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -982,46 +972,58 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
           </div>
         </div>
 
-        <p className="mt-2 text-xs leading-relaxed text-zinc-300">
-          {step.body}
+        <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
+          {renderWithPhaseTags(shownStep.body)}
         </p>
 
-        {step.optimizationNote && (
-          <p className="mt-2 flex items-start gap-1.5 rounded border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1.5 text-[0.6875rem] leading-snug text-emerald-200">
+        {shownStep.legend && (
+          <ul className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {shownStep.legend.map((item) => {
+              const badge = URGENCY_BADGE_CONFIG[item.urgency];
+              return (
+                <li
+                  key={item.urgency}
+                  className="inline-flex items-center gap-1.5 text-[0.6875rem] leading-snug text-zinc-300"
+                >
+                  <span className={`${badge.className} shrink-0 whitespace-nowrap`}>
+                    {badge.dotClassName && (
+                      <span className={badge.dotClassName} aria-hidden="true" />
+                    )}
+                    <span>{item.label}</span>
+                  </span>
+                  <span className="text-zinc-400">{item.description}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {shownStep.optimizationNote && (
+          <p className="mt-1.5 flex items-start gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[0.6875rem] leading-snug text-emerald-200">
             <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" aria-hidden="true" />
-            <span>{step.optimizationNote}</span>
+            <span>{renderWithPhaseTags(shownStep.optimizationNote)}</span>
           </p>
         )}
 
-        {step.actionHint && (
-          <p className="mt-2 inline-flex items-center gap-1.5 rounded border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[0.6875rem] font-semibold text-amber-200">
-            <MousePointerClick className="h-3 w-3 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-            <span>{step.actionHint}</span>
-          </p>
-        )}
-
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-          <div className="flex items-center gap-1.5">
-            {!isFirstStep && (
-              <button
-                type="button"
-                onClick={() => onStepChange(stepIndex - 1)}
-                aria-label="Étape précédente"
-                className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#1a1d24] px-2 py-1 text-[0.7rem] font-semibold text-zinc-300 transition hover:border-white/25 hover:text-white"
-              >
-                <ArrowLeft className="h-3 w-3" aria-hidden="true" />
-                <span>Précédent</span>
-              </button>
-            )}
+        <div className="mt-2.5 flex items-center justify-end gap-2 border-t border-white/10 pt-2">
+          {!isFirstStep && (
             <button
               type="button"
-              onClick={onSkipToChoice}
-              className="rounded-md px-2 py-1 text-[0.7rem] font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-200"
+              onClick={() => onStepChange(shownStepIndex - 1)}
+              aria-label="Étape précédente"
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-white/25 hover:text-white"
             >
-              Passer
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Précédent</span>
             </button>
-          </div>
-
+          )}
+          <button
+            type="button"
+            onClick={onSkipToChoice}
+            className="rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-200"
+          >
+            Passer
+          </button>
           <button
             type="button"
             disabled={isNextLocked}
@@ -1031,10 +1033,10 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
               if (isLastStep) {
                 onSkipToChoice();
               } else {
-                onStepChange(stepIndex + 1);
+                onStepChange(shownStepIndex + 1);
               }
             }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-bold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-bold transition ${
               isNextLocked
                 ? 'cursor-not-allowed border border-white/10 bg-[#1a1d24]/60 text-zinc-500 opacity-60'
                 : 'bg-[#f5b82e] text-[#0c0d10] hover:bg-[#f7c54d]'

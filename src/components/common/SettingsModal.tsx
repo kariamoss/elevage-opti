@@ -18,11 +18,14 @@ import {
   ClipboardCopy,
   Check,
   ScrollText,
+  Compass,
+  Play,
 } from 'lucide-react';
 import {
   formatActionLogText,
   formatActionLogTime,
 } from '../../utils/actionLog';
+import { PhaseTag } from './PhaseTag';
 import {
   SPECIES_IDS,
   computeSettingsScopeState,
@@ -86,6 +89,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     applyScopeSettingsToAll,
     exportFullBackupJson,
     importFullBackupJson,
+    startToolTour,
+    launchBeginnerChecklist,
     notifyToast,
   } = useBreedingStore();
 
@@ -310,7 +315,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
     { id: 'elevage', label: 'Élevage', icon: <HeartHandshake className="h-3.5 w-3.5" /> },
     { id: 'enclos', label: 'Enclos & Timers', icon: <Clock className="h-3.5 w-3.5" /> },
-    { id: 'backup', label: 'Sauvegarde', icon: <HardDrive className="h-3.5 w-3.5" /> },
+    { id: 'backup', label: 'Sauvegarde & Aide', icon: <HardDrive className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -681,27 +686,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      ref={oddG5CheckboxRef}
-                      type="checkbox"
-                      checked={showOddG5Mixed ? false : policy.enableOddG5Optimakina}
-                      onChange={(e) =>
-                        updateMakinaPolicy(
-                          { enableOddG5Optimakina: e.target.checked },
-                          speciesScope
-                        )
-                      }
-                      className="mt-0.5 rounded accent-zinc-300"
-                    />
-                    <span className="flex-1 text-xs text-zinc-300">
-                      <strong className="font-semibold text-[#f4f4f5]">
-                        Exception G5 monocolore rare :
-                      </strong>{' '}
-                      suggérer une Optimakina G5 si ≤ 2 essais disponibles.
-                    </span>
-                    {showOddG5Mixed && <MixedFieldBadge />}
-                  </label>
+                  {(() => {
+                    const isOptiDisabled = !showOptiMinGenMixed && policy.optimakinaMinGen >= 11;
+                    return (
+                      <label
+                        title={
+                          isOptiDisabled
+                            ? "Désactivé tant que le palier minimum d'Optimakina est réglé sur « Jamais »."
+                            : undefined
+                        }
+                        className={`flex items-start gap-2.5 ${
+                          isOptiDisabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                        }`}
+                      >
+                        <input
+                          ref={oddG5CheckboxRef}
+                          type="checkbox"
+                          disabled={isOptiDisabled}
+                          checked={
+                            showOddG5Mixed || isOptiDisabled
+                              ? false
+                              : policy.enableOddG5Optimakina
+                          }
+                          onChange={(e) =>
+                            updateMakinaPolicy(
+                              { enableOddG5Optimakina: e.target.checked },
+                              speciesScope
+                            )
+                          }
+                          className="mt-0.5 rounded accent-zinc-300 disabled:cursor-not-allowed"
+                        />
+                        <span className="flex-1 text-xs text-zinc-300">
+                          <strong className="font-semibold text-[#f4f4f5]">
+                            Exception G5 monocolore rare :
+                          </strong>{' '}
+                          suggérer une Optimakina G5 si ≤ 2 essais disponibles.
+                        </span>
+                        {showOddG5Mixed && <MixedFieldBadge />}
+                      </label>
+                    );
+                  })()}
 
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
@@ -751,7 +775,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                   <span className="text-xs text-zinc-300">
                     <strong className="font-semibold text-[#f4f4f5]">
-                      Tenter un sauvetage 50/50 avec une stérile destinée à la destruction
+                      Tenter un sauvetage 50/50 avec une stérile destinée à l&apos;extraction
                     </strong>{' '}
                     (décoché par défaut : gardée de côté pour le prochain cycle).
                   </span>
@@ -974,7 +998,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </h3>
                 <p className="text-xs text-[#a1a1aa] leading-relaxed">
                   Sauvegarde intégrale de toutes les espèces (étable, succès et réglages),
-                  distincte de l&apos;import par screenshots de l&apos;onglet Étable.
+                  distincte de l&apos;import par screenshots de l&apos;onglet{' '}
+                  <PhaseTag phase="stable" />.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1043,113 +1068,184 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
               </section>
+
+              {/* Aide & Onboarding */}
+              <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-2.5">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                  <Compass className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <span>Aide &amp; Onboarding</span>
+                </h3>
+                <p className="text-xs text-[#a1a1aa] leading-relaxed">
+                  Relance à tout moment la visite guidée sur un élevage démo ou la checklist pas-à-pas
+                  pour ta première boucle.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      startToolTour();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
+                  >
+                    <Play className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+                    <span>Tour de l&apos;outil (démo)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      launchBeginnerChecklist();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
+                  >
+                    <Compass className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+                    <span>Checklist 1re boucle</span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Collapsible Debug Action Log */}
+              <details className="rounded-lg border border-white/10 bg-[#0c0d10]">
+                <summary className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 select-none hover:text-[#f4f4f5]">
+                  <span className="inline-flex items-center gap-2">
+                    <ScrollText className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Journal des opérations (debug)</span>
+                  </span>
+                  <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-400 tabular-nums">
+                    {actionLog.length}
+                  </span>
+                </summary>
+
+                <div className="border-t border-white/10 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[0.6875rem] text-zinc-500">
+                      100 dernières opérations de stock (hors mode démo)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={actionLog.length === 0}
+                        onClick={handleCopyActionLog}
+                        className="inline-flex items-center gap-1 rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.6875rem] font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {copiedLog ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-400" />
+                            <span>Copié</span>
+                          </>
+                        ) : (
+                          <>
+                            <ClipboardCopy className="h-3 w-3 text-zinc-400" />
+                            <span>Copier le journal</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionLog.length === 0}
+                        onClick={() => {
+                          clearActionLogEntries();
+                          notifyToast('Journal des opérations vidé.', 'info', false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.6875rem] font-semibold text-zinc-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Vider</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {actionLog.length === 0 ? (
+                    <p className="py-2 text-xs text-zinc-500">
+                      Aucune opération enregistrée pour le moment.
+                    </p>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                      {actionLog
+                        .slice()
+                        .reverse()
+                        .map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="rounded border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-[0.7rem] space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-zinc-500 tabular-nums">
+                                {formatActionLogTime(entry.timestamp)}
+                              </span>
+                              <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 text-[0.625rem] font-semibold text-zinc-300">
+                                {SPECIES_REGISTRY[entry.species]?.labelPlural ?? entry.species}
+                              </span>
+                              <span className="font-medium text-zinc-200">
+                                {entry.summary}
+                              </span>
+                            </div>
+                            {entry.deltas.length > 0 && (
+                              <div className="flex flex-wrap gap-1 font-mono text-[0.65rem] tabular-nums">
+                                {entry.deltas.map((d, idx) => (
+                                  <span
+                                    key={`${d.nodeId}_${d.status}_${d.sex}_${idx}`}
+                                    className={`rounded border px-1.5 py-0.5 ${
+                                      d.delta > 0
+                                        ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300'
+                                        : 'border-rose-400/25 bg-rose-500/10 text-rose-300'
+                                    }`}
+                                  >
+                                    {d.delta > 0 ? `+${d.delta}` : d.delta} {d.nodeName}{' '}
+                                    {d.sex === 'M' ? '♂' : '♀'} ({d.status === 'fecond' ? 'féc.' : d.status === 'fertile' ? 'n.féc.' : 'sté.'})
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </details>
             </div>
           )}
-
-          {/* Collapsible Debug Action Log */}
-          <details className="mt-4 rounded-lg border border-white/10 bg-[#0c0d10]">
-            <summary className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 select-none hover:text-[#f4f4f5]">
-              <span className="inline-flex items-center gap-2">
-                <ScrollText className="h-3.5 w-3.5 text-zinc-400" />
-                <span>Journal des opérations (debug)</span>
-              </span>
-              <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-400 tabular-nums">
-                {actionLog.length}
-              </span>
-            </summary>
-
-            <div className="border-t border-white/10 p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[0.6875rem] text-zinc-500">
-                  100 dernières opérations de stock (hors mode démo)
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={actionLog.length === 0}
-                    onClick={handleCopyActionLog}
-                    className="inline-flex items-center gap-1 rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.6875rem] font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    {copiedLog ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-400" />
-                        <span>Copié</span>
-                      </>
-                    ) : (
-                      <>
-                        <ClipboardCopy className="h-3 w-3 text-zinc-400" />
-                        <span>Copier le journal</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionLog.length === 0}
-                    onClick={() => {
-                      clearActionLogEntries();
-                      notifyToast('Journal des opérations vidé.', 'info', false);
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.6875rem] font-semibold text-zinc-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>Vider</span>
-                  </button>
-                </div>
-              </div>
-
-              {actionLog.length === 0 ? (
-                <p className="py-2 text-xs text-zinc-500">
-                  Aucune opération enregistrée pour le moment.
-                </p>
-              ) : (
-                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
-                  {actionLog
-                    .slice()
-                    .reverse()
-                    .map((entry) => (
-                      <div
-                        key={entry.id}
-                        className="rounded border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-[0.7rem] space-y-1"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-zinc-500 tabular-nums">
-                            {formatActionLogTime(entry.timestamp)}
-                          </span>
-                          <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 text-[0.625rem] font-semibold text-zinc-300">
-                            {SPECIES_REGISTRY[entry.species]?.labelPlural ?? entry.species}
-                          </span>
-                          <span className="font-medium text-zinc-200">
-                            {entry.summary}
-                          </span>
-                        </div>
-                        {entry.deltas.length > 0 && (
-                          <div className="flex flex-wrap gap-1 font-mono text-[0.65rem] tabular-nums">
-                            {entry.deltas.map((d, idx) => (
-                              <span
-                                key={`${d.nodeId}_${d.status}_${d.sex}_${idx}`}
-                                className={`rounded border px-1.5 py-0.5 ${
-                                  d.delta > 0
-                                    ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300'
-                                    : 'border-rose-400/25 bg-rose-500/10 text-rose-300'
-                                }`}
-                              >
-                                {d.delta > 0 ? `+${d.delta}` : d.delta} {d.nodeName}{' '}
-                                {d.sex === 'M' ? '♂' : '♀'} ({d.status === 'fecond' ? 'féc.' : d.status === 'fertile' ? 'n.féc.' : 'sté.'})
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              )}
-            </div>
-          </details>
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between border-t border-white/15 pt-3">
-          <span className="text-[0.6875rem] text-zinc-500">Raccourci : Échap pour fermer</span>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-[0.6875rem] text-zinc-400">
+            <a
+              href="https://github.com/kariamoss/elevage-opti"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Dépôt GitHub d'Élevage.opti (nouvel onglet)"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-zinc-200"
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="13"
+                height="13"
+                fill="currentColor"
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0"
+              >
+                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+              </svg>
+              <span>GitHub</span>
+            </a>
+            <span aria-hidden="true" className="text-white/15">
+              ·
+            </span>
+            <a
+              href="https://github.com/kariamoss/elevage-opti/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Proposer une suggestion ou signaler un bug sur GitHub Issues (nouvel onglet)"
+              className="inline-flex items-center gap-1 whitespace-nowrap transition-colors hover:text-zinc-200"
+            >
+              <span>Suggestions &amp; bugs</span>
+              <span aria-hidden="true" className="text-[10px] opacity-80">
+                ↗
+              </span>
+            </a>
+          </div>
           <button
             type="button"
             onClick={onClose}

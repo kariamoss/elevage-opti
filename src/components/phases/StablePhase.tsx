@@ -15,7 +15,11 @@ import {
   buildUniversalOcrPrompt,
   parseStableImportJson,
 } from '../../engine/importExport';
-import { captureKey, useBreedingStore } from '../../store/useBreedingStore';
+import {
+  GUIDE_CHAPTER_META,
+  captureKey,
+  useBreedingStore,
+} from '../../store/useBreedingStore';
 import { CaptureUrgency, FertilityStatus, SpeciesId } from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
@@ -29,7 +33,7 @@ import {
   stabilizeCaptureSuggestionsOrder,
 } from '../../utils/captureSuggestions';
 
-const URGENCY_BADGE_CONFIG: Record<
+export const URGENCY_BADGE_CONFIG: Record<
   CaptureUrgency,
   {
     className: string;
@@ -73,7 +77,6 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
   const {
     state,
     computedPlan,
-    activeMatingLines,
     stableSubTab,
     setStableSubTab,
     updateStockCount,
@@ -85,6 +88,8 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
     setActiveTab,
     recalculateMatingWave,
     notifyToast,
+    resumeGuide,
+    dismissGuideProgress,
   } = useBreedingStore();
 
   const sp = state.activeSpecies;
@@ -231,11 +236,22 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
     ? sessionStats.remaining
     : totalImmediateCaptures;
 
-  const hasReadyMatings = activeMatingLines.some(
-    (l) => l.completedCount < l.plannedCount
-  );
-  const totalNonFecondes = totalsByStatus.fertile.M + totalsByStatus.fertile.F;
-  const shouldGoEnclosure = !hasReadyMatings && totalNonFecondes > 0;
+  const usefulFertileCount = useMemo(() => {
+    let total = 0;
+    for (const node of meta.nodes) {
+      if (node.generation >= 10) continue;
+      const sc = stock[node.id];
+      if (!sc) continue;
+      const dInfo = computedPlan.demand.byNode[node.id];
+      const useful =
+        dInfo?.isUsefulDownstream ?? (dInfo?.downstreamGrossNeed ?? 0) > 0;
+      if (useful) {
+        total += sc.fertile.M + sc.fertile.F;
+      }
+    }
+    return total;
+  }, [meta.nodes, stock, computedPlan.demand]);
+  const shouldGoEnclosure = usefulFertileCount > 0;
 
   // Live preview parsed immediately whenever jsonInput or fallback mode changes
   const livePreview = useMemo(() => {
@@ -361,9 +377,15 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
   }, [isStableEmpty, ach]);
 
   const shouldGlowImport = isStableEmpty && !importOpen && !suppressImportGlow;
+  const guideProgress = state.onboarding.guideProgress;
+  const isGuideBreadcrumbActive = Boolean(guideProgress?.active) && isStableEmpty;
+  const activeGuideMeta = guideProgress
+    ? GUIDE_CHAPTER_META[guideProgress.lastChapter]
+    : GUIDE_CHAPTER_META[1];
   const isBeginnerStep0 =
     state.onboarding.mode === 'beginner_guide' &&
     state.onboarding.status === 'in_progress' &&
+    !guideProgress?.active &&
     !state.isDemo &&
     state.onboarding.beginnerStep === 0;
 
@@ -380,43 +402,74 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
     <div className="space-y-4">
       {isTotallyEmpty && !onboardingDismissed && !importOpen && !suppressQuickStart && (
         <section
-          className="rounded-xl border border-white/10 bg-[#13151a] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
-          aria-label="Démarrage rapide"
+          className={`rounded-xl border border-white/10 bg-[#13151a] flex flex-wrap items-center justify-between ${
+            isGuideBreadcrumbActive ? 'gap-2 px-3.5 py-2' : 'gap-3 px-4 py-3.5'
+          }`}
+          aria-label={isGuideBreadcrumbActive ? 'Reprendre le guide' : 'Démarrage rapide'}
         >
-          <div className="space-y-1 min-w-0 w-full sm:w-auto sm:flex-1">
-            <p className="text-sm font-bold text-zinc-100">
-              Démarrage rapide — {meta.labelPlural}
-            </p>
-            <p className="text-sm text-zinc-300">
-              Importe ton étable à partir de screenshots, ou déclare tes captures sauvages dans <strong>Captures G1</strong> ci-dessous pour lancer ton cycle.
-            </p>
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
-            <button
-              type="button"
-              onClick={() => setImportOpen(true)}
-              className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
-            >
-              Importer via screenshot
-            </button>
-            {onReplayTutorial && (
-              <button
-                type="button"
-                onClick={onReplayTutorial}
-                className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
-              >
-                Tutoriel guidé
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={dismissOnboarding}
-              aria-label="Masquer l'aide de démarrage"
-              className="ml-auto sm:ml-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          {isGuideBreadcrumbActive ? (
+            <>
+              <p className="text-xs sm:text-sm font-semibold text-zinc-200 truncate">
+                Guide en cours — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+              </p>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={resumeGuide}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3 py-1 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+                >
+                  <span>
+                    Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissGuideProgress}
+                  className="text-xs font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
+                >
+                  Ignorer le guide
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="space-y-1 min-w-0 w-full sm:w-auto sm:flex-1">
+                <p className="text-sm font-bold text-zinc-100">
+                  Démarrage rapide — {meta.labelPlural}
+                </p>
+                <p className="text-sm text-zinc-300">
+                  Importe ton étable à partir de screenshots, ou déclare tes captures sauvages dans <strong>Captures G1</strong> ci-dessous pour lancer ton cycle.
+                </p>
+              </div>
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
+                >
+                  Importer via screenshot
+                </button>
+                {onReplayTutorial && (
+                  <button
+                    type="button"
+                    onClick={onReplayTutorial}
+                    className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
+                  >
+                    Tutoriel guidé
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={dismissOnboarding}
+                  aria-label="Masquer l'aide de démarrage"
+                  className="ml-auto sm:ml-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </>
+          )}
         </section>
       )}
 
@@ -690,7 +743,10 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
         data-tutorial="stable-inventory-section"
         className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          data-tour="stable-actions-header"
+          className="flex flex-wrap items-center justify-between gap-3"
+        >
           <h1 className="text-base font-bold text-zinc-100">
             Étable — {meta.labelPlural}
           </h1>
@@ -726,14 +782,18 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     setActiveTab('mating');
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+                className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm transition ${
+                  isGuideBreadcrumbActive
+                    ? 'border border-white/15 bg-[#1a1d24] font-semibold text-zinc-200 hover:border-white/[0.28] hover:bg-[#27272a]'
+                    : 'bg-[#f5b82e] font-bold text-[#0c0d10] hover:bg-[#f7c54d]'
+                }`}
               >
                 {isStableEmpty ? (
                   <span>Captures G1</span>
                 ) : shouldGoEnclosure ? (
-                  <span>Monter en enclos</span>
+                  <span>Passer aux enclos</span>
                 ) : (
-                  <span>Plan d’accouplement</span>
+                  <span>Passer aux accouplements</span>
                 )}
                 <ArrowRight className="h-4 w-4" />
               </button>
@@ -835,7 +895,10 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
 
         {stableSubTab === 'captures' ? (
           <div className="space-y-3.5 border-t border-white/10 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              data-tour="capture-header"
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
               <div className="flex flex-wrap items-center gap-2.5">
                 <DofusAssetIcon
                   src="/assets/dofus/filet-universel.png"
@@ -912,14 +975,18 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   const isSessionDone = sessionEntry
                     ? sessionEntry.done >= sessionEntry.target
                     : false;
-                  const batchCount = sessionEntry
-                    ? Math.max(0, sessionEntry.target - sessionEntry.done)
-                    : cap.immediateCount;
 
                   return (
                     <div
                       key={`${cap.nodeId}_${cap.sex}`}
                       data-tutorial={capIdx === 0 ? 'stable-captures-first' : undefined}
+                      data-tour={
+                        capIdx === 0
+                          ? 'capture-first-card'
+                          : capIdx < 6
+                          ? 'capture-top-card'
+                          : undefined
+                      }
                       className={`flex h-full flex-col justify-between gap-2.5 rounded-lg border border-white/10 bg-[#0c0d10] px-4 py-3 transition ${
                         isSessionDone ? 'opacity-75 hover:opacity-100' : ''
                       }`}
@@ -983,18 +1050,6 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                         >
                           +1 Enclos
                         </button>
-                        {batchCount > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              addCapturedG1(cap.nodeId, cap.sex, batchCount, false)
-                            }
-                            title={`Ajoute le lot restant (+${batchCount}) en Non fécondes (à monter en enclos)`}
-                            className="inline-flex min-h-8 items-center whitespace-nowrap rounded-md border border-white/[0.28] bg-[#27272a] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-100 tabular-nums transition hover:border-white/40 hover:bg-zinc-700"
-                          >
-                            +{batchCount} Enclos
-                          </button>
-                        )}
                       </div>
                     </div>
                   );
@@ -1072,26 +1127,55 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
         {/* Empty stable inline guide when quick-start banner is dismissed */}
         {isStableEmpty && onboardingDismissed && !suppressQuickStart && !importOpen && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2 text-xs text-zinc-300">
-            <span>
-              Étable vide : saisis tes G1 ci-dessous, importe via screenshot ou consulte{' '}
-              <strong className="text-zinc-100">Captures G1</strong>.
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setImportOpen(true)}
-                className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
-              >
-                Importer
-              </button>
-              <button
-                type="button"
-                onClick={() => setStableSubTab('captures')}
-                className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
-              >
-                Captures G1
-              </button>
-            </div>
+            {isGuideBreadcrumbActive ? (
+              <>
+                <span>
+                  Lecture du guide en cours — Ch. {activeGuideMeta.step} ({activeGuideMeta.name}).
+                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={resumeGuide}
+                    className="inline-flex items-center gap-1 rounded bg-[#f5b82e] px-2.5 py-1 font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+                  >
+                    <span>
+                      Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissGuideProgress}
+                    className="font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
+                  >
+                    Ignorer le guide
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span>
+                  Étable vide : saisis tes G1 ci-dessous, importe via screenshot ou consulte{' '}
+                  <strong className="text-zinc-100">Captures G1</strong>.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setImportOpen(true)}
+                    className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                  >
+                    Importer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStableSubTab('captures')}
+                    className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                  >
+                    Captures G1
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -1109,7 +1193,27 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {!showEmpty ? (
+              {isGuideBreadcrumbActive && !showEmpty ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={resumeGuide}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+                  >
+                    <span>
+                      Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissGuideProgress}
+                    className="text-xs font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
+                  >
+                    Ignorer le guide
+                  </button>
+                </>
+              ) : !showEmpty ? (
                 <>
                   <button
                     type="button"

@@ -1,8 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, X } from 'lucide-react';
-import { ActiveTab, StableSubTab, useBreedingStore } from '../../store/useBreedingStore';
-import { GuideTab } from '../guide/GuideView';
+import {
+  ActiveTab,
+  GuideChapterNumber,
+  StableSubTab,
+  useBreedingStore,
+} from '../../store/useBreedingStore';
 import { WorkspaceMode } from '../layout/UnifiedHeader';
+import { renderWithPhaseTags } from './PhaseTag';
 
 interface BeginnerCompanionBarProps {
   workspaceMode: WorkspaceMode;
@@ -20,25 +25,22 @@ interface CompanionStepDef {
   targetStableSubTab?: StableSubTab;
   secondaryWorkspaceLabel?: string;
   guideLabel: string;
-  guideChapter: GuideTab;
-  manualNextLabel?: string;
+  guideChapter: GuideChapterNumber;
 }
-
-const GUIDE_LAST_TAB_KEY = 'dofus_elevage_guide_subtab_v1';
 
 const COMPANION_STEPS: readonly CompanionStepDef[] = [
   {
     shortTitle: 'Capturer G1',
     title: 'Capturer tes premières G1',
     inGame:
-      'Équipe un filet, capture 2–4 montures sauvages G1 (copie la commande /zaap dans Captures G1 et colle-la dans le chat Dofus).',
+      'Équipe un filet, capture 2–4 montures sauvages G1 (copie la commande /travel dans Captures G1 et colle-la dans le chat Dofus).',
     inTool: 'Clique +1 Enclos dans 1 Étable → Captures G1 (ou importe ton étable).',
     primaryLabel: 'Aller à 1 Étable (Captures G1)',
     targetWorkspace: 'elevage',
     targetTab: 'stable',
     targetStableSubTab: 'captures',
     guideLabel: 'Revoir Ch. 01',
-    guideChapter: 'debuter',
+    guideChapter: 1,
   },
   {
     shortTitle: 'Monter Féconde',
@@ -51,7 +53,7 @@ const COMPANION_STEPS: readonly CompanionStepDef[] = [
     targetTab: 'enclosure',
     secondaryWorkspaceLabel: 'Enclos & Timers',
     guideLabel: 'Simulateur Ch. 02',
-    guideChapter: 'enclos',
+    guideChapter: 2,
   },
   {
     shortTitle: '1er accouplement',
@@ -62,7 +64,7 @@ const COMPANION_STEPS: readonly CompanionStepDef[] = [
     targetWorkspace: 'elevage',
     targetTab: 'mating',
     guideLabel: 'Règles Ch. 03',
-    guideChapter: 'reproduction',
+    guideChapter: 3,
   },
   {
     shortTitle: 'Extraire & Cloner',
@@ -74,18 +76,17 @@ const COMPANION_STEPS: readonly CompanionStepDef[] = [
     targetWorkspace: 'elevage',
     targetTab: 'cloning',
     guideLabel: 'Labo clonage Ch. 03',
-    guideChapter: 'reproduction',
-    manualNextLabel: '✓ Étape suivante',
+    guideChapter: 3,
   },
   {
     shortTitle: 'Boucle prête',
-    title: 'Ta boucle tourne !',
+    title: 'Boucle d’élevage prête !',
     inGame: '',
     inTool: '',
-    primaryLabel: 'Visite guidée complète (démo)',
+    primaryLabel: 'Terminer la checklist',
     targetWorkspace: 'elevage',
     guideLabel: 'Revoir le guide',
-    guideChapter: 'debuter',
+    guideChapter: 1,
   },
 ];
 
@@ -98,11 +99,13 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
     stableSubTab,
     setActiveTab,
     openStableCaptures,
+    openGuideFromChecklist,
     setBeginnerStep,
     setBeginnerCollapsed,
     completeBeginnerGuide,
     dismissBeginnerGuide,
-    startToolTour,
+    triggerCelebration,
+    notifyToast,
   } = useBreedingStore();
 
   const currentStep = Math.min(4, Math.max(0, state.onboarding.beginnerStep));
@@ -110,6 +113,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
   const stepDef = COMPANION_STEPS[currentStep];
 
   const [justValidatedStep, setJustValidatedStep] = useState<number | null>(null);
+  const stepPillRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const species = state.activeSpecies;
   const stock = state.stocks[species];
@@ -146,6 +150,35 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
   const prevStepIndexRef = useRef<number>(currentStep);
   const autoAdvancedRef = useRef<Set<number>>(new Set());
 
+  const celebrateStepValidated = (validatedStepIndex: number) => {
+    const pillEl = stepPillRefs.current[validatedStepIndex];
+    const rect = pillEl?.getBoundingClientRect();
+    const anchor =
+      rect && (rect.width > 0 || rect.height > 0)
+        ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+        : undefined;
+    const isLoopComplete = validatedStepIndex >= 3;
+    triggerCelebration({
+      kind: isLoopComplete ? 'achievement' : 'mount',
+      species,
+      unlockedNodeIds: [],
+      completedGenerations: [],
+      completedSpecies: false,
+      title: isLoopComplete
+        ? 'Boucle d’élevage prête !'
+        : `Étape ${validatedStepIndex + 1} validée`,
+      subtitle: isLoopComplete
+        ? 'Étapes 1 à 4 terminées'
+        : COMPANION_STEPS[validatedStepIndex]?.shortTitle,
+      accentColors: isLoopComplete ? ['#f5b82e', '#34d399'] : ['#34d399', '#f5b82e'],
+      anchor,
+      hideBanner: true,
+    });
+    if (isLoopComplete) {
+      notifyToast('Boucle d’élevage prête ! Étapes 1 à 4 terminées.', 'success', false);
+    }
+  };
+
   useEffect(() => {
     const isSameStep = prevStepIndexRef.current === currentStep;
     const isDoneNow = Boolean(stepCompletion[currentStep]);
@@ -159,6 +192,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
       !autoAdvancedRef.current.has(currentStep)
     ) {
       autoAdvancedRef.current.add(currentStep);
+      celebrateStepValidated(currentStep);
       setBeginnerStep(currentStep + 1);
       setJustValidatedStep(currentStep + 1);
     }
@@ -190,16 +224,17 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
     }
   };
 
-  const openGuideChapter = (chapter: GuideTab) => {
-    try {
-      window.localStorage.setItem(GUIDE_LAST_TAB_KEY, chapter);
-    } catch {
-      // ignore
-    }
+  const openGuideChapter = (chapter: GuideChapterNumber) => {
+    const returnTarget = {
+      workspace: workspaceMode,
+      tab: state.activeTab,
+      stableSubTab: state.activeTab === 'stable' ? stableSubTab : undefined,
+      stepNumber: currentStep + 1,
+    };
     if (workspaceMode !== 'elevage') {
       onChangeWorkspaceMode('elevage');
     }
-    setActiveTab('guide');
+    openGuideFromChecklist(chapter, returnTarget);
   };
 
   if (isCollapsed) {
@@ -267,6 +302,12 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
             Étape {currentStep + 1}/5
           </span>
           <h2 className="text-xs sm:text-sm font-bold text-[#f4f4f5]">{stepDef.title}</h2>
+          {currentStep === 4 && (
+            <span className="animate-step-check inline-flex items-center gap-1 rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[0.6875rem] font-semibold text-emerald-300">
+              <Check className="h-3 w-3" aria-hidden="true" />
+              Étapes 1 à 4 terminées
+            </span>
+          )}
           {isCurrentStepDone && currentStep < 4 && (
             <span className="animate-step-check inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-emerald-300">
               <Check className="h-3 w-3" aria-hidden="true" />
@@ -292,25 +333,31 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
           >
             {COMPANION_STEPS.map((s, idx) => {
               const isSelected = idx === currentStep;
-              const isDone = stepCompletion[idx] || idx < currentStep;
+              const isFinalCompleted = idx === 4 && currentStep === 4;
+              const isDone = stepCompletion[idx] || idx < currentStep || isFinalCompleted;
               const isJustValidatedPill = justValidatedStep === idx + 1;
               return (
                 <button
                   key={s.shortTitle}
+                  ref={(el) => {
+                    stepPillRefs.current[idx] = el;
+                  }}
                   type="button"
                   onClick={() => setBeginnerStep(idx)}
                   aria-label={`Étape ${idx + 1} : ${s.shortTitle}`}
                   aria-current={isSelected ? 'step' : undefined}
                   title={`Étape ${idx + 1} : ${s.shortTitle}`}
                   className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded px-1.5 font-mono text-[0.6875rem] font-bold tabular-nums transition ${
-                    isSelected
+                    isFinalCompleted
+                      ? 'border border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
+                      : isSelected
                       ? 'border border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                       : isDone
                       ? 'border border-emerald-400/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
                       : 'border border-transparent text-[#a1a1aa] hover:bg-[#1a1d24] hover:text-[#f4f4f5]'
-                  } ${isJustValidatedPill ? 'animate-step-check' : ''}`}
+                  } ${isJustValidatedPill || isFinalCompleted ? 'animate-step-check' : ''}`}
                 >
-                  {isDone && !isSelected ? (
+                  {isFinalCompleted || (isDone && !isSelected) ? (
                     <Check className="h-3 w-3" aria-hidden="true" />
                   ) : (
                     idx + 1
@@ -371,7 +418,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
         {currentStep === 4 ? (
           <div className="mt-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-relaxed text-zinc-200">
-              Félicitations, ta boucle d&apos;élevage 3.7 tourne ! Enchaîne chaque cycle{' '}
+              Félicitations, ta boucle d&apos;élevage tourne ! Enchaîne chaque cycle{' '}
               <span className="font-semibold text-[#f4f4f5]">
                 Enclos → Accoupler → Cloner
               </span>{' '}
@@ -381,18 +428,10 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
               <button
                 type="button"
                 onClick={completeBeginnerGuide}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/65 hover:bg-emerald-500/25"
               >
                 <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
                 <span>Terminer la checklist</span>
-              </button>
-              <button
-                type="button"
-                onClick={startToolTour}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
-              >
-                <span>Visite guidée complète (démo)</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -404,7 +443,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
               </p>
               <p className="text-[#a1a1aa]">
                 <span className="font-semibold text-zinc-200">Dans l&apos;outil :</span>{' '}
-                {stepDef.inTool}
+                {renderWithPhaseTags(stepDef.inTool)}
               </p>
             </div>
 
@@ -412,7 +451,10 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
               {isCurrentStepDone && (
                 <button
                   type="button"
-                  onClick={() => setBeginnerStep(currentStep + 1)}
+                  onClick={() => {
+                    celebrateStepValidated(currentStep);
+                    setBeginnerStep(currentStep + 1);
+                  }}
                   className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
@@ -420,25 +462,17 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                 </button>
               )}
 
-              {stepDef.manualNextLabel && !isCurrentStepDone && (
-                <button
-                  type="button"
-                  onClick={() => setBeginnerStep(currentStep + 1)}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
-                >
-                  <span>{stepDef.manualNextLabel}</span>
-                </button>
-              )}
-
-              {stepDef.secondaryWorkspaceLabel && (
-                <button
-                  type="button"
-                  onClick={() => navigateToTarget('enclos')}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
-                >
-                  <span>{stepDef.secondaryWorkspaceLabel}</span>
-                </button>
-              )}
+              {stepDef.secondaryWorkspaceLabel &&
+                workspaceMode === 'elevage' &&
+                state.activeTab === stepDef.targetTab && (
+                  <button
+                    type="button"
+                    onClick={() => navigateToTarget('enclos')}
+                    className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                  >
+                    <span>{stepDef.secondaryWorkspaceLabel}</span>
+                  </button>
+                )}
 
               {!isAlreadyOnPrimaryTarget && (
                 <button
@@ -450,10 +484,12 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                       stepDef.targetStableSubTab
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
                 >
-                  <span>{stepDef.primaryLabel}</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1">
+                    {renderWithPhaseTags(stepDef.primaryLabel, 'bare')}
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
                 </button>
               )}
 

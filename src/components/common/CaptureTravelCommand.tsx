@@ -8,8 +8,8 @@ interface CaptureTravelCommandProps {
 }
 
 /**
- * Clickable Dofus /zaap + /travel command chip.
- * Displays the concise single-/zaap command while copying the double-/zaap variant on click.
+ * Clickable Dofus /travel command chip.
+ * Copies the /travel command on click (Dofus automatically teleports to the nearest zaap).
  */
 export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ travel }) => {
   const { notifyToast } = useBreedingStore();

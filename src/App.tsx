@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, Info, Undo2, X, Bell, RotateCcw, Play } from 'lucide-react';
 import { UnifiedHeader, WorkspaceMode } from './components/layout/UnifiedHeader';
 import { SettingsModal } from './components/common/SettingsModal';
+import { ConfirmActionButton } from './components/common/ConfirmActionButton';
 import { ConfettiOverlay } from './components/common/ConfettiOverlay';
 import { BeginnerCompanionBar } from './components/common/BeginnerCompanionBar';
 import {
@@ -151,6 +152,15 @@ const MainShell: React.FC<{
     [state.activeSpecies, setActiveSpecies]
   );
 
+  const handleTutorialStartChecklist = useCallback(
+    (initialSpecies: SpeciesId = 'dragodinde') => {
+      completeToolTour('start_checklist', initialSpecies);
+      onChangeWorkspaceMode('elevage');
+      setTutorialPhase('closed');
+    },
+    [completeToolTour, onChangeWorkspaceMode]
+  );
+
   const handleTutorialReset = useCallback(
     (initialSpecies: SpeciesId = 'dragodinde') => {
       completeToolTour('reset', initialSpecies);
@@ -196,6 +206,7 @@ const MainShell: React.FC<{
   const isBeginnerChecklistActive =
     state.onboarding.mode === 'beginner_guide' &&
     state.onboarding.status === 'in_progress' &&
+    !state.onboarding.guideProgress?.active &&
     !state.isDemo &&
     tutorialPhase === 'closed';
 
@@ -207,7 +218,11 @@ const MainShell: React.FC<{
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main className="mx-auto w-full max-w-[2080px] flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-5">
+      <main
+        className={`mx-auto w-full max-w-[2080px] flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-5 ${
+          tutorialPhase === 'tour' ? 'pb-56' : ''
+        }`}
+      >
         {isBeginnerChecklistActive &&
           !(workspaceMode === 'elevage' && state.activeTab === 'guide') && (
             <BeginnerCompanionBar
@@ -251,14 +266,30 @@ const MainShell: React.FC<{
                   <Play className="h-3.5 w-3.5 text-zinc-400" />
                   <span>Lancer le tour</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => exitDemoMode('dragodinde')}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>Quitter la démo (étable vierge)</span>
-                </button>
+                {hasDemoBackup ? (
+                  <ConfirmActionButton
+                    label={
+                      <span className="inline-flex items-center gap-1.5">
+                        <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>Quitter la démo (étable vierge)</span>
+                      </span>
+                    }
+                    confirmLabel="Écraser mes données"
+                    tone="danger"
+                    title="Attention : quitte la démo sans restaurer la sauvegarde de tes données personnelles."
+                    onConfirm={() => exitDemoMode('dragodinde')}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-rose-400/50 hover:bg-rose-500/15 hover:text-rose-200"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => exitDemoMode('dragodinde')}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Quitter la démo (étable vierge)</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -273,7 +304,8 @@ const MainShell: React.FC<{
                 suppressImportGlow={
                   tutorialPhase !== 'closed' ||
                   state.onboarding.status === 'pending' ||
-                  isBeginnerChecklistActive
+                  isBeginnerChecklistActive ||
+                  Boolean(state.onboarding.guideProgress?.active)
                 }
                 suppressQuickStart={isBeginnerChecklistActive}
                 glowCapturesInTour={
@@ -291,13 +323,67 @@ const MainShell: React.FC<{
             )}
             {state.activeTab === 'achievements' && <AchievementsView />}
             {state.activeTab === 'tree' && <LineageExplorer />}
-            {state.activeTab === 'guide' && <GuideView />}
+            {state.activeTab === 'guide' && (
+              <GuideView
+                onReturnToChecklist={(target) => {
+                  if (workspaceMode !== target.workspace) {
+                    onChangeWorkspaceMode(target.workspace);
+                  }
+                  if (target.workspace === 'elevage') {
+                    if (target.tab === 'stable' && target.stableSubTab) {
+                      setStableSubTab(target.stableSubTab);
+                    }
+                    setActiveTab(target.tab);
+                  }
+                }}
+              />
+            )}
           </>
         )}
       </main>
 
-      <footer className="mt-auto border-t border-white/[0.06] px-4 py-2.5 text-center text-[11px] text-zinc-500">
-        Site non officiel. Certaines illustrations sont la propriété d&apos;Ankama Studio et de Dofus, tous droits réservés.
+      <footer className="mt-auto border-t border-white/[0.06] px-4 py-2.5 text-[11px] text-zinc-500">
+        <div className="mx-auto flex max-w-[2080px] flex-col items-center justify-between gap-1.5 text-center sm:flex-row sm:text-left">
+          <p>
+            Site non officiel. Certaines illustrations sont la propriété d&apos;Ankama Studio et de Dofus, tous droits réservés.
+          </p>
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-3">
+            <a
+              href="https://github.com/kariamoss/elevage-opti"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Code source sur GitHub (nouvel onglet)"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap text-zinc-400 transition-colors hover:text-zinc-200"
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="currentColor"
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0"
+              >
+                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+              </svg>
+              <span>GitHub</span>
+            </a>
+            <span aria-hidden="true" className="text-white/15">
+              ·
+            </span>
+            <a
+              href="https://github.com/kariamoss/elevage-opti/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Proposer une suggestion ou signaler un bug sur GitHub Issues (nouvel onglet)"
+              className="inline-flex items-center gap-1 whitespace-nowrap text-zinc-400 transition-colors hover:text-zinc-200"
+            >
+              <span>Suggestions &amp; bugs</span>
+              <span aria-hidden="true" className="text-[10px] opacity-80">
+                ↗
+              </span>
+            </a>
+          </div>
+        </div>
       </footer>
 
       {/* Non-blocking Alarm Completion Alert (works across both Élevage & Enclos modes) */}
@@ -418,6 +504,7 @@ const MainShell: React.FC<{
         onStartBeginnerGuide={startBeginnerGuide}
         onExploreDemoFree={exploreDemoFree}
         onDismissOnboarding={dismissOnboarding}
+        onChooseStartChecklist={handleTutorialStartChecklist}
         onChooseReset={handleTutorialReset}
         onChooseKeepDemo={handleTutorialKeepDemo}
         onChooseRestoreBackup={handleTutorialRestoreBackup}

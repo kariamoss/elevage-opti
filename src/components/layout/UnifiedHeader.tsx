@@ -10,7 +10,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
-import { ActiveTab, useBreedingStore } from '../../store/useBreedingStore';
+import { ActiveTab, hasAnyRealStock, useBreedingStore } from '../../store/useBreedingStore';
 import { useEnclosTimers } from '../../store/useEnclosTimersStore';
 import { SpeciesId } from '../../types/breeding';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
@@ -39,10 +39,23 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     undo,
     setActiveSpecies,
     setActiveTab,
+    resumeGuide,
     updateSpeciesSettings,
   } = useBreedingStore();
 
   const enclos = useEnclosTimers();
+  const guideProgress = state.onboarding.guideProgress;
+  const isStockEmpty = !hasAnyRealStock(state);
+  const dimOtherNavTabs =
+    workspaceMode === 'elevage' &&
+    state.activeTab === 'guide' &&
+    Boolean(guideProgress?.active) &&
+    isStockEmpty;
+  const showGuideProgressPill =
+    workspaceMode === 'elevage' &&
+    Boolean(guideProgress?.active) &&
+    state.activeTab !== 'guide';
+  const visitedGuideCount = guideProgress?.visitedChapters.length ?? 0;
 
   const sp = state.activeSpecies;
   const meta = SPECIES_REGISTRY[sp];
@@ -70,8 +83,16 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     const remainingFecondPool: Record<string, { M: number; F: number }> = {};
 
     for (const [id, sc] of Object.entries(stock)) {
+      const node = meta.byId[id];
+      if (!node) continue;
       fecondTotal += sc.fecond.M + sc.fecond.F;
-      fertileTotal += sc.fertile.M + sc.fertile.F;
+      const dInfo = computedPlan.demand.byNode[id];
+      const isUsefulFertile =
+        node.generation < 10 &&
+        (dInfo?.isUsefulDownstream ?? (dInfo?.downstreamGrossNeed ?? 0) > 0);
+      if (isUsefulFertile) {
+        fertileTotal += sc.fertile.M + sc.fertile.F;
+      }
       remainingFecondPool[id] = { M: sc.fecond.M, F: sc.fecond.F };
     }
 
@@ -121,7 +142,16 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
       toDestroyCount,
       cloneResultCount,
     };
-  }, [stock, activeMatingLines, computedPlan.captureSuggestions, state.captureSessions, sp, cloningPlans]);
+  }, [
+    meta,
+    stock,
+    activeMatingLines,
+    computedPlan.demand,
+    computedPlan.captureSuggestions,
+    state.captureSessions,
+    sp,
+    cloningPlans,
+  ]);
 
   const generations = useMemo(() => {
     return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((gen) => {
@@ -296,9 +326,6 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
               <div className="flex items-center gap-2">
                 <span className="text-base font-bold tracking-tight text-zinc-100">
                   Élevage<span className="text-amber-400">.opti</span>
-                </span>
-                <span className="hidden sm:inline-block rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs font-semibold text-zinc-300">
-                  3.8
                 </span>
                 {workspaceMode === 'elevage' && state.almanaxBonusActive && (
                   <span className="inline-flex items-center gap-1.5 rounded bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-amber-400/40">
@@ -496,9 +523,19 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                     <button
                       type="button"
                       data-tutorial={`nav-${item.id}`}
-                      onClick={() => setActiveTab(item.id)}
+                      onClick={() => {
+                        if (item.id === 'guide' && guideProgress?.active) {
+                          resumeGuide();
+                        } else {
+                          setActiveTab(item.id);
+                        }
+                      }}
                       className={`inline-flex items-center justify-center sm:justify-start gap-1.5 rounded-md border px-2 xl:px-2.5 py-1.5 text-[0.8125rem] font-semibold whitespace-nowrap transition ${
                         item.id === 'guide' ? 'col-span-2 sm:col-span-1' : ''
+                      } ${
+                        dimOtherNavTabs && item.id !== 'guide'
+                          ? 'opacity-60 hover:opacity-100 transition-opacity'
+                          : ''
                       } ${
                         active
                           ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
@@ -517,6 +554,14 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                         </span>
                       )}
                       <span className="truncate">{item.label}</span>
+                      {item.id === 'guide' && showGuideProgressPill && (
+                        <span
+                          title={`Reprendre le Guide (Ch. 0${guideProgress?.lastChapter ?? 1})`}
+                          className="rounded border border-white/20 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[0.6875rem] font-bold leading-none text-zinc-200 tabular-nums"
+                        >
+                          {visitedGuideCount}/3
+                        </span>
+                      )}
                       {item.badges && item.badges.length > 0 && (
                         <span className="inline-flex items-center gap-1">
                           {item.badges.map((b, bIdx) => (
@@ -564,7 +609,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
               </button>
 
               {/* Explicit Global Target Control */}
-              <div className="flex items-center gap-1.5">
+              <div data-tutorial="goal-selector" className="flex items-center gap-1.5">
                 {focusedNode ? (
                   <button
                     type="button"
