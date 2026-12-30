@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Check, ArrowRight } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
+import { getDirectDependentChildren } from '../../engine/demandSolver';
 import { useBreedingStore } from '../../store/useBreedingStore';
 import { Sex } from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
@@ -53,12 +54,22 @@ export const EnclosurePhase: React.FC<EnclosurePhaseProps> = ({
       if (!sc) continue;
       const dInfo = computedPlan.demand.byNode[node.id];
       const grossDown = dInfo?.downstreamGrossNeed ?? 0;
-      const useful = node.generation < 10 && grossDown > 0;
+      const isAlternateParent =
+        grossDown === 0 && !!dInfo?.hasActiveChildInAnyRecipe;
+      const useful =
+        node.generation < 10 && (dInfo?.isUsefulDownstream ?? grossDown > 0);
       const unlockedCount = dInfo?.unlockedTargets.length ?? 0;
       const sampleNames = (dInfo?.unlockedTargets ?? [])
         .slice(0, 2)
         .map((id) => meta.byId[id]?.name)
         .filter(Boolean)
+        .join(', ');
+      const altChildren = isAlternateParent
+        ? getDirectDependentChildren(sp, node.id, computedPlan.demand)
+        : [];
+      const altChildLabel = altChildren
+        .slice(0, 2)
+        .map((c) => `G${c.generation} ${c.name}`)
         .join(', ');
 
       for (const sx of ['M', 'F'] as Sex[]) {
@@ -73,8 +84,11 @@ export const EnclosurePhase: React.FC<EnclosurePhaseProps> = ({
           sex: sx,
           count: cnt,
           priority: 1000 + node.generation * 25 + unlockedCount * 10,
-          reason:
-            unlockedCount > 0
+          reason: isAlternateParent
+            ? altChildLabel
+              ? `Parent alternatif pour ${altChildLabel}`
+              : 'Parent alternatif pour un croisement supérieur'
+            : unlockedCount > 0
               ? `Ouvre ${unlockedCount} succès aval${sampleNames ? ` (ex. ${sampleNames})` : ''}`
               : 'Utile pour les croisements suivants',
         });

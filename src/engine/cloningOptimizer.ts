@@ -232,6 +232,14 @@ export function buildCloningPlan(
       parts.push(
         `Débloque ${m.unlockedTargets.length} succès jusqu'en G10`
       );
+    } else if (demand.byNode[side.nodeId]?.hasActiveChildInAnyRecipe) {
+      const altChildren = getDirectDependentChildren(species, side.nodeId, demand);
+      if (altChildren.length > 0) {
+        const first = altChildren[0];
+        parts.push(
+          `Parent alternatif pour G${first.generation} ${first.name}`
+        );
+      }
     }
     return parts.join(' · ');
   };
@@ -277,9 +285,10 @@ export function buildCloningPlan(
       const sc = getStockForNode(stock, node.id);
       const dInfo = demand.byNode[node.id];
       const grossDown = dInfo?.downstreamGrossNeed ?? 0;
+      const isUsefulDownstream = dInfo?.isUsefulDownstream ?? grossDown > 0;
 
       // Completed / G10 fertile (non-feconde) mounts: never put in enclosure; sell or extract directly
-      if ((gen === 10 || grossDown === 0) && (sc.fertile.M > 0 || sc.fertile.F > 0)) {
+      if ((gen === 10 || !isUsefulDownstream) && (sc.fertile.M > 0 || sc.fertile.F > 0)) {
         const fertileReason: ExtractionReason = gen === 10 ? 'g10_terminal' : 'branch_completed';
         const fertileLabel =
           gen === 10
@@ -303,8 +312,8 @@ export function buildCloningPlan(
 
       totalSterileInGen += stM + stF;
 
-      // Case A: Generation 10 or 0 downstream demand -> 100% useless to clone!
-      if (gen === 10 || grossDown === 0) {
+      // Case A: Generation 10 or 0 downstream demand (across all recipes) -> 100% useless to clone!
+      if (gen === 10 || !isUsefulDownstream) {
         const reason: ExtractionReason = gen === 10 ? 'g10_terminal' : 'branch_completed';
         const reasonLabel =
           gen === 10

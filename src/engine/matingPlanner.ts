@@ -684,7 +684,9 @@ function buildRestingMountInfo(params: {
   const meta = SPECIES_REGISTRY[species];
   const dInfo = demand.byNode[node.id];
 
-  if (node.generation === 10 || (dInfo?.downstreamGrossNeed ?? 0) === 0) {
+  const isUsefulDownstream =
+    dInfo?.isUsefulDownstream ?? (dInfo?.downstreamGrossNeed ?? 0) > 0;
+  if (node.generation === 10 || !isUsefulDownstream) {
     return {
       nodeId: node.id,
       sex,

@@ -147,11 +147,11 @@ export function createDemoBreedingState(): PersistedState {
       fertile: { M: 1, F: 0 },
       sterile: { M: 0, F: 0 },
     },
-    // Surplus/unneeded G2 sterile mount for "À détruire / extraire" alongside G2 cloning pairs
+    // Surplus G2 sterile mount for "À détruire / extraire" (sex_surplus) alongside G2 cloning pairs
     ebene_pourpre: {
       fecond: { M: 0, F: 0 },
       fertile: { M: 0, F: 0 },
-      sterile: { M: 1, F: 1 },
+      sterile: { M: 3, F: 1 },
     },
   };
 

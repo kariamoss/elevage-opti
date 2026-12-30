@@ -432,6 +432,8 @@ describe('Cloning & Sterile Extraction Optimizer', () => {
             nodeId,
             isGoalBirth: false,
             downstreamGrossNeed: 10,
+            hasActiveChildInAnyRecipe: true,
+            isUsefulDownstream: true,
             netBirthsToProduce: 0,
             chosenRecipe: null,
             rankedRecipes: [],

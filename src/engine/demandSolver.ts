@@ -14,6 +14,8 @@ export interface NodeDemandInfo {
   nodeId: string;
   isGoalBirth: boolean;
   downstreamGrossNeed: number; // How many of this mount are needed as parents for higher gens
+  hasActiveChildInAnyRecipe: boolean; // True if G<10 and any direct G+1 child (any recipe) still has netBirthsToProduce > 0
+  isUsefulDownstream: boolean; // downstreamGrossNeed > 0 || hasActiveChildInAnyRecipe
   netBirthsToProduce: number;  // How many new births of this mount we still need
   chosenRecipe: [string, string] | null;
   rankedRecipes: [string, string][];
@@ -179,14 +181,23 @@ export function analyzeSpeciesDemand(
           const actBF = scB.fecond.F + scB.fertile.F;
           const activePairs =
             Math.min(actAM, actBF) + Math.min(actBM, actAF);
+          const getOwnedSideBonus = (activeCount: number, effectiveOwned: number): number => {
+            if (activeCount > 0) return 24;
+            if (effectiveOwned > 0) return 16;
+            return 0;
+          };
+          const ownedSideBonus =
+            getOwnedSideBonus(actAM + actAF, ownA) +
+            getOwnedSideBonus(actBM + actBF, ownB);
           const missingParentBirthBonus =
             (goalSet.has(pA) ? 8 : 0) + (goalSet.has(pB) ? 8 : 0);
           const pivotBonus = (pivotCentrality[pA] ?? 0) + (pivotCentrality[pB] ?? 0);
 
           const score =
-            activePairs * 25 +
+            activePairs * 30 +
             Math.min(ownA, ownB) * 14 +
-            (ownA + ownB) * 4 +
+            ownedSideBonus +
+            (ownA + ownB) * 3 +
             missingParentBirthBonus +
             pivotBonus;
 
@@ -264,6 +275,14 @@ export function analyzeSpeciesDemand(
 
   for (const node of meta.nodes) {
     const grossDown = downstreamGrossNeed[node.id];
+    const hasActiveChildInAnyRecipe =
+      node.generation < 10 &&
+      (meta.childrenByParentId[node.id] ?? []).some(
+        (c) =>
+          c.generation === node.generation + 1 &&
+          (netBirthsToProduce[c.id] ?? 0) > 0
+      );
+    const isUsefulDownstream = grossDown > 0 || hasActiveChildInAnyRecipe;
     let idealM = 0;
     let idealF = 0;
 
@@ -337,12 +356,49 @@ export function analyzeSpeciesDemand(
         idealM = baseHalf;
         idealF = baseHalf;
       }
+    } else if (hasActiveChildInAnyRecipe) {
+      // Local retention only (no downstreamGrossNeed propagation): protect alternate recipe stock from being purged as completed
+      const sc = getStockForNode(stock, node.id);
+      const totalOwned =
+        sc.fecond.M +
+        sc.fecond.F +
+        sc.fertile.M +
+        sc.fertile.F +
+        sc.sterile.M +
+        sc.sterile.F;
+
+      if (totalOwned > 0) {
+        let partnerActiveM = 0;
+        let partnerActiveF = 0;
+        for (const [pairKey] of Object.entries(activePairPriorities)) {
+          const [p1, p2] = pairKey.split('|');
+          const partnerId = p1 === node.id ? p2 : p2 === node.id ? p1 : null;
+          if (partnerId) {
+            const pSc = getStockForNode(stock, partnerId);
+            partnerActiveM += pSc.fecond.M + pSc.fertile.M;
+            partnerActiveF += pSc.fecond.F + pSc.fertile.F;
+          }
+        }
+
+        if (partnerActiveM > 0 && partnerActiveF === 0) {
+          idealF = 1;
+          idealM = 0;
+        } else if (partnerActiveF > 0 && partnerActiveM === 0) {
+          idealM = 1;
+          idealF = 0;
+        } else {
+          idealM = 1;
+          idealF = 1;
+        }
+      }
     }
 
     byNode[node.id] = {
       nodeId: node.id,
       isGoalBirth: goalSet.has(node.id),
       downstreamGrossNeed: grossDown,
+      hasActiveChildInAnyRecipe,
+      isUsefulDownstream,
       netBirthsToProduce: netBirthsToProduce[node.id] ?? 0,
       chosenRecipe: chosenRecipeMap[node.id] ?? null,
       rankedRecipes: rankedRecipesMap[node.id] ?? [],
