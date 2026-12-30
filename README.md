@@ -1,34 +1,52 @@
-# Élevage.opti
+<p align="center">
+  <a href="https://elevage-opti.pages.dev/">
+    <img src="public/icon-256.png" alt="Icône Élevage.opti" width="96" height="96" />
+  </a>
+</p>
 
-Assistant d'élevage et suivi des succès pour **Dofus 3.7+**, couvrant les **66 Dragodindes**, **120 Muldos** et **120 Volkornes**.
+<h1 align="center">Élevage.opti</h1>
 
-Pensé pour tourner à côté du jeu, l'outil s'appuie uniquement sur l'état réel de l'étable — les montures **fécondes**, **non fécondes** et **stériles** — pour indiquer quoi accoupler, quoi cloner, quoi détruire et quoi capturer, sans perdre de lignées ni gaspiller de Makinas.
+<p align="center">
+  Assistant d'élevage et suivi des succès pour <strong>Dofus 3.7+</strong>, couvrant les <strong>66 Dragodindes</strong>, <strong>120 Muldos</strong> et <strong>120 Volkornes</strong>.
+</p>
+
+<p align="center">
+  <a href="https://elevage-opti.pages.dev/"><strong>elevage-opti.pages.dev</strong></a>
+  ·
+  <a href="https://github.com/kariamoss/elevage-opti/issues">Suggestions &amp; bugs</a>
+</p>
+
+Pensé pour tourner à côté du jeu, l'outil s'appuie uniquement sur l'état réel de ton étable — montures **fécondes**, **non fécondes** et **stériles** — pour calculer quoi capturer, quoi monter en enclos, quoi accoupler, quoi cloner et quoi extraire, sans perdre de lignées utiles ni gaspiller de Makinas.
 
 ---
 
 ## Fonctionnalités
 
-### Mode Élevage : la boucle en 4 temps
+### Mode Élevage : la boucle en 4 étapes
 
-1. **Étable** — Renseigner les stocks par génération et par sexe, importer une sauvegarde (`dragodinde.fr` ou `.json`), ou passer par l'import assisté à partir d'une capture d'écran.
-2. **Accoupler** — Enchaîner les croisements recommandés en un clic (`+1 Cible ♂`, `+1 Cible ♀`, `+1 Échec`). À chaque clic, les deux parents passent en stériles, le bébé rejoint les non fécondes et le succès correspondant est coché. Des recommandations **Optimakina (+20 %)** et **Animakina** s'affichent selon le palier et les réglages.
-3. **Cloner** — Nettoyer d'abord les stériles inutiles (liste rouge à extraire ou relâcher pour ne pas fausser le 50/50), puis cloner les meilleures paires (paires identiques garanties à 100 %, ou duos utiles avec choix de la monture à conserver).
-4. **Enclos** — Prioriser les montures non fécondes à monter en maturité/amour/endurance selon le nombre d'enclos débloqués, et repérer rapidement les captures G1 sauvages manquantes.
+1. **Étable & Captures G1** — Suivi du stock par couleur, statut et sexe, édition rapide, sauvegarde/restauration `.json` et import assisté à partir de captures d'écran. L'onglet **Captures G1** identifie les sauvages manquantes classées par priorité (`Urgent`, `Relais G2+`, `À terme`) avec commande `/travel`.
+2. **Enclos** — Liste les montures non fécondes réellement utiles à monter en jauges selon ton objectif courant, en isolant les couleurs terminées ou hors focus.
+3. **Accoupler** — Planifie les meilleurs croisements selon tes succès manquants et valide chaque essai en un clic (`+1 Cible ♂`, `+1 Cible ♀`, `+1 Échec`). Réajuste automatiquement les accouplements restants dès qu'une naissance tombe et recommande les **Optimakina (+20 %)** et **Animakina** uniquement aux seuils utiles.
+4. **Cloner & Extraire** — Sépare clairement les montures à extraire en **Neurones / Ambres / Cornes** (G10, branches terminées, vrais surplus — en vérifiant l'ensemble des croisements aval, alternatives comprises), les stériles conservées en réserve en attente de partenaire, et les meilleures paires à cloner (priorité au 100 % garanti).
 
-En parallèle, deux onglets dédiés restent accessibles à tout moment :
-- **Succès** : vue globale de la progression par génération (`G1` à `G10`).
-- **Arbre** : explorateur des lignées et de toutes les recettes (y compris les recettes multiples des Muldos et Volkornes).
+En parallèle, trois onglets dédiés restent accessibles à tout moment :
+- **Succès** : suivi complet de la progression de `G1` à `G10`.
+- **Arbre** : explorateur des lignées et de tous les croisements (y compris les croisements multiples des Muldos et Volkornes), avec possibilité de cibler une couleur précise dans le planner.
+- **Guide** : mémo Dofus 3.7+ illustré avec simulateurs interactifs (chances d'accouplement, clonage, paliers carburant `T1–T4`).
 
 ### Mode Enclos & Timers
 
-Basculer vers **Enclos & Timers** depuis l'en-tête permet de suivre les jauges d'enclos en cours et de recevoir une alerte visuelle et sonore dès qu'un timer arrive à terme — même depuis le mode Élevage.
+Accessible depuis l'en-tête pour suivre plusieurs enclos en parallèle :
+- Calcul des paliers de carburant (`80k / 140k / 180k / 200k`) et du temps d'autonomie réel.
+- Planificateur de **Sérénité** multi-vagues sur les zones utiles (`−2k → −1`, `0 → +2k`, `−2k → +2k`) avec marge de sécurité configurable.
+- Alertes visuelles, sonores et notifications navigateur actives même lorsque tu travailles dans l'onglet Élevage.
 
 ### Confort en session de jeu
 
-- **Filet de sécurité `Ctrl+Z`** : annuler la dernière action à tout moment en cas de clic trop rapide.
-- **Réglages adaptés à l'avancée** : nombre d'enclos, niveau moyen des parents, stratégie Makina, cible prioritaire et bonus **Almanax (+20 %)**.
-- **100 % local et sans compte** : les données restent enregistrées dans le navigateur, avec export/import `.json` pour les sauvegardes.
-- **Tutoriel interactif** : tester la prise en main sur des données de démonstration sans écraser l'étable actuelle.
+- **Annulation `Ctrl+Z`** : filet de sécurité sur les actions de stock, d'accouplement, de clonage et d'extraction.
+- **Réglages personnalisables** : objectif de génération (`G2` à `G10`), niveau moyen des parents, politique Makina, bonus **Almanax (+20 %)** et sauvetage 50/50 des stériles impaires.
+- **Prise en main guidée** : tour interactif sur une étable de démonstration isolée (sans toucher à tes vraies données) et checklist de première boucle.
+- **100 % local et sans compte** : toutes les données restent dans ton navigateur (`localStorage`), avec sauvegarde/restauration `.json`.
 
 ---
 
@@ -38,9 +56,21 @@ Prérequis : [Node.js](https://nodejs.org/).
 
 ```bash
 npm install
-npm run dev      # Serveur de développement
-npm run test     # Lancer la suite de tests (Vitest)
-npm run build    # Générer le build de production dans dist/
+npm run dev      # Serveur de développement (Vite)
+npm test         # Suite de tests unitaires (Vitest)
+npm run build    # Type-check + build de production dans dist/
 ```
 
-Sous Windows, après un `npm run build`, le lanceur `Elevage.opti.exe` permet aussi de démarrer un serveur local sur `http://localhost:5173/` et d'ouvrir l'application directement dans le navigateur.
+Sous Windows, après `npm run build`, le lanceur `Elevage.opti.exe` démarre un serveur local sur `http://localhost:5173/` et ouvre directement l'application dans le navigateur.
+
+---
+
+## Suggestions & signalement de bugs
+
+Une idée d'amélioration ou un comportement bizarre ? Ouvre une issue sur [GitHub Issues](https://github.com/kariamoss/elevage-opti/issues).
+
+En cas de bug sur un calcul d'élevage, pense à joindre le **Journal des opérations** (`Réglages → Sauvegarde & Aide → Journal des opérations (debug) → Copier le journal`) ou un export `.json` : ça permet de reproduire exactement la situation.
+
+---
+
+*Site non officiel. Dofus et certaines illustrations sont la propriété d'Ankama Studio.*

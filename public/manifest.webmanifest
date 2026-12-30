@@ -1,7 +1,7 @@
 {
   "name": "Élevage.opti — Optimiseur d'élevage Dofus",
   "short_name": "Élevage.opti",
-  "description": "Planificateur gratuit d'élevage Dofus 3.7+ (Dragodindes, Muldos, Volkornes) : accouplements, clonage 2→1, timers d'enclos, import par captures d'écran et guide interactif.",
+  "description": "Planificateur gratuit d'élevage Dofus (Dragodindes, Muldos, Volkornes) : accouplements, clonage 2→1, timers d'enclos, import par captures d'écran et guide interactif.",
   "lang": "fr",
   "start_url": "/",
   "scope": "/",
