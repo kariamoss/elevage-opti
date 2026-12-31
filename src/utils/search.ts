@@ -30,7 +30,7 @@ export function createSearchMatcher(query: string): (target: string) => boolean 
 }
 
 /**
- * Builds a MountNode predicate matching name, stats, and optionally `g<generation>`.
+ * Builds a MountNode predicate matching FR & EN names, stats, and optionally `g<generation>`.
  */
 export function createMountSearchMatcher(
   query: string,
@@ -39,9 +39,10 @@ export function createMountSearchMatcher(
   const { includeGeneration = true } = options;
   const matchText = createSearchMatcher(query);
   return (node: MountNode) => {
+    const names = `${node.name} ${node.nameEn ?? ''}`;
     const target = includeGeneration
-      ? `${node.name} g${node.generation} ${node.stats.join(' ')}`
-      : `${node.name} ${node.stats.join(' ')}`;
+      ? `${names} g${node.generation} ${node.stats.join(' ')}`
+      : `${names} ${node.stats.join(' ')}`;
     return matchText(target);
   };
 }

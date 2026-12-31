@@ -200,6 +200,7 @@ function buildMuldos(): MountNode[] {
       nodes.push({
         id: m.idSlug,
         name: col.labelMasc,
+        nameEn: col.labelEn,
         species: 'muldo',
         generation: oddGen,
         colors: [getSpeciesColorHex('muldo', m.key)],
@@ -218,6 +219,7 @@ function buildMuldos(): MountNode[] {
         nodes.push({
           id: bi(first.idSlug, second.idSlug),
           name: `${cf.labelMasc}-${cs.labelMasc}`,
+          nameEn: `${cf.labelEn} and ${cs.labelEn}`,
           species: 'muldo',
           generation: evenGen,
           colors: [
@@ -243,6 +245,7 @@ function buildMuldos(): MountNode[] {
         nodes.push({
           id: bi(first.idSlug, second.idSlug),
           name: `${cf.labelMasc}-${cs.labelMasc}`,
+          nameEn: `${cf.labelEn} and ${cs.labelEn}`,
           species: 'muldo',
           generation: evenGen,
           colors: [

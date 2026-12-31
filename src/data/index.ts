@@ -1,4 +1,5 @@
 import { MountNode, SpeciesId } from '../types/breeding';
+import { COLOR_PALETTE } from './colors';
 import { DRAGODINDES } from './dragodindes';
 import { MULDOS } from './muldos';
 import { VOLKORNES } from './volkornes';
@@ -12,10 +13,13 @@ export interface SpeciesMetadata {
   id: SpeciesId;
   label: string;
   labelPlural: string;
+  nameEn: string;
+  labelPluralEn: string;
   singularPrefix: string;
   captureZone: string;
   captureTravel: CaptureTravelCommands;
   extractionResource: string;
+  resourceNameEn: string;
   baseBonus: string;
   accentColor: string;
   nodes: MountNode[];
@@ -25,12 +29,17 @@ export interface SpeciesMetadata {
   pairToChildren: Record<string, MountNode[]>; // key: sorted "parentA|parentB"
 }
 
+export type SpeciesMeta = SpeciesMetadata;
+
 function normalizeToken(raw: string): string {
   return raw
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\b(dragodinde|dragodindes|muldo|muldos|volkorne|volkornes|et)\b/g, ' ')
+    .replace(
+      /\b(dragodindes?|dragoturkeys?|dd|dt|muldos?|seemyools?|volkornes?|rhineetles?|sauvages?|wild|et|and)\b/g,
+      ' '
+    )
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
 }
@@ -41,6 +50,7 @@ const COLOR_SYNONYMS: Record<string, string[]> = {
   rousse: ['rousse', 'roux'],
   roux: ['roux', 'rousse'],
   aigue_marine: ['aigue_marine', 'aiguemarine'],
+  aquamarine: ['aquamarine', 'aqua_marine'],
 };
 
 function expandSlugVariants(slug: string): string[] {
@@ -64,10 +74,13 @@ function buildSpeciesMetadata(
   id: SpeciesId,
   label: string,
   labelPlural: string,
+  nameEn: string,
+  labelPluralEn: string,
   singularPrefix: string,
   captureZone: string,
   captureTravel: CaptureTravelCommands,
   extractionResource: string,
+  resourceNameEn: string,
   baseBonus: string,
   accentColor: string,
   nodes: MountNode[]
@@ -81,13 +94,18 @@ function buildSpeciesMetadata(
     byId[node.id] = node;
     childrenByParentId[node.id] = [];
 
-    // Register aliases: exact id, name, swapped order, masc/fem variants
+    // Register aliases: exact id, FR & EN names, swapped order, masc/fem variants
     aliasToId[node.id] = node.id;
     aliasToId[normalizeToken(node.name)] = node.id;
+    aliasToId[normalizeToken(node.nameEn)] = node.id;
 
     if (node.colorKeys.length === 1) {
       const baseSlug = normalizeToken(node.id);
       for (const v of expandSlugVariants(baseSlug)) {
+        aliasToId[v] = node.id;
+      }
+      const enSlug = normalizeToken(node.nameEn);
+      for (const v of expandSlugVariants(enSlug)) {
         aliasToId[v] = node.id;
       }
     } else {
@@ -103,6 +121,20 @@ function buildSpeciesMetadata(
         for (const b of v1List) {
           aliasToId[`${a}_${b}`] = node.id;
           aliasToId[`${b}_${a}`] = node.id;
+        }
+      }
+
+      // Register EN bicolor variants in both orders
+      const en0 = COLOR_PALETTE[node.colorKeys[0]]?.labelEn;
+      const en1 = COLOR_PALETTE[node.colorKeys[1]]?.labelEn;
+      if (en0 && en1) {
+        const enV0List = expandSlugVariants(normalizeToken(en0));
+        const enV1List = expandSlugVariants(normalizeToken(en1));
+        for (const a of enV0List) {
+          for (const b of enV1List) {
+            aliasToId[`${a}_${b}`] = node.id;
+            aliasToId[`${b}_${a}`] = node.id;
+          }
         }
       }
     }
@@ -128,10 +160,13 @@ function buildSpeciesMetadata(
     id,
     label,
     labelPlural,
+    nameEn,
+    labelPluralEn,
     singularPrefix,
     captureZone,
     captureTravel,
     extractionResource,
+    resourceNameEn,
     baseBonus,
     accentColor,
     nodes,
@@ -149,10 +184,13 @@ export const SPECIES_REGISTRY: Record<SpeciesId, SpeciesMetadata> = {
     'dragodinde',
     'Dragodinde',
     'Dragodindes',
+    'Dragoturkey',
+    'Dragoturkeys',
     'une Dragodinde',
     'Territoire des dragodindes sauvages',
     buildCaptureTravel('-16,-2'),
     'Neurones de dragodinde',
+    'Neurons',
     '400 Vitalité',
     'amber',
     DRAGODINDES
@@ -161,10 +199,13 @@ export const SPECIES_REGISTRY: Record<SpeciesId, SpeciesMetadata> = {
     'muldo',
     'Muldo',
     'Muldos',
+    'Seemyool',
+    'Seemyools',
     'un Muldo',
     'Bassin des Muldos',
     buildCaptureTravel('19,18'),
     'Ambres de muldo',
+    'Ambers',
     '1 PM',
     'cyan',
     MULDOS
@@ -173,10 +214,13 @@ export const SPECIES_REGISTRY: Record<SpeciesId, SpeciesMetadata> = {
     'volkorne',
     'Volkorne',
     'Volkornes',
+    'Rhineetle',
+    'Rhineetles',
     'un Volkorne',
     'Haras de Brâkmar',
     buildCaptureTravel('-26,41'),
     'Cornes de volkorne',
+    'Horns',
     '1 PA',
     'fuchsia',
     VOLKORNES
@@ -201,15 +245,16 @@ function detectSpeciesFromLabel(rawLabel: string): SpeciesId | null {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
 
-  if (/\b(dragodindes?|dd)\b/.test(norm)) return 'dragodinde';
-  if (/\bmuldos?\b/.test(norm)) return 'muldo';
-  if (/\bvolkornes?\b/.test(norm)) return 'volkorne';
+  if (/\b(dragodindes?|dragoturkeys?|dd|dt)\b/.test(norm)) return 'dragodinde';
+  if (/\b(muldos?|seemyools?)\b/.test(norm)) return 'muldo';
+  if (/\b(volkornes?|rhineetles?)\b/.test(norm)) return 'volkorne';
   return null;
 }
 
 /**
- * Resolves a raw Dofus 3.7 COULEURS label (e.g. "Dragodinde Dorée", "Muldo Ébène et Indigo",
- * "Volkorne Aigue-Marine", "Dragodinde Amande et Rousse") into canonical { species, node_id }.
+ * Resolves a raw Dofus 3.7 COULEURS label (FR or EN, e.g. "Dragodinde Dorée",
+ * "Almond and Golden Dragoturkey", "Muldo Ébène et Indigo", "Golden and Crimson Seemyool",
+ * "Volkorne Aigue-Marine", "Jade Rhineetle") into canonical { species, node_id }.
  */
 export function resolveMountLabel(
   rawLabel: string,

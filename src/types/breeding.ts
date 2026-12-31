@@ -1,10 +1,34 @@
 export type SpeciesId = 'dragodinde' | 'muldo' | 'volkorne';
 export type Sex = 'M' | 'F';
 export type FertilityStatus = 'fecond' | 'fertile' | 'sterile';
+export type PlannerMode = 'achievements' | 'geneton';
+
+/** Official Dofus 3.7+ parent généton value per generation. */
+export const GENETON_PARENT_VALUE: Readonly<Record<number, number>> = {
+  1: 2,
+  2: 4,
+  3: 8,
+  4: 16,
+  5: 30,
+  6: 60,
+  7: 120,
+  8: 240,
+  9: 500,
+  10: 0,
+};
+
+/**
+ * Expected généton gain of a successful mating producing a strictly higher-generation child:
+ * GENETON_PARENT_VALUE[genA] + GENETON_PARENT_VALUE[genB].
+ */
+export function computeGenetonGain(genA: number, genB: number): number {
+  return (GENETON_PARENT_VALUE[genA] ?? 0) + (GENETON_PARENT_VALUE[genB] ?? 0);
+}
 
 export interface MountNode {
   id: string;
   name: string;
+  nameEn: string;
   species: SpeciesId;
   generation: number; // 1..10
   colors: [string] | [string, string]; // Hex colors for visual chip
@@ -26,6 +50,13 @@ export interface StockCounts {
 }
 
 export type SpeciesStock = Record<string, StockCounts>;
+
+/**
+ * Dedicated bucket for G1 mounts carrying a G9 color ("G1 porteuses de [G9]").
+ * Keyed by g9NodeId; kept strictly separated from `stocks` to preserve OCR imports
+ * and the Achievements planner mode.
+ */
+export type GenetonCarriersStock = Record<string, StockCounts>;
 
 export interface SpeciesAchievements {
   captures: Record<string, boolean>; // G1 wild captures
@@ -49,6 +80,12 @@ export interface SpeciesSettings {
   targetNodeId: string | null;      // Optional focus on a single mount or null for all missing achievements
   targetGeneration: number | null;  // Optional focus up to generation G
   salvageOddSterile5050: boolean;   // Default: false (keep odd useful sterile safe for next cycle)
+  plannerMode?: PlannerMode;        // Default: 'achievements'
+  genetonTargetG10Id?: string | null; // Optional G10 target (null = auto best G9xG9 recipe)
+  genetonSeedFloor?: number;        // Min non-sterile per G9 before G9xG9->G10 (default 4, 0..20)
+  genetonEnableDuplication?: boolean; // Enable G9xG1 + CarrierxG1 duplication loop (default true)
+  genetonDuplicationG1Id?: string | null; // Optional locked G1 color for duplication & carriers (null = auto)
+  genetonDuplicationLevel?: number; // Average parent level for G9xG1 duplication (default 1, 1..200)
 }
 
 export type MakinaRecommendationType = 'none' | 'optimakina' | 'animakina_M' | 'animakina_F';
@@ -67,6 +104,7 @@ export interface MatingLine {
   maleId: string;
   femaleId: string;
   targetId: string;
+  fallbackTargetId?: string;
   targetGeneration: number;
   plannedCount: number;
   completedCount: number;

@@ -5,30 +5,31 @@ export interface ColorVisual {
   hex: string;
   labelMasc: string;
   labelFem: string;
+  labelEn: string;
 }
 
 export const COLOR_PALETTE: Record<string, ColorVisual> = {
-  amande: { key: 'amande', hex: '#ffebcd', labelMasc: 'Amande', labelFem: 'Amande' },
-  dore: { key: 'dore', hex: '#ffd700', labelMasc: 'Doré', labelFem: 'Dorée' },
-  roux: { key: 'roux', hex: '#ff8c00', labelMasc: 'Roux', labelFem: 'Rousse' },
-  ebene: { key: 'ebene', hex: '#130000', labelMasc: 'Ébène', labelFem: 'Ébène' },
-  indigo: { key: 'indigo', hex: '#4b0082', labelMasc: 'Indigo', labelFem: 'Indigo' },
-  pourpre: { key: 'pourpre', hex: '#dc143c', labelMasc: 'Pourpre', labelFem: 'Pourpre' },
-  orchidee: { key: 'orchidee', hex: '#f200f2', labelMasc: 'Orchidée', labelFem: 'Orchidée' },
-  ivoire: { key: 'ivoire', hex: '#fffff0', labelMasc: 'Ivoire', labelFem: 'Ivoire' },
-  turquoise: { key: 'turquoise', hex: '#40e0d0', labelMasc: 'Turquoise', labelFem: 'Turquoise' },
-  emeraude: { key: 'emeraude', hex: '#32cd32', labelMasc: 'Émeraude', labelFem: 'Émeraude' },
-  prune: { key: 'prune', hex: '#dda0dd', labelMasc: 'Prune', labelFem: 'Prune' },
+  amande: { key: 'amande', hex: '#ffebcd', labelMasc: 'Amande', labelFem: 'Amande', labelEn: 'Almond' },
+  dore: { key: 'dore', hex: '#ffd700', labelMasc: 'Doré', labelFem: 'Dorée', labelEn: 'Golden' },
+  roux: { key: 'roux', hex: '#ff8c00', labelMasc: 'Roux', labelFem: 'Rousse', labelEn: 'Ginger' },
+  ebene: { key: 'ebene', hex: '#130000', labelMasc: 'Ébène', labelFem: 'Ébène', labelEn: 'Ebony' },
+  indigo: { key: 'indigo', hex: '#4b0082', labelMasc: 'Indigo', labelFem: 'Indigo', labelEn: 'Indigo' },
+  pourpre: { key: 'pourpre', hex: '#dc143c', labelMasc: 'Pourpre', labelFem: 'Pourpre', labelEn: 'Crimson' },
+  orchidee: { key: 'orchidee', hex: '#f200f2', labelMasc: 'Orchidée', labelFem: 'Orchidée', labelEn: 'Orchid' },
+  ivoire: { key: 'ivoire', hex: '#fffff0', labelMasc: 'Ivoire', labelFem: 'Ivoire', labelEn: 'Ivory' },
+  turquoise: { key: 'turquoise', hex: '#40e0d0', labelMasc: 'Turquoise', labelFem: 'Turquoise', labelEn: 'Turquoise' },
+  emeraude: { key: 'emeraude', hex: '#32cd32', labelMasc: 'Émeraude', labelFem: 'Émeraude', labelEn: 'Emerald' },
+  prune: { key: 'prune', hex: '#dda0dd', labelMasc: 'Prune', labelFem: 'Prune', labelEn: 'Plum' },
   // Muldo G9
-  ambre: { key: 'ambre', hex: '#f5a618', labelMasc: 'Ambre', labelFem: 'Ambre' },
-  corail: { key: 'corail', hex: '#f88358', labelMasc: 'Corail', labelFem: 'Corail' },
-  azur: { key: 'azur', hex: '#288cf8', labelMasc: 'Azur', labelFem: 'Azur' },
-  aigue_marine: { key: 'aigue_marine', hex: '#60e0d8', labelMasc: 'Aigue-marine', labelFem: 'Aigue-marine' },
+  ambre: { key: 'ambre', hex: '#f5a618', labelMasc: 'Ambre', labelFem: 'Ambre', labelEn: 'Amber' },
+  corail: { key: 'corail', hex: '#f88358', labelMasc: 'Corail', labelFem: 'Corail', labelEn: 'Coral' },
+  azur: { key: 'azur', hex: '#288cf8', labelMasc: 'Azur', labelFem: 'Azur', labelEn: 'Azure' },
+  aigue_marine: { key: 'aigue_marine', hex: '#60e0d8', labelMasc: 'Aigue-marine', labelFem: 'Aigue-marine', labelEn: 'Aquamarine' },
   // Volkorne G9
-  jade: { key: 'jade', hex: '#5fb644', labelMasc: 'Jade', labelFem: 'Jade' },
-  rubis: { key: 'rubis', hex: '#c11525', labelMasc: 'Rubis', labelFem: 'Rubis' },
-  saphir: { key: 'saphir', hex: '#495dd3', labelMasc: 'Saphir', labelFem: 'Saphir' },
-  amethyste: { key: 'amethyste', hex: '#a472be', labelMasc: 'Améthyste', labelFem: 'Améthyste' },
+  jade: { key: 'jade', hex: '#5fb644', labelMasc: 'Jade', labelFem: 'Jade', labelEn: 'Jade' },
+  rubis: { key: 'rubis', hex: '#c11525', labelMasc: 'Rubis', labelFem: 'Rubis', labelEn: 'Ruby' },
+  saphir: { key: 'saphir', hex: '#495dd3', labelMasc: 'Saphir', labelFem: 'Saphir', labelEn: 'Sapphire' },
+  amethyste: { key: 'amethyste', hex: '#a472be', labelMasc: 'Améthyste', labelFem: 'Améthyste', labelEn: 'Amethyst' },
 };
 
 /** Official per-species primary body colors (from Dofus game look data / sprites). */

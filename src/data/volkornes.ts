@@ -203,6 +203,7 @@ function buildVolkornes(): MountNode[] {
       nodes.push({
         id: m.idSlug,
         name: col.labelMasc,
+        nameEn: col.labelEn,
         species: 'volkorne',
         generation: oddGen,
         colors: [getSpeciesColorHex('volkorne', m.key)],
@@ -221,6 +222,7 @@ function buildVolkornes(): MountNode[] {
         nodes.push({
           id: bi(first.idSlug, second.idSlug),
           name: `${cf.labelMasc}-${cs.labelMasc}`,
+          nameEn: `${cf.labelEn} and ${cs.labelEn}`,
           species: 'volkorne',
           generation: evenGen,
           colors: [
@@ -246,6 +248,7 @@ function buildVolkornes(): MountNode[] {
         nodes.push({
           id: bi(first.idSlug, second.idSlug),
           name: `${cf.labelMasc}-${cs.labelMasc}`,
+          nameEn: `${cf.labelEn} and ${cs.labelEn}`,
           species: 'volkorne',
           generation: evenGen,
           colors: [

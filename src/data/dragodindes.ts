@@ -112,6 +112,7 @@ function buildDragodindes(): MountNode[] {
       nodes.push({
         id: m.idSlug,
         name: col.labelFem,
+        nameEn: col.labelEn,
         species: 'dragodinde',
         generation: oddGen,
         colors: [getSpeciesColorHex('dragodinde', m.key)],
@@ -132,6 +133,7 @@ function buildDragodindes(): MountNode[] {
         nodes.push({
           id,
           name: `${cf.labelFem}-${cs.labelFem}`,
+          nameEn: `${cf.labelEn} and ${cs.labelEn}`,
           species: 'dragodinde',
           generation: evenGen,
           colors: [
@@ -157,6 +159,7 @@ function buildDragodindes(): MountNode[] {
         nodes.push({
           id: buildBicolorId(first.idSlug, second.idSlug),
           name: `${cf.labelFem}-${cs.labelFem}`,
+          nameEn: `${cf.labelEn} and ${cs.labelEn}`,
           species: 'dragodinde',
           generation: evenGen,
           colors: [
