@@ -18,6 +18,12 @@ function createBaseSettings(): SpeciesSettings {
     targetNodeId: null,
     targetGeneration: null,
     salvageOddSterile5050: false,
+    plannerMode: 'achievements',
+    genetonTargetG10Id: null,
+    genetonSeedFloor: 4,
+    genetonEnableDuplication: true,
+    genetonDuplicationG1Id: null,
+    genetonDuplicationLevel: 1,
   };
 }
 
@@ -45,6 +51,11 @@ export function createEmptyBreedingState(
       beginnerStep: 0,
     },
     stocks: {
+      dragodinde: {},
+      muldo: {},
+      volkorne: {},
+    },
+    genetonCarriers: {
       dragodinde: {},
       muldo: {},
       volkorne: {},

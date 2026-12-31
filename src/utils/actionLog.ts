@@ -1,5 +1,11 @@
 import { SPECIES_REGISTRY } from '../data';
-import { FertilityStatus, Sex, SpeciesId, SpeciesStock } from '../types/breeding';
+import {
+  FertilityStatus,
+  GenetonCarriersStock,
+  Sex,
+  SpeciesId,
+  SpeciesStock,
+} from '../types/breeding';
 
 export const ACTION_LOG_STORAGE_KEY = 'elevage-opti-action-log-v1';
 export const MAX_ACTION_LOG_ENTRIES = 100;
@@ -21,6 +27,7 @@ export interface ActionLogDelta {
   status: FertilityStatus;
   sex: Sex;
   delta: number;
+  isCarrier?: boolean;
 }
 
 export interface ActionLogEntry {
@@ -69,6 +76,51 @@ export function computeStockDeltas(
         const delta = nextVal - prevVal;
         if (delta !== 0) {
           deltas.push({ nodeId, nodeName, status, sex, delta });
+        }
+      }
+    }
+  }
+
+  deltas.sort((a, b) => {
+    const statusDiff = STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status);
+    if (statusDiff !== 0) return statusDiff;
+    const nameDiff = a.nodeName.localeCompare(b.nodeName, 'fr');
+    if (nameDiff !== 0) return nameDiff;
+    return a.sex.localeCompare(b.sex);
+  });
+
+  return deltas;
+}
+
+/**
+ * Computes exact deltas between two `GenetonCarriersStock` snapshots for a species.
+ * Only non-zero changes are included, tagged with `isCarrier: true`.
+ */
+export function computeGenetonCarrierDeltas(
+  species: SpeciesId,
+  beforeCarriers: GenetonCarriersStock | undefined,
+  afterCarriers: GenetonCarriersStock | undefined
+): ActionLogDelta[] {
+  const meta = SPECIES_REGISTRY[species];
+  const g9Ids = new Set<string>([
+    ...Object.keys(beforeCarriers ?? {}),
+    ...Object.keys(afterCarriers ?? {}),
+  ]);
+
+  const deltas: ActionLogDelta[] = [];
+  for (const g9Id of g9Ids) {
+    const before = beforeCarriers?.[g9Id];
+    const after = afterCarriers?.[g9Id];
+    const baseName = meta.byId[g9Id]?.name ?? g9Id;
+    const nodeName = `Porteuse de ${baseName}`;
+
+    for (const status of STATUSES) {
+      for (const sex of SEXES) {
+        const prevVal = before?.[status]?.[sex] ?? 0;
+        const nextVal = after?.[status]?.[sex] ?? 0;
+        const delta = nextVal - prevVal;
+        if (delta !== 0) {
+          deltas.push({ nodeId: g9Id, nodeName, status, sex, delta, isCarrier: true });
         }
       }
     }

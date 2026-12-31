@@ -425,6 +425,7 @@ describe('Dofus 3.7 Probabilities & Makina Advisor', () => {
         muldo: {},
         volkorne: {},
       },
+      genetonCarriers: { dragodinde: {}, muldo: {}, volkorne: {} },
       achievements: {
         dragodinde: { captures: {}, births: {} },
         muldo: { captures: {}, births: {} },

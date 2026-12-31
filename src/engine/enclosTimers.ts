@@ -2,6 +2,8 @@
  * Moteur pur de calcul & simulation des enclos et timers Dofus 3.7.
  * Jauges 200k max, 4 paliers (80k / 140k / 180k / 200k), vitesses par défaut 10 / 20 / 30 / 40 pts / 10s.
  */
+import { formatDecimal, formatNumber } from '../i18n/format';
+import type { Locale } from '../i18n/types';
 
 export const MAX_FUEL = 200000;
 export const MAX_STAT = 20000;
@@ -316,43 +318,44 @@ export function targetGenChance(lvl: number, withOptimakina = false): number {
   return Math.min(100, (withOptimakina ? 50 : 30) + lvl * 0.3);
 }
 
-export function fmtNum(n: number): string {
-  return Math.round(n).toLocaleString('fr-FR');
+export function fmtNum(n: number, locale: Locale = 'fr'): string {
+  return formatNumber(n, locale);
 }
 
-export function fmtSer(n: number): string {
+export function fmtSer(n: number, locale: Locale = 'fr'): string {
   const r = Math.round(n);
-  if (r > 0) return `+${r.toLocaleString('fr-FR')}`;
-  if (r < 0) return `−${Math.abs(r).toLocaleString('fr-FR')}`;
+  if (r > 0) return `+${formatNumber(r, locale)}`;
+  if (r < 0) return `−${formatNumber(Math.abs(r), locale)}`;
   return '0';
 }
 
-export function fmtFuelK(n: number): string {
+export function fmtFuelK(n: number, locale: Locale = 'fr'): string {
   if (n <= 0) return '0k';
   const k = n / 1000;
   if (Math.abs(k - Math.round(k)) < 0.05) return `${Math.round(k)}k`;
-  return `${k.toFixed(1).replace('.', ',')}k`;
+  return `${formatDecimal(k, 1, locale)}k`;
 }
 
-export function fmtCompactXp(n: number): string {
+export function fmtCompactXp(n: number, locale: Locale = 'fr'): string {
   if (!Number.isFinite(n) || n <= 0) return '—';
-  if (n >= 10000) return `${(n / 1000).toFixed(1).replace('.', ',')}k`;
-  return Math.round(n).toLocaleString('fr-FR');
+  if (n >= 10000) return `${formatDecimal(n / 1000, 1, locale)}k`;
+  return formatNumber(n, locale);
 }
 
-export function fmtPct(v: number): string {
+export function fmtPct(v: number, locale: Locale = 'fr'): string {
   const r = Math.round(v * 10) / 10;
-  return (Number.isInteger(r) ? String(r) : r.toFixed(1).replace('.', ',')) + '%';
+  return (Number.isInteger(r) ? String(r) : formatDecimal(r, 1, locale)) + '%';
 }
 
-export function fmtDuration(totalSec: number): string {
+export function fmtDuration(totalSec: number, locale: Locale = 'fr'): string {
   if (!Number.isFinite(totalSec) || totalSec <= 0) return '0s';
   const s = Math.round(totalSec);
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
-  if (d > 0) return `${d}j ${h}h ${String(m).padStart(2, '0')}m`;
+  const dUnit = locale === 'en' ? 'd' : 'j';
+  if (d > 0) return `${d}${dUnit} ${h}h ${String(m).padStart(2, '0')}m`;
   if (h > 0) {
     return `${h}h ${String(m).padStart(2, '0')}m${h < 10 && sec > 0 ? ' ' + String(sec).padStart(2, '0') + 's' : ''}`;
   }
@@ -360,14 +363,15 @@ export function fmtDuration(totalSec: number): string {
   return `${sec}s`;
 }
 
-export function fmtDurationCompact(totalSec: number): string {
+export function fmtDurationCompact(totalSec: number, locale: Locale = 'fr'): string {
   if (!Number.isFinite(totalSec) || totalSec <= 0) return '0s';
   const s = Math.round(totalSec);
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
-  if (d > 0) return `${d}j ${h}h`;
+  const dUnit = locale === 'en' ? 'd' : 'j';
+  if (d > 0) return `${d}${dUnit} ${h}h`;
   if (h > 0) return `${h}h${String(m).padStart(2, '0')}`;
   if (m > 0) return `${m}m${String(sec).padStart(2, '0')}`;
   return `${sec}s`;
@@ -387,8 +391,9 @@ export function fmtDurationExact(totalSec: number): string {
   return parts.join(' ');
 }
 
-export function fmtEta(totalSec: number, compact = false, now = new Date()): string {
-  if (!Number.isFinite(totalSec) || totalSec <= 0) return 'Maintenant';
+export function fmtEta(totalSec: number, compact = false, now = new Date(), locale: Locale = 'fr'): string {
+  const isEn = locale === 'en';
+  if (!Number.isFinite(totalSec) || totalSec <= 0) return isEn ? 'Now' : 'Maintenant';
   const end = new Date(now.getTime() + totalSec * 1000);
   const hh = String(end.getHours()).padStart(2, '0');
   const mm = String(end.getMinutes()).padStart(2, '0');
@@ -399,14 +404,15 @@ export function fmtEta(totalSec: number, compact = false, now = new Date()): str
   );
   if (compact) {
     if (dayDiff === 0) return `${hh}:${mm}`;
-    if (dayDiff === 1) return `J+1 ${hh}:${mm}`;
-    return `J+${dayDiff} ${hh}:${mm}`;
+    const dp = isEn ? 'D' : 'J';
+    if (dayDiff === 1) return `${dp}+1 ${hh}:${mm}`;
+    return `${dp}+${dayDiff} ${hh}:${mm}`;
   }
-  if (dayDiff === 0) return `Aujourd'hui à ${hh}:${mm}`;
-  if (dayDiff === 1) return `Demain à ${hh}:${mm}`;
+  if (dayDiff === 0) return isEn ? `Today at ${hh}:${mm}` : `Aujourd'hui à ${hh}:${mm}`;
+  if (dayDiff === 1) return isEn ? `Tomorrow at ${hh}:${mm}` : `Demain à ${hh}:${mm}`;
   const dd = String(end.getDate()).padStart(2, '0');
   const mo = String(end.getMonth() + 1).padStart(2, '0');
-  return `Le ${dd}/${mo} à ${hh}:${mm}`;
+  return isEn ? `${mo}/${dd} at ${hh}:${mm}` : `Le ${dd}/${mo} à ${hh}:${mm}`;
 }
 
 export function getShortEnclosName(fullName: string, idx: number): string {
@@ -960,11 +966,168 @@ function solvePlusOneWaves(
   };
 }
 
+export const ENCLOS_LOCALE_TEXT = {
+  serZones: {
+    neg2k_0: {
+      tooltip: {
+        fr: 'État :( violet — Endurance + Maturité (−2 000 à −1)',
+        en: ':( purple mood — Stamina + Maturity (−2,000 to −1)',
+      },
+    },
+    '0_pos2k': {
+      tooltip: {
+        fr: 'État :) rose — Amour + Maturité (0 à +2 000)',
+        en: ':) pink mood — Love + Maturity (0 to +2,000)',
+      },
+    },
+  },
+  tiers: {
+    T1: { fr: 'Extrait', en: 'Extract' },
+    T2: { fr: 'Philtre', en: 'Philter' },
+    T3: { fr: 'Potion', en: 'Potion' },
+    T4: { fr: 'Élixir', en: 'Elixir' },
+  },
+  gauges: {
+    serNeg: { fr: { label: 'Sérénité −', shortLabel: 'Sér. −', short: 'Sér−' }, en: { label: 'Serenity −', shortLabel: 'Ser. −', short: 'Ser−' } },
+    serPos: { fr: { label: 'Sérénité +', shortLabel: 'Sér. +', short: 'Sér+' }, en: { label: 'Serenity +', shortLabel: 'Ser. +', short: 'Ser+' } },
+    endu: {
+      fr: {
+        label: 'Endurance',
+        shortLabel: 'Endurance',
+        short: 'Endu',
+        reqText: 'Requiert Sérénité entre −5 000 et −1 · Double-montée Endu+Matu entre −2 000 et −1',
+      },
+      en: {
+        label: 'Stamina',
+        shortLabel: 'Stamina',
+        short: 'Stam',
+        reqText: 'Requires Serenity between −5,000 and −1 · Double gain Stam+Matu between −2,000 and −1',
+      },
+    },
+    matu: {
+      fr: {
+        label: 'Maturité',
+        shortLabel: 'Maturité',
+        short: 'Matu',
+        reqText: 'Requiert Sérénité entre −2 000 et +2 000 · Cumulable avec Endurance ou Amour',
+      },
+      en: {
+        label: 'Maturity',
+        shortLabel: 'Maturity',
+        short: 'Matu',
+        reqText: 'Requires Serenity between −2,000 and +2,000 · Stacks with Stamina or Love',
+      },
+    },
+    amour: {
+      fr: {
+        label: 'Amour',
+        shortLabel: 'Amour',
+        short: 'Amour',
+        reqText: 'Requiert Sérénité entre 0 et +5 000 · Double-montée Amour+Matu entre 0 et +2 000',
+      },
+      en: {
+        label: 'Love',
+        shortLabel: 'Love',
+        short: 'Love',
+        reqText: 'Requires Serenity between 0 and +5,000 · Double gain Love+Matu between 0 and +2,000',
+      },
+    },
+    xp: { fr: { label: 'Expérience', shortLabel: 'XP', short: 'XP' }, en: { label: 'Experience', shortLabel: 'XP', short: 'XP' } },
+  },
+  xpAdvice: {
+    0: {
+      fr: "Conseil T1 (10/10s) : visez Nv. 35 (gratuit en parallèle d'Amour/Endu) pour Gén. 1–4, ou Nv. 50 (~12h) en routine éco. Au-delà de Nv. 67 (~21h), le temps explose en T1.",
+      en: 'T1 Tip (10/10s): aim for Lv. 35 (free alongside Love/Stamina) for G1–4, or Lv. 50 (~12h) for eco routine. Beyond Lv. 67 (~21h), T1 duration skyrockets.',
+    },
+    1: {
+      fr: 'Conseil T2 (20/10s) : Nv. 50 (~6h, cycle quotidien) ou Nv. 67 (~11h, cap 50/50) sont les plus rentables. Réservez Nv. 100 (~24h) aux Gén. 8–10.',
+      en: 'T2 Tip (20/10s): Lv. 50 (~6h, daily cycle) or Lv. 67 (~11h, 50/50 cap) are most cost-effective. Save Lv. 100 (~24h) for G8–10.',
+    },
+    2: {
+      fr: 'Conseil T3 (30/10s) : Nv. 67 (~7h) en routine ou Nv. 100 (~16h, 80 % avec Optimakina) pour sécuriser les Gén. 8–10.',
+      en: 'T3 Tip (30/10s): Lv. 67 (~7h) for routine or Lv. 100 (~16h, 80% with Optimakina) to secure G8–10.',
+    },
+    3: {
+      fr: 'Conseil T4 (40/10s) : Nv. 100 (~12h) est le meilleur plafond (Gén. 8–10 / revente). Après Nv. 100, chaque +1 % coûte 2× à 3× plus cher.',
+      en: 'T4 Tip (40/10s): Lv. 100 (~12h) is the sweet spot (G8–10 / resale). Past Lv. 100, every +1% costs 2× to 3× more.',
+    },
+    empty: {
+      fr: 'Ajoutez du carburant XP pour calculer la durée et afficher le palier conseillé.',
+      en: 'Add XP fuel to compute duration and display the recommended tier.',
+    },
+  },
+  xpTags: {
+    35: { fr: 'Grat.', en: 'Free' },
+    50: { fr: 'Éco', en: 'Eco' },
+    67: { fr: '50/50', en: '50/50' },
+    100: { fr: 'G8-10', en: 'G8-10' },
+    167: { fr: '100%', en: '100%' },
+    200: { fr: 'Vente', en: 'Sale' },
+  } as Record<number, { fr: string; en: string }>,
+} as const;
+
+export function getGaugeLabel(key: GaugeKey, locale: Locale): string {
+  return ENCLOS_LOCALE_TEXT.gauges[key][locale].label;
+}
+
+export function getGaugeShortLabel(key: GaugeKey, locale: Locale): string {
+  return ENCLOS_LOCALE_TEXT.gauges[key][locale].shortLabel;
+}
+
+export function getGaugeShort(key: GaugeKey, locale: Locale): string {
+  return ENCLOS_LOCALE_TEXT.gauges[key][locale].short;
+}
+
+export function getGaugeReqText(key: GaugeKey, locale: Locale): string | undefined {
+  const entry = ENCLOS_LOCALE_TEXT.gauges[key][locale];
+  return 'reqText' in entry ? entry.reqText : undefined;
+}
+
+export function getTierName(code: 'T1' | 'T2' | 'T3' | 'T4', locale: Locale): string {
+  return ENCLOS_LOCALE_TEXT.tiers[code][locale];
+}
+
+export function getSerZoneTooltip(zone: SerZonePreset, locale: Locale): string {
+  return ENCLOS_LOCALE_TEXT.serZones[zone].tooltip[locale];
+}
+
+export function getXpAdviceText(tier: 0 | 1 | 2 | 3 | 'empty', locale: Locale): string {
+  return ENCLOS_LOCALE_TEXT.xpAdvice[tier][locale];
+}
+
+export function getXpMilestoneTag(level: number, locale: Locale): string {
+  return ENCLOS_LOCALE_TEXT.xpTags[level]?.[locale] ?? XP_MILESTONE_META[level]?.tag ?? '';
+}
+
+export function getLocalizedEnclosName(fullName: string, idx: number, locale: Locale): string {
+  if (locale === 'fr') return fullName;
+  const enDefaults = [
+    'Paddock 1 (Beginner)',
+    'Paddock 2 (Novice)',
+    'Paddock 3 (Apprentice)',
+    'Paddock 4 (Initiate)',
+    'Paddock 5 (Veteran)',
+    'Paddock 6 (Master)',
+  ];
+  const defaultFr = DEFAULT_ENCLOS_NAMES[idx];
+  if (defaultFr && fullName === defaultFr) return enDefaults[idx] ?? `Paddock ${idx + 1}`;
+  return fullName.replace(/^Enclos\s*(\d+)/i, 'Paddock $1');
+}
+
+export function formatShortEnclosName(fullName: string, idx: number, locale: Locale): string {
+  const localized = getLocalizedEnclosName(fullName, idx, locale);
+  const cleaned = localized
+    .replace(new RegExp(`^(?:Enclos|Paddock)\\s*${idx + 1}\\s*[-:]?\\s*`, 'i'), '')
+    .trim();
+  return cleaned || `${locale === 'en' ? 'Paddock' : 'Enclos'} ${idx + 1}`;
+}
+
 export function computeSerenityPlan(
   key: GaugeKey,
   gs: GaugeState,
   rates10s: [number, number, number, number],
-  safetyMarginInput: number = SER_SAFETY_MARGIN
+  safetyMarginInput: number = SER_SAFETY_MARGIN,
+  locale: Locale = 'fr'
 ): SerenityPlan {
   const serKey: 'serNeg' | 'serPos' = key === 'serNeg' ? 'serNeg' : 'serPos';
   const dir: -1 | 1 = serKey === 'serPos' ? 1 : -1;
@@ -1143,7 +1306,18 @@ export function computeSerenityPlan(
     const moodLabel = zone === 'neg2k_0' ? ':(' : ':)';
 
     let actionText: string;
-    if (rawWaves.length === 1) {
+    if (locale === 'en') {
+      if (rawWaves.length === 1) {
+        actionText =
+          arrMin === arrMax
+            ? `Remove at ${fmtSer(arrMin)}`
+            : `Remove all (${fmtSer(arrMin)} .. ${fmtSer(arrMax)})`;
+      } else if (idx === rawWaves.length - 1) {
+        actionText = `Remove all remaining (${fmtSer(arrMin)} .. ${fmtSer(arrMax)})`;
+      } else {
+        actionText = `Remove those in ${moodLabel} [${fmtSer(arrMin)} .. ${fmtSer(arrMax)}]`;
+      }
+    } else if (rawWaves.length === 1) {
       actionText =
         arrMin === arrMax
           ? `Retirer à ${fmtSer(arrMin)}`
@@ -1295,7 +1469,12 @@ export function computeTimerProgressPts(timer: EnclosTimerItem, nowMs: number): 
   return 0;
 }
 
-export function formatTimerLiveStatus(timer: EnclosTimerItem, nowMs: number): string {
+export function formatTimerLiveStatus(
+  timer: EnclosTimerItem,
+  nowMs: number,
+  locale: Locale = 'fr'
+): string {
+  const isEn = locale === 'en';
   // Les jauges d'enclos en jeu progressent par paliers discrets de 10 secondes (10 / 20 / 30 / 40 pts)
   const elapsedSec = Math.max(0, (nowMs - timer.startAt) / 1000);
   const quantizedNow = timer.startAt + Math.floor(elapsedSec / 10) * 10000;
@@ -1304,47 +1483,50 @@ export function formatTimerLiveStatus(timer: EnclosTimerItem, nowMs: number): st
   if (timer.type === 'stat') {
     const target = typeof timer.targetVal === 'number' ? timer.targetVal : MAX_STAT;
     if (timer.done || nowMs >= timer.endAt) {
-      return `${fmtNum(target)} / ${fmtNum(target)}`;
+      return `${fmtNum(target, locale)} / ${fmtNum(target, locale)}`;
     }
     const start = typeof timer.startVal === 'number' ? timer.startVal : 0;
     const cur = clamp(Math.round(start + gained), 0, target);
-    return `${fmtNum(cur)} / ${fmtNum(target)}`;
+    return `${fmtNum(cur, locale)} / ${fmtNum(target, locale)}`;
   }
 
   if (timer.type === 'ser') {
     const target = typeof timer.targetVal === 'number' ? timer.targetVal : 0;
     if (timer.done || nowMs >= timer.endAt) {
-      return timer.actionText || `${fmtSer(target)}`;
+      return timer.actionText || `${fmtSer(target, locale)}`;
     }
     const start = typeof timer.startVal === 'number' ? timer.startVal : 0;
     const dir = typeof timer.dir === 'number' ? timer.dir : target >= start ? 1 : -1;
     const raw = Math.round(start + dir * gained);
     const cur = dir >= 0 ? Math.min(target, raw) : Math.max(target, raw);
-    return `${fmtSer(cur)} → ${fmtSer(target)}`;
+    return `${fmtSer(cur, locale)} → ${fmtSer(target, locale)}`;
   }
 
   if (timer.type === 'xp') {
     const tgtLvl = timer.xpTargetLvl || 50;
+    const lvlPrefix = isEn ? 'Lv.' : 'Nv.';
     if (timer.done || nowMs >= timer.endAt) {
-      return `Nv. ${tgtLvl}`;
+      return `${lvlPrefix} ${tgtLvl}`;
     }
     if (typeof timer.xpStartTotal === 'number' && typeof timer.xpTargetTotal === 'number') {
       const curXp = Math.min(timer.xpTargetTotal, timer.xpStartTotal + gained);
       const info = levelAndPctFromXp(curXp);
-      return `Nv. ${info.level} (${info.pct}%) → Nv. ${tgtLvl}`;
+      return `${lvlPrefix} ${info.level} (${info.pct}%) → ${lvlPrefix} ${tgtLvl}`;
     }
-    return `→ Nv. ${tgtLvl}`;
+    return `→ ${lvlPrefix} ${tgtLvl}`;
   }
 
   if (timer.type === 'drop') {
     const code = timer.tierCode || 'T?';
     const tgtFuel = typeof timer.targetFuel === 'number' ? timer.targetFuel : 0;
     if (timer.done || nowMs >= timer.endAt) {
-      return `${code} fini (${fmtFuelK(tgtFuel)})`;
+      return isEn
+        ? `${code} done (${fmtFuelK(tgtFuel, locale)})`
+        : `${code} fini (${fmtFuelK(tgtFuel, locale)})`;
     }
     const startFuel = typeof timer.startFuel === 'number' ? timer.startFuel : tgtFuel;
     const curFuel = Math.max(tgtFuel, startFuel - gained);
-    return `${code} · ${fmtFuelK(curFuel)} → ${fmtFuelK(tgtFuel)}`;
+    return `${code} · ${fmtFuelK(curFuel, locale)} → ${fmtFuelK(tgtFuel, locale)}`;
   }
 
   return timer.label || '';

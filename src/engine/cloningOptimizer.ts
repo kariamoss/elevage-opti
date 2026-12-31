@@ -1,4 +1,5 @@
 import { SPECIES_REGISTRY } from '../data';
+import type { Locale } from '../i18n/types';
 import {
   CloningPairPlan,
   CloningSide,
@@ -65,9 +66,16 @@ export function buildCloningPlan(
   species: SpeciesId,
   stock: SpeciesStock,
   demand: DemandAnalysis,
-  settings: SpeciesSettings
+  settings: SpeciesSettings,
+  locale: Locale = 'fr'
 ): GenerationCloningPlan[] {
+  const isEn = locale === 'en';
   const meta = SPECIES_REGISTRY[species];
+  const nodeName = (id: string) => {
+    const n = meta.byId[id];
+    if (!n) return id;
+    return isEn ? n.nameEn : n.name;
+  };
   const plans: GenerationCloningPlan[] = [];
 
   const getPartnerActiveCount = (nodeId: string, partnerSex: Sex): number => {
@@ -153,10 +161,22 @@ export function buildCloningPlan(
   };
 
   const getSideZeroHint = (sex: Sex): string =>
-    sex === 'M' ? '0 ♂ actif' : '0 ♀ actif';
+    isEn
+      ? sex === 'M'
+        ? '0 ♂ active'
+        : '0 ♀ active'
+      : sex === 'M'
+      ? '0 ♂ actif'
+      : '0 ♀ actif';
 
   const getSideBalanceHint = (sex: Sex): string =>
-    sex === 'M' ? 'Équilibre ♂' : 'Équilibre ♀';
+    isEn
+      ? sex === 'M'
+        ? 'Balance ♂'
+        : 'Balance ♀'
+      : sex === 'M'
+      ? 'Équilibre ♂'
+      : 'Équilibre ♀';
 
   const getPairPriorityHint = (
     kind: CloningPairPlan['kind'],
@@ -180,7 +200,7 @@ export function buildCloningPlan(
       if (left.sex === right.sex) return getSideZeroHint(left.sex);
       if (leftM.urgency > rightM.urgency) return getSideZeroHint(left.sex);
       if (rightM.urgency > leftM.urgency) return getSideZeroHint(right.sex);
-      return '0 ♂/♀ actif';
+      return isEn ? '0 ♂/♀ active' : '0 ♂/♀ actif';
     }
 
     // 2) Severe active sex imbalance (oppActive - active >= 3)
@@ -194,7 +214,7 @@ export function buildCloningPlan(
       if (left.sex === right.sex) return getSideBalanceHint(left.sex);
       if (leftM.urgency > rightM.urgency) return getSideBalanceHint(left.sex);
       if (rightM.urgency > leftM.urgency) return getSideBalanceHint(right.sex);
-      return 'Équilibre ♂/♀';
+      return isEn ? 'Balance ♂/♀' : 'Équilibre ♂/♀';
     }
 
     return undefined;
@@ -221,9 +241,14 @@ export function buildCloningPlan(
 
     if (children.length === 0) return undefined;
     const first = children[0];
+    const firstLabel = isEn ? first.nameEn : first.name;
     return children.length > 1
-      ? `Pour G${first.generation} ${first.name} +${children.length - 1}`
-      : `Pour G${first.generation} ${first.name}`;
+      ? isEn
+        ? `For G${first.generation} ${firstLabel} +${children.length - 1}`
+        : `Pour G${first.generation} ${firstLabel} +${children.length - 1}`
+      : isEn
+      ? `For G${first.generation} ${firstLabel}`
+      : `Pour G${first.generation} ${firstLabel}`;
   };
 
   const maxTargetGen = settings.targetNodeId
@@ -236,19 +261,26 @@ export function buildCloningPlan(
     const parts: string[] = [];
     if (m.deficit > 0) {
       parts.push(
-        `Manque ${m.deficit} ${sexIcon} [${m.active}/${m.ideal} non stérile${m.ideal > 1 ? 's' : ''}]`
+        isEn
+          ? `Missing ${m.deficit} ${sexIcon} [${m.active}/${m.ideal} non-sterile]`
+          : `Manque ${m.deficit} ${sexIcon} [${m.active}/${m.ideal} non stérile${m.ideal > 1 ? 's' : ''}]`
       );
     }
     if (m.unlockedTargets.length > 0) {
       parts.push(
-        `Débloque ${m.unlockedTargets.length} succès jusqu'en G${maxTargetGen}`
+        isEn
+          ? `Unlocks ${m.unlockedTargets.length} achievement${m.unlockedTargets.length > 1 ? 's' : ''} up to G${maxTargetGen}`
+          : `Débloque ${m.unlockedTargets.length} succès jusqu'en G${maxTargetGen}`
       );
     } else if (demand.byNode[side.nodeId]?.hasActiveChildInAnyRecipe) {
       const altChildren = getDirectDependentChildren(species, side.nodeId, demand);
       if (altChildren.length > 0) {
         const first = altChildren[0];
+        const firstLabel = isEn ? first.nameEn : first.name;
         parts.push(
-          `Parent alternatif pour G${first.generation} ${first.name}`
+          isEn
+            ? `Alternate parent for G${first.generation} ${firstLabel}`
+            : `Parent alternatif pour G${first.generation} ${firstLabel}`
         );
       }
     }
@@ -310,7 +342,11 @@ export function buildCloningPlan(
         const fertileReason: ExtractionReason = gen === 10 ? 'g10_terminal' : 'branch_completed';
         const fertileLabel =
           gen === 10
-            ? 'G10 max : inutile en enclos, à vendre ou extraire directement.'
+            ? isEn
+              ? 'G10 max: not needed in paddock, sell or extract directly.'
+              : 'G10 max : inutile en enclos, à vendre ou extraire directement.'
+            : isEn
+            ? 'Branch complete: not needed in paddock, all downstream achievements are done.'
             : 'Branche terminée : inutile en enclos, tous les succès aval sont validés.';
         pushExtractionBySex(
           fertileExtractions,
@@ -335,7 +371,11 @@ export function buildCloningPlan(
         const reason: ExtractionReason = gen === 10 ? 'g10_terminal' : 'branch_completed';
         const reasonLabel =
           gen === 10
-            ? 'G10 max : dernière génération, à extraire ou vendre avant clonage.'
+            ? isEn
+              ? 'G10 max: final generation, extract or sell before cloning.'
+              : 'G10 max : dernière génération, à extraire ou vendre avant clonage.'
+            : isEn
+            ? 'Branch complete: all achievements linked to this color are done.'
             : 'Branche terminée : tous les succès liés à cette couleur sont validés.';
 
         pushExtractionBySex(
@@ -353,7 +393,9 @@ export function buildCloningPlan(
 
       // Case A1: Out of current focus (targetGeneration / targetNodeId) but still useful for the species -> protect in reserve!
       if (!isUsefulDownstream) {
-        const outOfFocusReason = 'Hors objectif courant · conservée pour les générations suivantes';
+        const outOfFocusReason = isEn
+          ? 'Out of current focus · kept for later generations'
+          : 'Hors objectif courant · conservée pour les générations suivantes';
         if (stM > 0) {
           reserveHeld.push({
             nodeId: node.id,
@@ -433,17 +475,25 @@ export function buildCloningPlan(
       ): string => {
         const sexIcon = sex === 'M' ? '♂' : '♀';
         if (ideal === 0) {
-          return 'Sexe non requis pour les prochains croisements.';
+          return isEn
+            ? 'Sex not needed for upcoming crosses.'
+            : 'Sexe non requis pour les prochains croisements.';
         }
         if (active >= ideal) {
-          return `Quota couvert : ${active} ${sexIcon} ${nonSterileWord(active)} déjà ${savedWord(sex, active)} (${ideal} requis).`;
+          return isEn
+            ? `Quota covered: ${active} ${sexIcon} non-sterile already kept (${ideal} required).`
+            : `Quota couvert : ${active} ${sexIcon} ${nonSterileWord(active)} déjà ${savedWord(sex, active)} (${ideal} requis).`;
         }
-        return `Surplus stérile : ${maxUsefulForTree} stérile${maxUsefulForTree > 1 ? 's' : ''} conservée${maxUsefulForTree > 1 ? 's' : ''} pour combler ${treeDeficit} ${sexIcon} ${missingWord(sex, treeDeficit)}.`;
+        return isEn
+          ? `Sterile surplus: ${maxUsefulForTree} sterile kept to cover ${treeDeficit} missing ${sexIcon}.`
+          : `Surplus stérile : ${maxUsefulForTree} stérile${maxUsefulForTree > 1 ? 's' : ''} conservée${maxUsefulForTree > 1 ? 's' : ''} pour combler ${treeDeficit} ${sexIcon} ${missingWord(sex, treeDeficit)}.`;
       };
 
       const buildReserveReason = (sex: Sex, active: number): string => {
         const sexIcon = sex === 'M' ? '♂' : '♀';
-        return `${active} ${sexIcon} ${nonSterileWord(active)}, sans partenaire`;
+        return isEn
+          ? `${active} ${sexIcon} non-sterile, awaiting partner`
+          : `${active} ${sexIcon} ${nonSterileWord(active)}, sans partenaire`;
       };
 
       if (trashM > 0) {
@@ -517,7 +567,9 @@ export function buildCloningPlan(
           left: side,
           right: side,
           repeatCount: mPairs,
-          explanation: `100% garanti : 2 ${meta.byId[nodeId].name} ♂ stériles donnent toujours 1 monture ${meta.byId[nodeId].name} ♂ non féconde.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+          explanation: isEn
+            ? `100% guaranteed: 2 sterile ${nodeName(nodeId)} ♂ always yield 1 fertile ${nodeName(nodeId)} ♂.${tooltipDetail ? ` (${tooltipDetail})` : ''}`
+            : `100% garanti : 2 ${meta.byId[nodeId].name} ♂ stériles donnent toujours 1 monture ${meta.byId[nodeId].name} ♂ non féconde.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
           priorityScore: getSideMetrics(side).urgency + 45,
           priorityHint,
           decisionHint: getPairDecisionHint(gen, 'identical', side, side, priorityHint),
@@ -536,7 +588,9 @@ export function buildCloningPlan(
           left: side,
           right: side,
           repeatCount: fPairs,
-          explanation: `100% garanti : 2 ${meta.byId[nodeId].name} ♀ stériles donnent toujours 1 monture ${meta.byId[nodeId].name} ♀ non féconde.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+          explanation: isEn
+            ? `100% guaranteed: 2 sterile ${nodeName(nodeId)} ♀ always yield 1 fertile ${nodeName(nodeId)} ♀.${tooltipDetail ? ` (${tooltipDetail})` : ''}`
+            : `100% garanti : 2 ${meta.byId[nodeId].name} ♀ stériles donnent toujours 1 monture ${meta.byId[nodeId].name} ♀ non féconde.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
           priorityScore: getSideMetrics(side).urgency + 45,
           priorityHint,
           decisionHint: getPairDecisionHint(gen, 'identical', side, side, priorityHint),
@@ -568,7 +622,9 @@ export function buildCloningPlan(
           left,
           right,
           repeatCount: 1,
-          explanation: `Couleur ${meta.byId[nodeId].name} 100% garantie (50% ♂ / 50% ♀). Clique sur le sexe obtenu.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+          explanation: isEn
+            ? `Color ${nodeName(nodeId)} 100% guaranteed (50% ♂ / 50% ♀). Click the obtained sex.${tooltipDetail ? ` (${tooltipDetail})` : ''}`
+            : `Couleur ${meta.byId[nodeId].name} 100% garantie (50% ♂ / 50% ♀). Clique sur le sexe obtenu.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
           priorityScore: (getSideMetrics(left).urgency + getSideMetrics(right).urgency) / 2 + 20,
           priorityHint,
           decisionHint: getPairDecisionHint(gen, 'same_color', left, right, priorityHint),
@@ -604,7 +660,9 @@ export function buildCloningPlan(
         left,
         right,
         repeatCount: 1,
-        explanation: `Les deux montures sont utiles en G${gen} (tirage 50/50). Clique sur celle obtenue.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
+        explanation: isEn
+          ? `Both mounts are useful in G${gen} (50/50 roll). Click the one obtained.${tooltipDetail ? ` (${tooltipDetail})` : ''}`
+          : `Les deux montures sont utiles en G${gen} (tirage 50/50). Clique sur celle obtenue.${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
         priorityScore: (getSideMetrics(left).urgency + getSideMetrics(right).urgency) / 2,
         priorityHint,
         decisionHint: getPairDecisionHint(gen, 'mixed_useful', left, right, priorityHint),
@@ -670,7 +728,11 @@ export function buildCloningPlan(
           repeatCount: 1,
           explanation: `${
             isSameColorDonor
-              ? `Sauvetage 50/50 (même couleur) : couleur ${meta.byId[lone.nodeId].name} 100% garantie avec le surplus ${donorSexIcon} (50% ${loneSexIcon} utile / 50% ${donorSexIcon}).`
+              ? isEn
+                ? `50/50 salvage (same color): ${nodeName(lone.nodeId)} color 100% guaranteed with surplus ${donorSexIcon} (50% useful ${loneSexIcon} / 50% ${donorSexIcon}).`
+                : `Sauvetage 50/50 (même couleur) : couleur ${meta.byId[lone.nodeId].name} 100% garantie avec le surplus ${donorSexIcon} (50% ${loneSexIcon} utile / 50% ${donorSexIcon}).`
+              : isEn
+              ? `50/50 salvage: tries to save ${nodeName(lone.nodeId)} (${loneSexIcon}) using a sterile marked for extraction.`
               : `Sauvetage 50/50 : tente de sauver ${meta.byId[lone.nodeId].name} (${loneSexIcon}) avec une stérile à extraire.`
           }${tooltipDetail ? ` (${tooltipDetail})` : ''}`,
           priorityScore: getSideMetrics(left).urgency * 0.5 - 20,

@@ -1,4 +1,5 @@
 import { SPECIES_REGISTRY } from '../data';
+import type { Locale } from '../i18n/types';
 import {
   CaptureSuggestion,
   CaptureUrgency,
@@ -24,6 +25,7 @@ import {
 export interface MatingPlanResult {
   demand: DemandAnalysis;
   lines: MatingLine[];
+  g10BonusLines: MatingLine[];
   restingMounts: RestingMountInfo[];
   captureSuggestions: CaptureSuggestion[];
 }
@@ -38,6 +40,7 @@ export interface MatingReoptDiffSummary {
 export interface ReoptimizeRemainingOptions {
   actedLineId?: string;
   wasMissingAchievement?: boolean;
+  locale?: Locale;
 }
 
 export interface ReoptimizeRemainingResult {
@@ -50,6 +53,7 @@ interface InternalBuildPlanOptions {
   skipAllocationKeys?: Set<string>;
   alreadyPlannedAttemptsByTarget?: Record<string, number>;
   demandOverride?: DemandAnalysis;
+  locale?: Locale;
 }
 
 function pickPrimaryTargetId(
@@ -124,6 +128,7 @@ export function buildMatingPlan(
   internalOptions?: InternalBuildPlanOptions
 ): MatingPlanResult {
   const meta = SPECIES_REGISTRY[species];
+  const locale: Locale = internalOptions?.locale ?? 'fr';
   const demand =
     internalOptions?.demandOverride ??
     analyzeSpeciesDemand(species, stock, achievements, settings, policy);
@@ -278,15 +283,18 @@ export function buildMatingPlan(
         demand
       );
 
-      const makina = evaluateMakinaRecommendation({
-        targetGen: targetNode.generation,
-        isOddMonocolorJump: targetNode.generation % 2 === 1 && targetNode.generation >= 3,
-        isMissingAchievement: dInfo?.isGoalBirth ?? false,
-        plannedAttemptsForTarget: attemptsByTarget[alloc.targetId] ?? alloc.count,
-        parentLevel: settings.parentLevel,
-        policy,
-        criticalMissingSexOnTarget: criticalSex,
-      });
+      const makina = evaluateMakinaRecommendation(
+        {
+          targetGen: targetNode.generation,
+          isOddMonocolorJump: targetNode.generation % 2 === 1 && targetNode.generation >= 3,
+          isMissingAchievement: dInfo?.isGoalBirth ?? false,
+          plannedAttemptsForTarget: attemptsByTarget[alloc.targetId] ?? alloc.count,
+          parentLevel: settings.parentLevel,
+          policy,
+          criticalMissingSexOnTarget: criticalSex,
+        },
+        locale
+      );
 
       return {
         id: `${alloc.maleId}__M__${alloc.femaleId}__F__${alloc.targetId}`,
@@ -319,6 +327,9 @@ export function buildMatingPlan(
       return b.plannedCount - a.plannedCount;
     });
 
+  // Pair remaining fecond G10 mounts for the final extraction bonus (never touches progression lines)
+  const g10BonusLines = consumeG10BonusLines(species, achievements, remM, remF, locale);
+
   const captureSuggestions = buildCaptureSuggestions({
     species,
     stock,
@@ -326,6 +337,7 @@ export function buildMatingPlan(
     settings,
     policy,
     approxRate,
+    locale,
   });
 
   // Compute Resting Mounts (leftover fecond mounts that did not mate this wave)
@@ -334,15 +346,137 @@ export function buildMatingPlan(
     stock,
     demand,
     lines,
+    g10BonusLines,
     captureSuggestions,
+    locale,
   });
 
   return {
     demand,
     lines,
+    g10BonusLines,
     restingMounts,
     captureSuggestions,
   };
+}
+
+function createG10BonusLine(
+  maleId: string,
+  femaleId: string,
+  count: number,
+  achievements: SpeciesAchievements,
+  locale: Locale = 'fr'
+): MatingLine {
+  const isCrossColor = maleId !== femaleId;
+  return {
+    id: `g10bonus__${maleId}__M__${femaleId}__F__${maleId}`,
+    maleId,
+    femaleId,
+    targetId: maleId,
+    ...(isCrossColor ? { fallbackTargetId: femaleId } : {}),
+    targetGeneration: 10,
+    plannedCount: count,
+    completedCount: 0,
+    targetSuccessesM: 0,
+    targetSuccessesF: 0,
+    failuresCount: 0,
+    isMissingAchievement: isCrossColor
+      ? !achievements.births[maleId] || !achievements.births[femaleId]
+      : !achievements.births[maleId],
+    unlockedTargets: [],
+    makina: {
+      type: 'none',
+      minMakinaGen: 0,
+      effectiveRate: 100,
+      baseRate: 100,
+      reason:
+        locale === 'en'
+          ? 'Bonus G10 mating (100% G10 baby)'
+          : 'Accouplement bonus G10 (100 % bébé G10)',
+      optimalLevelFor100: 1,
+    },
+    expectedGenetonsPerSuccess: 0,
+  };
+}
+
+function consumeG10BonusLines(
+  species: SpeciesId,
+  achievements: SpeciesAchievements,
+  remM: Record<string, number>,
+  remF: Record<string, number>,
+  locale: Locale = 'fr'
+): MatingLine[] {
+  const meta = SPECIES_REGISTRY[species];
+  const g10Nodes = meta.nodes.filter((n) => n.generation === 10);
+  const bonusLines: MatingLine[] = [];
+
+  // Pass 1: same color (G10 A M x G10 A F)
+  for (const node of g10Nodes) {
+    const count = Math.min(remM[node.id] ?? 0, remF[node.id] ?? 0);
+    if (count > 0) {
+      remM[node.id] -= count;
+      remF[node.id] -= count;
+      bonusLines.push(createG10BonusLine(node.id, node.id, count, achievements, locale));
+    }
+  }
+
+  // Pass 2: cross color (remaining G10 A M x remaining G10 B F)
+  const remainingMales = g10Nodes.filter((n) => (remM[n.id] ?? 0) > 0);
+  const remainingFemales = g10Nodes.filter((n) => (remF[n.id] ?? 0) > 0);
+  let mi = 0;
+  let fi = 0;
+  while (mi < remainingMales.length && fi < remainingFemales.length) {
+    const mNode = remainingMales[mi];
+    const fNode = remainingFemales[fi];
+    const count = Math.min(remM[mNode.id] ?? 0, remF[fNode.id] ?? 0);
+    if (count > 0) {
+      remM[mNode.id] -= count;
+      remF[fNode.id] -= count;
+      bonusLines.push(createG10BonusLine(mNode.id, fNode.id, count, achievements, locale));
+    }
+    if ((remM[mNode.id] ?? 0) === 0) mi++;
+    if ((remF[fNode.id] ?? 0) === 0) fi++;
+  }
+
+  return bonusLines;
+}
+
+/**
+ * Computes G10 extraction bonus lines from remaining `fecond` mounts not consumed
+ * by the active/incomplete progression mating lines (keeps frozen `sessionLines` consistent).
+ */
+export function computeG10BonusLinesForLines(params: {
+  species: SpeciesId;
+  stock: SpeciesStock;
+  achievements: SpeciesAchievements;
+  lines: MatingLine[];
+  locale?: Locale;
+}): MatingLine[] {
+  const { species, stock, achievements, lines, locale = 'fr' } = params;
+  const meta = SPECIES_REGISTRY[species];
+  const remM: Record<string, number> = {};
+  const remF: Record<string, number> = {};
+  for (const node of meta.nodes) {
+    const sc = getStockForNode(stock, node.id);
+    remM[node.id] = sc.fecond.M;
+    remF[node.id] = sc.fecond.F;
+  }
+
+  for (const line of lines) {
+    const wanted = Math.max(0, line.plannedCount - line.completedCount);
+    if (wanted <= 0) continue;
+    const usable = Math.min(
+      wanted,
+      remM[line.maleId] ?? 0,
+      remF[line.femaleId] ?? 0
+    );
+    if (usable > 0) {
+      remM[line.maleId] -= usable;
+      remF[line.femaleId] -= usable;
+    }
+  }
+
+  return consumeG10BonusLines(species, achievements, remM, remF, locale);
 }
 
 /**
@@ -354,9 +488,11 @@ export function computeRestingMountsForLines(params: {
   stock: SpeciesStock;
   demand: DemandAnalysis;
   lines: MatingLine[];
+  g10BonusLines?: MatingLine[];
   captureSuggestions: CaptureSuggestion[];
+  locale?: Locale;
 }): RestingMountInfo[] {
-  const { species, stock, demand, lines, captureSuggestions } = params;
+  const { species, stock, demand, lines, g10BonusLines, captureSuggestions, locale = 'fr' } = params;
   const meta = SPECIES_REGISTRY[species];
   const remM: Record<string, number> = {};
   const remF: Record<string, number> = {};
@@ -367,6 +503,20 @@ export function computeRestingMountsForLines(params: {
   }
 
   for (const line of lines) {
+    const wanted = Math.max(0, line.plannedCount - line.completedCount);
+    if (wanted <= 0) continue;
+    const usable = Math.min(
+      wanted,
+      remM[line.maleId] ?? 0,
+      remF[line.femaleId] ?? 0
+    );
+    if (usable > 0) {
+      remM[line.maleId] -= usable;
+      remF[line.femaleId] -= usable;
+    }
+  }
+
+  for (const line of g10BonusLines ?? []) {
     const wanted = Math.max(0, line.plannedCount - line.completedCount);
     if (wanted <= 0) continue;
     const usable = Math.min(
@@ -397,6 +547,7 @@ export function computeRestingMountsForLines(params: {
           remM,
           remF,
           captureSuggestions,
+          locale,
         })
       );
     }
@@ -412,6 +563,7 @@ export function computeRestingMountsForLines(params: {
           remM,
           remF,
           captureSuggestions,
+          locale,
         })
       );
     }
@@ -572,18 +724,21 @@ export function computeReoptimizedRemainingLines(
       stock,
       demand
     );
-    const freshMakina = evaluateMakinaRecommendation({
-      targetGen: targetNode.generation,
-      isOddMonocolorJump:
-        targetNode.generation % 2 === 1 && targetNode.generation >= 3,
-      isMissingAchievement: dInfo?.isGoalBirth ?? false,
-      plannedAttemptsForTarget:
-        totalRemainingByTarget[line.targetId] ??
-        Math.max(1, line.plannedCount - line.completedCount),
-      parentLevel: settings.parentLevel,
-      policy,
-      criticalMissingSexOnTarget: criticalSex,
-    });
+    const freshMakina = evaluateMakinaRecommendation(
+      {
+        targetGen: targetNode.generation,
+        isOddMonocolorJump:
+          targetNode.generation % 2 === 1 && targetNode.generation >= 3,
+        isMissingAchievement: dInfo?.isGoalBirth ?? false,
+        plannedAttemptsForTarget:
+          totalRemainingByTarget[line.targetId] ??
+          Math.max(1, line.plannedCount - line.completedCount),
+        parentLevel: settings.parentLevel,
+        policy,
+        criticalMissingSexOnTarget: criticalSex,
+      },
+      options?.locale ?? 'fr'
+    );
     keptLines[i] = { ...line, makina: freshMakina };
   }
 
@@ -651,6 +806,7 @@ interface CapturePlanInput {
   settings: SpeciesSettings;
   policy: MakinaPolicy;
   approxRate: number;
+  locale?: Locale;
 }
 
 interface WaitingSource {
@@ -768,6 +924,7 @@ function buildRestingMountInfo(params: {
   remM: Record<string, number>;
   remF: Record<string, number>;
   captureSuggestions: CaptureSuggestion[];
+  locale?: Locale;
 }): RestingMountInfo {
   const {
     species,
@@ -779,7 +936,10 @@ function buildRestingMountInfo(params: {
     remM,
     remF,
     captureSuggestions,
+    locale = 'fr',
   } = params;
+  const isEn = locale === 'en';
+  const nameOf = (n: MountNode) => (isEn ? n.nameEn : n.name);
   const meta = SPECIES_REGISTRY[species];
   const dInfo = demand.byNode[node.id];
 
@@ -787,12 +947,24 @@ function buildRestingMountInfo(params: {
     dInfo?.isUsefulDownstream ?? (dInfo?.downstreamGrossNeed ?? 0) > 0;
   const isUsefulForAnyMissingAchievement =
     dInfo?.isUsefulForAnyMissingAchievement ?? isUsefulDownstream;
-  if (node.generation === 10 || !isUsefulForAnyMissingAchievement) {
+  if (node.generation === 10) {
     return {
       nodeId: node.id,
       sex,
       count,
-      reason: 'Branche terminée (aucun croisement supérieur restant à débloquer).',
+      reason: isEn
+        ? 'G10 without opposite-sex partner · awaiting a final G10 mating or direct extraction'
+        : "G10 sans partenaire du sexe opposé · en attente d'un dernier accouplement G10 ou extraction directe",
+    };
+  }
+  if (!isUsefulForAnyMissingAchievement) {
+    return {
+      nodeId: node.id,
+      sex,
+      count,
+      reason: isEn
+        ? 'Branch complete (no higher crosses left to unlock).'
+        : 'Branche terminée (aucun croisement supérieur restant à débloquer).',
     };
   }
   if (!isUsefulDownstream) {
@@ -800,7 +972,9 @@ function buildRestingMountInfo(params: {
       nodeId: node.id,
       sex,
       count,
-      reason: 'Hors objectif courant (conservée pour les générations suivantes).',
+      reason: isEn
+        ? 'Out of current focus (kept for later generations).'
+        : 'Hors objectif courant (conservée pour les générations suivantes).',
     };
   }
 
@@ -867,10 +1041,13 @@ function buildRestingMountInfo(params: {
       nodeId: node.id,
       sex,
       count,
-      reason:
-        sex === 'M'
-          ? 'Aucune femelle féconde compatible disponible ce tour.'
-          : 'Aucun mâle fécond compatible disponible ce tour.',
+      reason: isEn
+        ? sex === 'M'
+          ? 'No compatible breedable female available this cycle.'
+          : 'No compatible breedable male available this cycle.'
+        : sex === 'M'
+        ? 'Aucune femelle féconde compatible disponible ce tour.'
+        : 'Aucun mâle fécond compatible disponible ce tour.',
     };
   }
 
@@ -880,8 +1057,9 @@ function buildRestingMountInfo(params: {
       nodeId: node.id,
       sex,
       count,
-      reason:
-        'Quota d’essais déjà atteint ce tour pour ses croisements prioritaires.',
+      reason: isEn
+        ? 'Attempt quota already reached this cycle for its priority crosses.'
+        : 'Quota d’essais déjà atteint ce tour pour ses croisements prioritaires.',
     };
   }
 
@@ -923,7 +1101,7 @@ function buildRestingMountInfo(params: {
     captureSuggestions
   );
 
-  const partnerTitle = `G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(neededSex)}`;
+  const partnerTitle = `G${top.partnerNode.generation} ${nameOf(top.partnerNode)} ${sexSymbol(neededSex)}`;
   let reason: string;
   if (
     top.partnerNode.generation === 1 &&
@@ -932,7 +1110,9 @@ function buildRestingMountInfo(params: {
     top.fertileCount === 0 &&
     top.sterileCount === 0
   ) {
-    reason = `Attend ${partnerTitle} → à capturer`;
+    reason = isEn
+      ? `Waiting for ${partnerTitle} → capture`
+      : `Attend ${partnerTitle} → à capturer`;
   } else if (
     top.partnerNode.generation === 1 &&
     top.freeFecond === 0 &&
@@ -941,11 +1121,17 @@ function buildRestingMountInfo(params: {
     top.sterileCount === 1 &&
     top.oppSterileCount === 0
   ) {
-    reason = `Attend ${partnerTitle} — 0 fécond · 0 en enclos · 1 stérile → à capturer`;
+    reason = isEn
+      ? `Waiting for ${partnerTitle} — 0 fertile · 0 in paddock · 1 sterile → capture`
+      : `Attend ${partnerTitle} — 0 fécond · 0 en enclos · 1 stérile → à capturer`;
   } else if (top.engagedFecond > 0 && top.freeFecond === 0) {
-    reason = `Attend ${partnerTitle} — 0 fécond libre (${top.engagedFecond} engagé${top.engagedFecond > 1 ? 's' : ''}) · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
+    reason = isEn
+      ? `Waiting for ${partnerTitle} — 0 free fertile (${top.engagedFecond} engaged) · ${top.fertileCount} in paddock · ${top.sterileCount} sterile`
+      : `Attend ${partnerTitle} — 0 fécond libre (${top.engagedFecond} engagé${top.engagedFecond > 1 ? 's' : ''}) · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
   } else {
-    reason = `Attend ${partnerTitle} — ${formatFecondCount(top.freeFecond)} · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
+    reason = isEn
+      ? `Waiting for ${partnerTitle} — ${top.freeFecond} fertile · ${top.fertileCount} in paddock · ${top.sterileCount} sterile`
+      : `Attend ${partnerTitle} — ${formatFecondCount(top.freeFecond)} · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
   }
 
   const diagnostic: RestingPartnerDiagnostic = {
@@ -988,7 +1174,10 @@ function buildCaptureSuggestions({
   settings,
   policy,
   approxRate,
+  locale = 'fr',
 }: CapturePlanInput): CaptureSuggestion[] {
+  const isEn = locale === 'en';
+  const nameOf = (n: MountNode) => (isEn ? n.nameEn : n.name);
   const meta = SPECIES_REGISTRY[species];
   const g1Nodes = meta.nodes.filter((n) => n.generation === 1);
 
@@ -2119,8 +2308,10 @@ function buildCaptureSuggestions({
       const recommendedCount = Math.max(longterm, immediateCount);
 
       let priorityScore = 0;
-      let impactLabel = 'Branches G2+ à terme';
-      let reason = 'Alimente les branches G2+ à terme';
+      let impactLabel = isEn ? 'Long-term G2+ branches' : 'Branches G2+ à terme';
+      let reason = isEn
+        ? 'Feeds long-term G2+ branches'
+        : 'Alimente les branches G2+ à terme';
 
       if (urgency === 'immediate') {
         const sources = waitingSources[g1.id][sex];
@@ -2134,17 +2325,26 @@ function buildCaptureSuggestions({
 
         priorityScore = (top?.weight ?? 500) + immediateCount * 25 + pipe * 10;
         if (top?.targetNode) {
-          impactLabel = `Débloque G${top.targetNode.generation} ${top.targetNode.name}`;
+          impactLabel = isEn
+            ? `Unlocks G${top.targetNode.generation} ${nameOf(top.targetNode)}`
+            : `Débloque G${top.targetNode.generation} ${top.targetNode.name}`;
         } else if (top) {
-          impactLabel = `Débloque G${top.partnerNode.generation} ${top.partnerNode.name}`;
+          impactLabel = isEn
+            ? `Unlocks G${top.partnerNode.generation} ${nameOf(top.partnerNode)}`
+            : `Débloque G${top.partnerNode.generation} ${top.partnerNode.name}`;
         }
 
-        const immBase =
-          top && activeSources.length === 1
-            ? `Débloque ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)}`
+        const immBase = isEn
+          ? top && activeSources.length === 1
+            ? `Unlocks ${top.uncoveredCount} G${top.partnerNode.generation} ${nameOf(top.partnerNode)} ${sexSymbol(top.partnerSex)}`
             : top
-            ? `Débloque ${totalWaiting} montures (dont ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)})`
-            : `Débloque ${imm} monture${imm > 1 ? 's' : ''}`;
+            ? `Unlocks ${totalWaiting} mounts (incl. ${top.uncoveredCount} G${top.partnerNode.generation} ${nameOf(top.partnerNode)} ${sexSymbol(top.partnerSex)})`
+            : `Unlocks ${imm} mount${imm > 1 ? 's' : ''}`
+          : top && activeSources.length === 1
+          ? `Débloque ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)}`
+          : top
+          ? `Débloque ${totalWaiting} montures (dont ${top.uncoveredCount} G${top.partnerNode.generation} ${top.partnerNode.name} ${sexSymbol(top.partnerSex)})`
+          : `Débloque ${imm} monture${imm > 1 ? 's' : ''}`;
 
         if (pipe > 0) {
           const s2a = [...pipeline2aSources[g1.id][sex]].sort(
@@ -2155,22 +2355,32 @@ function buildCaptureSuggestions({
           );
           let pipeLabel: string;
           if (p2a > 0 && s2a.length > 0) {
-            const uniqueG2Names = Array.from(new Set(s2a.map((s) => s.g2Node.name)));
+            const uniqueG2Names = Array.from(
+              new Set(s2a.map((s) => nameOf(s.g2Node)))
+            );
             if (uniqueG2Names.length === 1 && p2b === 0) {
-              pipeLabel = `${pipe} relais G2 ${uniqueG2Names[0]}`;
+              pipeLabel = isEn
+                ? `${pipe} G2 ${uniqueG2Names[0]} relay`
+                : `${pipe} relais G2 ${uniqueG2Names[0]}`;
             } else {
-              pipeLabel = `${pipe} relais G2 (dont ${s2a[0].g2Node.name})`;
+              pipeLabel = isEn
+                ? `${pipe} G2 relay (incl. ${nameOf(s2a[0].g2Node)})`
+                : `${pipe} relais G2 (dont ${s2a[0].g2Node.name})`;
             }
           } else if (p2b > 0 && s2b.length > 0) {
             pipeLabel = s2b[0].targetNode
-              ? `${pipe} relais G${s2b[0].targetNode.generation} ${s2b[0].targetNode.name}`
+              ? isEn
+                ? `${pipe} G${s2b[0].targetNode.generation} ${nameOf(s2b[0].targetNode)} relay`
+                : `${pipe} relais G${s2b[0].targetNode.generation} ${s2b[0].targetNode.name}`
+              : isEn
+              ? `${pipe} post-cloning relay`
               : `${pipe} relais post-clonage`;
           } else {
-            pipeLabel = `${pipe} relais G2+`;
+            pipeLabel = isEn ? `${pipe} G2+ relay` : `${pipe} relais G2+`;
           }
           reason = `${immBase} + ${pipeLabel}`;
         } else {
-          reason = `${immBase} en attente`;
+          reason = isEn ? `${immBase} waiting` : `${immBase} en attente`;
         }
       } else if (urgency === 'pipeline') {
         const s2a = [...pipeline2aSources[g1.id][sex]].sort(
@@ -2186,15 +2396,25 @@ function buildCaptureSuggestions({
           if (top2a.waitingBlock) {
             const wb = top2a.waitingBlock;
             impactLabel = top2a.g3ChildNode
-              ? `Relais G2 ${top2a.g2Node.name} → G3`
+              ? isEn
+                ? `G2 ${nameOf(top2a.g2Node)} → G3 relay`
+                : `Relais G2 ${top2a.g2Node.name} → G3`
+              : isEn
+              ? `G2 ${nameOf(top2a.g2Node)} relay`
               : `Relais G2 ${top2a.g2Node.name}`;
-            reason = `Débloque ${wb.waitingCount} G${wb.partnerNode.generation} ${wb.partnerNode.name} ${sexSymbol(wb.partnerSex)} — manque G2 ${top2a.g2Node.name} ${sexSymbol(wb.missingG2Sex)}`;
+            reason = isEn
+              ? `Unlocks ${wb.waitingCount} G${wb.partnerNode.generation} ${nameOf(wb.partnerNode)} ${sexSymbol(wb.partnerSex)} — missing G2 ${nameOf(top2a.g2Node)} ${sexSymbol(wb.missingG2Sex)}`
+              : `Débloque ${wb.waitingCount} G${wb.partnerNode.generation} ${wb.partnerNode.name} ${sexSymbol(wb.partnerSex)} — manque G2 ${top2a.g2Node.name} ${sexSymbol(wb.missingG2Sex)}`;
           } else if (top2a.g3ChildNode) {
             const g3Node = top2a.g3ChildNode;
             const isG3Goal = demand.byNode[g3Node.id]?.isGoalBirth ?? false;
-            impactLabel = `Relais G2 ${top2a.g2Node.name} → G3`;
+            impactLabel = isEn
+              ? `G2 ${nameOf(top2a.g2Node)} → G3 relay`
+              : `Relais G2 ${top2a.g2Node.name} → G3`;
             if (isG3Goal) {
-              reason = `Évite une pénurie de G2 ${top2a.g2Node.name} (succès G3)`;
+              reason = isEn
+                ? `Prevents G2 ${nameOf(top2a.g2Node)} shortage (G3 achievement)`
+                : `Évite une pénurie de G2 ${top2a.g2Node.name} (succès G3)`;
             } else {
               const downstreamGens = [
                 ...(demand.byNode[g3Node.id]?.unlockedTargets ?? []),
@@ -2204,19 +2424,31 @@ function buildCaptureSuggestions({
                 .filter((g) => g >= 4);
               const minGen =
                 downstreamGens.length > 0 ? Math.min(...downstreamGens) : 4;
-              reason = `Évite une pénurie de G2 ${top2a.g2Node.name} (pivot G3 → G${minGen}+)`;
+              reason = isEn
+                ? `Prevents G2 ${nameOf(top2a.g2Node)} shortage (G3 → G${minGen}+ pivot)`
+                : `Évite une pénurie de G2 ${top2a.g2Node.name} (pivot G3 → G${minGen}+)`;
             }
           } else {
-            impactLabel = `Relais G2 ${top2a.g2Node.name}`;
-            reason = `Évite une pénurie de G2 ${top2a.g2Node.name}`;
+            impactLabel = isEn
+              ? `G2 ${nameOf(top2a.g2Node)} relay`
+              : `Relais G2 ${top2a.g2Node.name}`;
+            reason = isEn
+              ? `Prevents G2 ${nameOf(top2a.g2Node)} shortage`
+              : `Évite une pénurie de G2 ${top2a.g2Node.name}`;
           }
         } else if (s2b.length > 0) {
           const top2b = s2b[0];
           priorityScore = top2b.score + immediateCount * 25;
           impactLabel = top2b.targetNode
-            ? `Relais G${top2b.targetNode.generation} ${top2b.targetNode.name}`
+            ? isEn
+              ? `G${top2b.targetNode.generation} ${nameOf(top2b.targetNode)} relay`
+              : `Relais G${top2b.targetNode.generation} ${top2b.targetNode.name}`
+            : isEn
+            ? `Relay with G${top2b.partnerNode.generation} ${nameOf(top2b.partnerNode)}`
             : `Relais avec G${top2b.partnerNode.generation} ${top2b.partnerNode.name}`;
-          reason = 'Stock épuisé après clonage';
+          reason = isEn
+            ? 'Stock depleted after cloning'
+            : 'Stock épuisé après clonage';
         }
       } else {
         priorityScore =

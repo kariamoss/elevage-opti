@@ -1,4 +1,5 @@
 import { resolveMountLabel } from '../data';
+import type { Locale } from '../i18n/types';
 import {
   FertilityStatus,
   SpeciesId,
@@ -10,6 +11,8 @@ export type BatchKey =
   | 'total_male'
   | 'feconde'
   | 'feconde_male'
+  | 'breedable'
+  | 'breedable_male'
   | 'fertile'
   | 'fertile_male'
   | 'non_feconde'
@@ -52,6 +55,7 @@ export interface ParseImportOptions {
   malesOnlyPass?: boolean;
   maleFallbackMode?: MaleFallbackMode;
   existingStocks?: Record<SpeciesId, SpeciesStock>;
+  locale?: Locale;
 }
 
 const BATCH_KEYS: BatchKey[] = [
@@ -59,6 +63,8 @@ const BATCH_KEYS: BatchKey[] = [
   'total_male',
   'feconde',
   'feconde_male',
+  'breedable',
+  'breedable_male',
   'fertile',
   'fertile_male',
   'non_feconde',
@@ -66,6 +72,59 @@ const BATCH_KEYS: BatchKey[] = [
   'sterile',
   'sterile_male',
 ];
+
+const BATCH_KEY_ALIASES: Partial<Record<BatchKey, BatchKey>> = {
+  breedable: 'feconde',
+  breedable_male: 'feconde_male',
+};
+
+/**
+ * Parses a human-readable FR or EN OCR status label into internal FertilityStatus.
+ * Official Dofus 3.7+ terminology mapping:
+ * - Internal `'fecond'`  = FR "Féconde"     / EN "Breedable" (ready to mate)
+ * - Internal `'fertile'` = FR "Non féconde" / EN "Fertile"   (needs paddock)
+ * - Internal `'sterile'` = FR "Stérile"     / EN "Sterile"
+ */
+export function parseOcrStatus(
+  raw: unknown,
+  _sourceLocale?: 'fr' | 'en'
+): FertilityStatus | null {
+  if (typeof raw !== 'string') return null;
+  const norm = raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ');
+
+  if (!norm) return null;
+  if (
+    norm === 'fecond' ||
+    norm === 'feconde' ||
+    norm === 'feconds' ||
+    norm === 'fecondes' ||
+    norm === 'breedable' ||
+    norm === 'breedables'
+  ) {
+    return 'fecond';
+  }
+  if (
+    norm === 'fertile' ||
+    norm === 'fertiles' ||
+    norm === 'non fecond' ||
+    norm === 'non feconde' ||
+    norm === 'non feconds' ||
+    norm === 'non fecondes' ||
+    norm === 'not fertile'
+  ) {
+    return 'fertile';
+  }
+  if (norm === 'sterile' || norm === 'steriles') {
+    return 'sterile';
+  }
+  return null;
+}
 
 function createEmptySummary(): Record<SpeciesId, SpeciesImportSummary> {
   return {
@@ -91,7 +150,36 @@ function recordSummaryMounts(
  * Generates the single universal OCR prompt for Dofus 3.7 COULEURS panel
  * (multi-species, multi-filter batches).
  */
-export function buildUniversalOcrPrompt(): string {
+export function buildUniversalOcrPrompt(locale: Locale = 'fr'): string {
+  if (locale === 'en') {
+    return `You are an OCR assistant for the Dofus breeding interface (COLORS panel).
+I will give you one or more screenshot batches corresponding to different filters from: "total", "total_male", "breedable", "breedable_male", "feconde", "feconde_male", "fertile", "fertile_male", "non_feconde", "non_feconde_male", "sterile", "sterile_male" ("breedable"/"feconde" = Breedable / ready to mate, "fertile"/"non_feconde" = Fertile / Paddock).
+
+Strict rules:
+1. Respond ONLY with a valid JSON block, with no surrounding text.
+2. For each provided batch, extract every visible row under "COLORS" with its exact label and integer count.
+3. If a batch spans multiple overlapping screenshots (scroll), deduplicate identical rows.
+4. You may omit rows with count: 0 to keep the output compact.
+
+Expected format:
+{
+  "batches": {
+    "breedable": [
+      { "label": "Almond Dragoturkey", "count": 18 },
+      { "label": "Golden Seemyool", "count": 10 }
+    ],
+    "breedable_male": [
+      { "label": "Almond Dragoturkey", "count": 9 }
+    ],
+    "fertile": [
+      { "label": "Almond Dragoturkey", "count": 5 }
+    ],
+    "sterile": [
+      { "label": "Crimson Rhineetle", "count": 13 }
+    ]
+  }
+}`;
+  }
   return `Tu es un assistant OCR pour l'interface d'élevage Dofus (panneau COULEURS).
 Je vais te fournir un ou plusieurs lots de captures d'écran correspondant à différents filtres parmi : "total", "total_male", "feconde", "feconde_male", "fertile", "fertile_male", "non_feconde", "non_feconde_male", "sterile", "sterile_male" ("fertile" = filtre natif Fertile / Enclos).
 
@@ -233,6 +321,7 @@ function parseUnifiedBatches(
   options: ParseImportOptions
 ): UnifiedImportResult {
   const warnings: string[] = [];
+  const isEn = options.locale === 'en';
   const maleFallbackMode = options.maleFallbackMode ?? 'smart';
   const existingStocks = options.existingStocks;
 
@@ -244,9 +333,10 @@ function parseUnifiedBatches(
 
   const presentBatches = new Set<BatchKey>();
 
-  for (const key of BATCH_KEYS) {
-    const rawArr = batchesObj[key];
+  for (const rawKey of BATCH_KEYS) {
+    const rawArr = batchesObj[rawKey];
     if (!Array.isArray(rawArr)) continue;
+    const key = BATCH_KEY_ALIASES[rawKey] ?? rawKey;
     presentBatches.add(key);
 
     for (const item of rawArr) {
@@ -257,14 +347,20 @@ function parseUnifiedBatches(
 
       const resolved = resolveMountLabel(rawLabel, options.currentSpecies);
       if (!resolved) {
-        warnings.push(`[${key}] Libellé non reconnu ignoré : "${rawLabel}"`);
+        warnings.push(
+          isEn
+            ? `[${key}] Unrecognized label ignored: "${rawLabel}"`
+            : `[${key}] Libellé non reconnu ignoré : "${rawLabel}"`
+        );
         continue;
       }
 
       const count = parseStrictCount(rec.count);
       if (count === null) {
         warnings.push(
-          `[${key}] Compteur invalide ignoré pour "${rawLabel}" : "${String(rec.count)}"`
+          isEn
+            ? `[${key}] Invalid count ignored for "${rawLabel}": "${String(rec.count)}"`
+            : `[${key}] Compteur invalide ignoré pour "${rawLabel}" : "${String(rec.count)}"`
         );
         continue;
       }
@@ -301,7 +397,9 @@ function parseUnifiedBatches(
 
   if (presentBatches.has('total') && !hasAnyStatusBatch) {
     warnings.push(
-      'Le lot "total" seul ne permet pas de distinguer Fécondes, Enclos (Fertile) et Stériles : fournis au moins un filtre de statut ("feconde", "fertile", "non_feconde" ou "sterile").'
+      isEn
+        ? 'The "total" batch alone cannot distinguish Breedable, Paddock (Fertile), and Sterile: provide at least one status filter ("breedable", "feconde", "fertile", "non_feconde", or "sterile").'
+        : 'Le lot "total" seul ne permet pas de distinguer Fécondes, Enclos (Fertile) et Stériles : fournis au moins un filtre de statut ("feconde", "fertile", "non_feconde" ou "sterile").'
     );
   }
 
@@ -634,7 +732,11 @@ export function parseStableImportJson(
     return {
       mode: 'unified_batches',
       entries: [],
-      warnings: ['JSON invalide : vérifie qu’il ne manque pas une accolade ou un guillemet.'],
+      warnings: [
+        options.locale === 'en'
+          ? 'Invalid JSON: make sure there are no missing braces or quotes.'
+          : 'JSON invalide : vérifie qu’il ne manque pas une accolade ou un guillemet.',
+      ],
       touchedSpecies: [],
       touchedStatusesBySpecies: { dragodinde: [], muldo: [], volkorne: [] },
       malesOnlyDetected: false,
@@ -650,6 +752,7 @@ export function parseStableImportJson(
 
   // Legacy fallback: { species?, entries: [...] } or root array [...]
   const warnings: string[] = [];
+  const isEn = options.locale === 'en';
   const defaultSpecies: SpeciesId =
     obj.species === 'dragodinde' || obj.species === 'muldo' || obj.species === 'volkorne'
       ? obj.species
@@ -667,7 +770,11 @@ export function parseStableImportJson(
     return {
       mode: 'legacy_entries',
       entries: [],
-      warnings: ['Aucune donnée trouvée dans "batches" ou "entries".'],
+      warnings: [
+        isEn
+          ? 'No data found in "batches" or "entries".'
+          : 'Aucune donnée trouvée dans "batches" ou "entries".',
+      ],
       touchedSpecies: [],
       touchedStatusesBySpecies: { dragodinde: [], muldo: [], volkorne: [] },
       malesOnlyDetected: false,
@@ -691,7 +798,11 @@ export function parseStableImportJson(
 
     const resolved = resolveMountLabel(rawKey, defaultSpecies);
     if (!resolved) {
-      warnings.push(`Couleur non reconnue ignorée : "${rawKey}"`);
+      warnings.push(
+        isEn
+          ? `Unrecognized color ignored: "${rawKey}"`
+          : `Couleur non reconnue ignorée : "${rawKey}"`
+      );
       continue;
     }
 
@@ -700,7 +811,7 @@ export function parseStableImportJson(
     const status: FertilityStatus =
       rec.status === 'fecond' || rec.status === 'fertile' || rec.status === 'sterile'
         ? rec.status
-        : defaultStatus;
+        : parseOcrStatus(rec.status) ?? defaultStatus;
 
     if (options.malesOnlyPass && options.existingStocks) {
       const prev = options.existingStocks[sp]?.[nodeId]?.[status] ?? { M: 0, F: 0 };
@@ -708,7 +819,9 @@ export function parseStableImportJson(
       const rawMales = parseStrictCount(rec.males ?? rec.count);
       if (rawMales === null) {
         warnings.push(
-          `Compteur mâles invalide ignoré pour "${rawKey}" : "${String(rec.males ?? rec.count)}"`
+          isEn
+            ? `Invalid male count ignored for "${rawKey}": "${String(rec.males ?? rec.count)}"`
+            : `Compteur mâles invalide ignoré pour "${rawKey}" : "${String(rec.males ?? rec.count)}"`
         );
         continue;
       }
@@ -731,7 +844,11 @@ export function parseStableImportJson(
       const m = parseStrictCount(rec.males);
       const f = parseStrictCount(rec.females);
       if (m === null || f === null) {
-        warnings.push(`Compteur invalide ignoré pour "${rawKey}".`);
+        warnings.push(
+          isEn
+            ? `Invalid count ignored for "${rawKey}".`
+            : `Compteur invalide ignoré pour "${rawKey}".`
+        );
         continue;
       }
       entries.push({
@@ -749,7 +866,9 @@ export function parseStableImportJson(
       const total = parseStrictCount(rec.count);
       if (total === null) {
         warnings.push(
-          `Compteur invalide ignoré pour "${rawKey}" : "${String(rec.count)}"`
+          isEn
+            ? `Invalid count ignored for "${rawKey}": "${String(rec.count)}"`
+            : `Compteur invalide ignoré pour "${rawKey}" : "${String(rec.count)}"`
         );
         continue;
       }
@@ -759,7 +878,9 @@ export function parseStableImportJson(
         const parsedMales = parseStrictCount(rec.males);
         if (parsedMales === null) {
           warnings.push(
-            `Compteur mâles invalide ignoré pour "${rawKey}" : "${String(rec.males)}"`
+            isEn
+              ? `Invalid male count ignored for "${rawKey}": "${String(rec.males)}"`
+              : `Compteur mâles invalide ignoré pour "${rawKey}" : "${String(rec.males)}"`
           );
           continue;
         }

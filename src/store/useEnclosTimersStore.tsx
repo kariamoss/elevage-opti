@@ -30,11 +30,15 @@ import {
   createDefaultEnclosState,
   createDefaultGaugeState,
   fmtNum,
+  getGaugeLabel,
+  getGaugeShortLabel,
+  getLocalizedEnclosName,
   mergeEnclosState,
   recommendSerenityGauge,
   simulatePoints,
   sortGaugeKeys,
 } from '../engine/enclosTimers';
+import { useI18n } from '../i18n';
 
 export interface EnclosToast {
   id: number;
@@ -209,6 +213,11 @@ export const EnclosTimersProvider: React.FC<{
   isWorkspaceActive: boolean;
   children: React.ReactNode;
 }> = ({ isWorkspaceActive, children }) => {
+  const { locale } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const isEn = locale === 'en';
+
   const [state, setState] = useState<EnclosTimersState>(() => loadInitialState());
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [toast, setToast] = useState<EnclosToast | null>(null);
@@ -249,7 +258,9 @@ export const EnclosTimersProvider: React.FC<{
         if (!storageErrorShownRef.current) {
           storageErrorShownRef.current = true;
           notify(
-            'Sauvegarde locale impossible (espace plein ou navigation privée).',
+            localeRef.current === 'en'
+              ? 'Local save failed (storage full or private browsing).'
+              : 'Sauvegarde locale impossible (espace plein ou navigation privée).',
             'error',
             false
           );
@@ -384,10 +395,11 @@ export const EnclosTimersProvider: React.FC<{
       setAlarmBanner({ title, message });
 
       let flip = false;
-      document.title = `[FIN] ${title}`;
+      const doneTag = localeRef.current === 'en' ? '[DONE]' : '[FIN]';
+      document.title = `${doneTag} ${title}`;
       titleBlinkRef.current = window.setInterval(() => {
         flip = !flip;
-        document.title = flip ? `[FIN] ${title}` : baseTitleRef.current;
+        document.title = flip ? `${doneTag} ${title}` : baseTitleRef.current;
       }, 850);
 
       if (volNorm > 0) {
@@ -475,11 +487,15 @@ export const EnclosTimersProvider: React.FC<{
         if (firedTimer) {
           const ft = firedTimer as EnclosTimerItem;
           window.setTimeout(() => {
+            const loc = localeRef.current;
+            const locEncName = getLocalizedEnclosName(ft.enclosName, ft.enclosId, loc);
             triggerAlarm(
-              `${ft.enclosName} — ${ft.shortLabel}`,
+              `${locEncName} — ${ft.shortLabel}`,
               ft.actionText
-                ? `${ft.actionText} (${ft.enclosName})`
-                : `Votre objectif « ${ft.label} » sur ${ft.enclosName} est terminé.`,
+                ? `${ft.actionText} (${locEncName})`
+                : loc === 'en'
+                ? `Your target "${ft.label}" on ${locEncName} is done.`
+                : `Votre objectif « ${ft.label} » sur ${locEncName} est terminé.`,
               prev.alarmMode,
               prev.alarmVol
             );
@@ -510,7 +526,11 @@ export const EnclosTimersProvider: React.FC<{
       if (stack.length === 0) return stack;
       const last = stack[stack.length - 1];
       setState(last.snapshot);
-      notify(`Annulé : ${last.label}`, 'info', false);
+      notify(
+        localeRef.current === 'en' ? `Undone: ${last.label}` : `Annulé : ${last.label}`,
+        'info',
+        false
+      );
       return stack.slice(0, -1);
     });
   }, [notify]);
@@ -562,6 +582,7 @@ export const EnclosTimersProvider: React.FC<{
     if (kind === 'drop') {
       const drain = calcDrainMeta(gs.fuel, rates10s);
       if (!drain.curTier || drain.dropSec <= 0) return [];
+      const endPrefix = isEn ? 'End' : 'Fin';
       return [
         {
           id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
@@ -570,8 +591,8 @@ export const EnclosTimersProvider: React.FC<{
           gaugeKey: key,
           kind: 'drop',
           type: 'drop',
-          shortLabel: `Fin ${drain.curTier.code} (${g.shortLabel})`,
-          label: `Fin ${drain.curTier.code} (${g.label})`,
+          shortLabel: `${endPrefix} ${drain.curTier.code} (${getGaugeShortLabel(key, locale)})`,
+          label: `${endPrefix} ${drain.curTier.code} (${getGaugeLabel(key, locale)})`,
           color: drain.curTier.color,
           tierCode: drain.curTier.code,
           startFuel: gs.fuel,
@@ -585,7 +606,7 @@ export const EnclosTimersProvider: React.FC<{
     }
 
     if (g.type === 'ser') {
-      const plan = computeSerenityPlan(key, gs, rates10s, state.serSafetyMargin);
+      const plan = computeSerenityPlan(key, gs, rates10s, state.serSafetyMargin, locale);
       if (
         plan.wrongDir ||
         plan.straddleWrongSide ||
@@ -597,6 +618,8 @@ export const EnclosTimersProvider: React.FC<{
       }
       const batchId = `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`;
       const waveCount = plan.waves.length;
+      const gShort = getGaugeShortLabel(key, locale);
+      const gLabel = getGaugeLabel(key, locale);
       return plan.waves
         .filter((w) => w.cumSec > 0)
         .map((w) => ({
@@ -606,11 +629,11 @@ export const EnclosTimersProvider: React.FC<{
           gaugeKey: key,
           kind: 'goal' as const,
           type: 'ser' as const,
-          shortLabel: waveCount > 1 ? `${g.shortLabel} (${w.index}/${waveCount})` : g.shortLabel,
+          shortLabel: waveCount > 1 ? `${gShort} (${w.index}/${waveCount})` : gShort,
           label:
             waveCount > 1
-              ? `Vague ${w.index}/${waveCount} · ${w.actionText}`
-              : `${g.label} · ${w.actionText}`,
+              ? `${isEn ? 'Wave' : 'Vague'} ${w.index}/${waveCount} · ${w.actionText}`
+              : `${gLabel} · ${w.actionText}`,
           color: g.color,
           startFuel: gs.fuel,
           targetFuel: w.fuelLeft,
@@ -639,6 +662,8 @@ export const EnclosTimersProvider: React.FC<{
     const sim = simulatePoints(gs.fuel, calc.needed, gs.mode, rates10s);
     if (!sim.ok || sim.totalSec <= 0) return [];
 
+    const gShort = getGaugeShortLabel(key, locale);
+    const gLabel = getGaugeLabel(key, locale);
     const base = {
       id: `${now}_${key}_${Math.random().toString(36).slice(2, 6)}`,
       enclosId: enc.id,
@@ -646,7 +671,7 @@ export const EnclosTimersProvider: React.FC<{
       gaugeKey: key,
       kind: 'goal' as const,
       type: g.type,
-      shortLabel: g.shortLabel,
+      shortLabel: gShort,
       color: g.color,
       startFuel: gs.fuel,
       targetFuel: sim.fuelLeft,
@@ -660,7 +685,7 @@ export const EnclosTimersProvider: React.FC<{
       return [
         {
           ...base,
-          label: `${g.label} → 20 000`,
+          label: `${gLabel} → ${isEn ? '20,000' : '20 000'}`,
           startVal: gs.statCur ?? 0,
           targetVal: MAX_STAT,
         },
@@ -669,7 +694,7 @@ export const EnclosTimersProvider: React.FC<{
     return [
       {
         ...base,
-        label: `XP → Nv. ${gs.xpTarget ?? 50}`,
+        label: `XP → ${isEn ? 'Lv.' : 'Nv.'} ${gs.xpTarget ?? 50}`,
         xpStartTotal: calc.curTotalXp,
         xpTargetTotal: calc.tgtTotalXp,
         xpTargetLvl: gs.xpTarget ?? 50,
@@ -698,12 +723,15 @@ export const EnclosTimersProvider: React.FC<{
     renameEnclos: (idx, name) => {
       const clean = name.trim().slice(0, 32);
       if (!clean) return;
-      mutateWithUndo(`Enclos ${idx + 1} renommé`, (draft) => {
-        draft.enclos[idx].name = clean;
-        draft.timers.forEach((t) => {
-          if (t.enclosId === idx) t.enclosName = clean;
-        });
-      });
+      mutateWithUndo(
+        isEn ? `Paddock ${idx + 1} renamed` : `Enclos ${idx + 1} renommé`,
+        (draft) => {
+          draft.enclos[idx].name = clean;
+          draft.timers.forEach((t) => {
+            if (t.enclosId === idx) t.enclosName = clean;
+          });
+        }
+      );
     },
     toggleGauge: (key) => {
       const enc = currentEnclos;
@@ -717,11 +745,19 @@ export const EnclosTimersProvider: React.FC<{
         if (next.length >= 2) evicted = next[0];
       }
 
+      const keyLabel = getGaugeLabel(key, locale);
+      const evictedLabel = evicted ? getGaugeLabel(evicted, locale) : '';
       const msg = isRemoving
-        ? `${GAUGE_MAP[key].label} désactivée`
+        ? isEn
+          ? `${keyLabel} disabled`
+          : `${keyLabel} désactivée`
         : evicted
-        ? `${GAUGE_MAP[evicted].label} remplacée par ${GAUGE_MAP[key].label}`
-        : `${GAUGE_MAP[key].label} activée`;
+        ? isEn
+          ? `${evictedLabel} replaced by ${keyLabel}`
+          : `${evictedLabel} remplacée par ${keyLabel}`
+        : isEn
+        ? `${keyLabel} enabled`
+        : `${keyLabel} activée`;
 
       mutateWithUndo(msg, (draft) => {
         const targetEnc = draft.enclos[draft.selectedEnclos];
@@ -738,7 +774,7 @@ export const EnclosTimersProvider: React.FC<{
           targetEnc.active.push(key);
           if (key === 'serNeg' || key === 'serPos') {
             const gs = targetEnc.gauges[key];
-            const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin);
+            const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin, locale);
             if (
               typeof gs.serMin !== 'number' ||
               typeof gs.serMax !== 'number' ||
@@ -755,28 +791,31 @@ export const EnclosTimersProvider: React.FC<{
       });
     },
     applyCombo: (keys) => {
-      const labels = keys.map((k) => GAUGE_MAP[k].shortLabel).join(' + ');
-      mutateWithUndo(`Combo ${labels} activé`, (draft) => {
-        const targetEnc = draft.enclos[draft.selectedEnclos];
-        targetEnc.active = keys.slice(0, 2);
-        for (const key of targetEnc.active) {
-          if (key === 'serNeg' || key === 'serPos') {
-            const gs = targetEnc.gauges[key];
-            const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin);
-            if (
-              typeof gs.serMin !== 'number' ||
-              typeof gs.serMax !== 'number' ||
-              plan.wrongDir ||
-              plan.hasInZoneMounts
-            ) {
-              const def = createDefaultGaugeState(key);
-              gs.serMin = def.serMin;
-              gs.serMax = def.serMax;
-              gs.serZone = def.serZone;
+      const labels = keys.map((k) => getGaugeShortLabel(k, locale)).join(' + ');
+      mutateWithUndo(
+        isEn ? `Combo ${labels} enabled` : `Combo ${labels} activé`,
+        (draft) => {
+          const targetEnc = draft.enclos[draft.selectedEnclos];
+          targetEnc.active = keys.slice(0, 2);
+          for (const key of targetEnc.active) {
+            if (key === 'serNeg' || key === 'serPos') {
+              const gs = targetEnc.gauges[key];
+              const plan = computeSerenityPlan(key, gs, draft.rates10s, draft.serSafetyMargin, locale);
+              if (
+                typeof gs.serMin !== 'number' ||
+                typeof gs.serMax !== 'number' ||
+                plan.wrongDir ||
+                plan.hasInZoneMounts
+              ) {
+                const def = createDefaultGaugeState(key);
+                gs.serMin = def.serMin;
+                gs.serMax = def.serMax;
+                gs.serZone = def.serZone;
+              }
             }
           }
         }
-      });
+      );
     },
     updateGaugeFuel: (key, fuel) => {
       setState((prev) => {
@@ -834,7 +873,13 @@ export const EnclosTimersProvider: React.FC<{
     rebaseSerenityBatch: (key, nextMin, nextMax, nextFuel, relaunch = false) => {
       ensureAudioCtx();
       const now = Date.now();
-      const msg = relaunch ? `Lot recalculé (${GAUGE_MAP[key].shortLabel})` : 'Lot actualisé';
+      const msg = relaunch
+        ? isEn
+          ? `Batch recalculated (${getGaugeShortLabel(key, locale)})`
+          : `Lot recalculé (${getGaugeShortLabel(key, locale)})`
+        : isEn
+        ? 'Batch updated'
+        : 'Lot actualisé';
       mutateWithUndo(msg, (draft) => {
         const encId = draft.selectedEnclos;
         const enc = draft.enclos[encId];
@@ -866,7 +911,11 @@ export const EnclosTimersProvider: React.FC<{
       const now = Date.now();
       mutateWithUndo(
         target.waveCount && target.waveCount > 1 && target.waveIndex
-          ? `Vague ${target.waveIndex}/${target.waveCount} retirée`
+          ? isEn
+            ? `Wave ${target.waveIndex}/${target.waveCount} removed`
+            : `Vague ${target.waveIndex}/${target.waveCount} retirée`
+          : isEn
+          ? `Wave removed (${target.shortLabel})`
           : `Vague retirée (${target.shortLabel})`,
         (draft) => {
           const enc = draft.enclos[target.enclosId];
@@ -923,7 +972,11 @@ export const EnclosTimersProvider: React.FC<{
 
       if (shouldSwitch || liveBatch) {
         const msg = shouldSwitch
-          ? `Zone ${SER_ZONE_META[zone].shortLabel} · Basculé sur ${GAUGE_MAP[recommended].label}`
+          ? isEn
+            ? `Zone ${SER_ZONE_META[zone].shortLabel} · Switched to ${getGaugeLabel(recommended, locale)}`
+            : `Zone ${SER_ZONE_META[zone].shortLabel} · Basculé sur ${getGaugeLabel(recommended, locale)}`
+          : isEn
+          ? `Zone ${SER_ZONE_META[zone].shortLabel} · Batch updated`
           : `Zone ${SER_ZONE_META[zone].shortLabel} · Lot actualisé`;
         mutateWithUndo(msg, (draft) => {
           const enc = draft.enclos[draft.selectedEnclos];
@@ -1011,10 +1064,21 @@ export const EnclosTimersProvider: React.FC<{
         const fallbackIdx = state.enclos.findIndex((e) => e.active.includes(other));
         if (fallbackIdx === -1) return;
         setState((prev) => ({ ...prev, selectedEnclos: fallbackIdx }));
-        notify(`Basculé sur ${state.enclos[fallbackIdx].name} (${GAUGE_MAP[other].label})`, 'info', false);
+        const encName = getLocalizedEnclosName(state.enclos[fallbackIdx].name, fallbackIdx, locale);
+        notify(
+          isEn
+            ? `Switched to ${encName} (${getGaugeLabel(other, locale)})`
+            : `Basculé sur ${encName} (${getGaugeLabel(other, locale)})`,
+          'info',
+          false
+        );
         return;
       }
-      mutateWithUndo(`Basculé sur ${GAUGE_MAP[other].label}`, (draft) => {
+      mutateWithUndo(
+        isEn
+          ? `Switched to ${getGaugeLabel(other, locale)}`
+          : `Basculé sur ${getGaugeLabel(other, locale)}`,
+        (draft) => {
         const enc = draft.enclos[draft.selectedEnclos];
         const curGs = enc.gauges[fromKey];
         const nextMin = overrideRange
@@ -1047,11 +1111,21 @@ export const EnclosTimersProvider: React.FC<{
     setMassScope: (scope) => setState((prev) => ({ ...prev, massScope: scope })),
     applyMassFuel: (mode, value) => {
       const scopeLabel =
-        state.massScope === 'all' ? 'toutes les jauges (6 enclos)' : 'jauges actives (6 enclos)';
+        state.massScope === 'all'
+          ? isEn
+            ? 'all gauges (6 paddocks)'
+            : 'toutes les jauges (6 enclos)'
+          : isEn
+          ? 'active gauges (6 paddocks)'
+          : 'jauges actives (6 enclos)';
       const actionLabel =
         mode === 'add'
-          ? `+${fmtNum(value)} carburant sur ${scopeLabel}`
-          : `Carburant fixé à ${fmtNum(value)} sur ${scopeLabel}`;
+          ? isEn
+            ? `+${fmtNum(value, locale)} fuel on ${scopeLabel}`
+            : `+${fmtNum(value, locale)} carburant sur ${scopeLabel}`
+          : isEn
+          ? `Fuel set to ${fmtNum(value, locale)} on ${scopeLabel}`
+          : `Carburant fixé à ${fmtNum(value, locale)} sur ${scopeLabel}`;
       mutateWithUndo(actionLabel, (draft) => {
         draft.enclos.forEach((enc) => {
           const keys =
@@ -1080,9 +1154,15 @@ export const EnclosTimersProvider: React.FC<{
       const first = created[0];
       const label =
         created.length > 1
-          ? `${created.length} vagues lancées (${GAUGE_MAP[key].shortLabel})`
+          ? isEn
+            ? `${created.length} waves started (${getGaugeShortLabel(key, locale)})`
+            : `${created.length} vagues lancées (${getGaugeShortLabel(key, locale)})`
           : replaced
-          ? `Timer remplacé : ${first.label}`
+          ? isEn
+            ? `Timer replaced: ${first.label}`
+            : `Timer remplacé : ${first.label}`
+          : isEn
+          ? `Timer started: ${first.label}`
           : `Timer lancé : ${first.label}`;
       mutateWithUndo(label, (draft) => {
         draft.timers = draft.timers.filter(
@@ -1103,8 +1183,11 @@ export const EnclosTimersProvider: React.FC<{
         buildTimersForGauge(currentEnclos, k, 'goal', state.rates10s, now)
       );
       if (created.length === 0) return;
+      const locEncName = getLocalizedEnclosName(currentEnclos.name, currentEnclos.id, locale);
       mutateWithUndo(
-        `${created.length} timer${created.length > 1 ? 's' : ''} lancé${created.length > 1 ? 's' : ''} (${currentEnclos.name})`,
+        isEn
+          ? `${created.length} timer${created.length > 1 ? 's' : ''} started (${locEncName})`
+          : `${created.length} timer${created.length > 1 ? 's' : ''} lancé${created.length > 1 ? 's' : ''} (${locEncName})`,
         (draft) => {
           created.forEach((timerObj) => {
             const isSerGoal = timerObj.gaugeKey === 'serNeg' || timerObj.gaugeKey === 'serPos';
@@ -1126,7 +1209,11 @@ export const EnclosTimersProvider: React.FC<{
     deleteTimer: (id) => {
       const target = state.timers.find((t) => t.id === id);
       const now = Date.now();
-      mutateWithUndo(`Timer supprimé${target ? ` (${target.shortLabel})` : ''}`, (draft) => {
+      mutateWithUndo(
+        isEn
+          ? `Timer deleted${target ? ` (${target.shortLabel})` : ''}`
+          : `Timer supprimé${target ? ` (${target.shortLabel})` : ''}`,
+        (draft) => {
         const enc = target ? draft.enclos[target.enclosId] : undefined;
         const gs = enc && target ? enc.gauges[target.gaugeKey] : undefined;
         const prevLive =
@@ -1164,7 +1251,7 @@ export const EnclosTimersProvider: React.FC<{
     clearDoneTimers: () => {
       if (doneTimerCount === 0) return;
       const now = Date.now();
-      mutateWithUndo('Timers terminés effacés', (draft) => {
+      mutateWithUndo(isEn ? 'Finished timers cleared' : 'Timers terminés effacés', (draft) => {
         clearDoneTimersInState(draft, now);
       });
     },
@@ -1179,8 +1266,10 @@ export const EnclosTimersProvider: React.FC<{
     testAlarm: () => {
       ensureAudioCtx();
       triggerAlarm(
-        "Test d'alarme",
-        "L'alarme sonore et l'alerte visuelle fonctionnent correctement.",
+        isEn ? 'Alarm test' : "Test d'alarme",
+        isEn
+          ? 'The sound alarm and visual alert are working properly.'
+          : "L'alarme sonore et l'alerte visuelle fonctionnent correctement.",
         state.alarmMode,
         state.alarmVol
       );
@@ -1196,7 +1285,7 @@ export const EnclosTimersProvider: React.FC<{
       }
       if (Notification.permission === 'granted') {
         new Notification('Élevage.opti', {
-          body: 'Les notifications système sont actives.',
+          body: isEn ? 'System notifications are active.' : 'Les notifications système sont actives.',
           icon: '/icon-256.png',
         });
         return 'done';
@@ -1212,7 +1301,9 @@ export const EnclosTimersProvider: React.FC<{
     resetAll: () => {
       stopAlarmSound();
       setAlarmBanner(null);
-      mutateWithUndo('Tous les enclos réinitialisés', (draft) => {
+      mutateWithUndo(
+        isEn ? 'All paddocks reset' : 'Tous les enclos réinitialisés',
+        (draft) => {
         const def = createDefaultEnclosState();
         draft.selectedEnclos = def.selectedEnclos;
         draft.massScope = def.massScope;

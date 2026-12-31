@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n/types';
 import {
   MakinaPolicy,
   MakinaRecommendation,
@@ -75,8 +76,10 @@ export interface MakinaEvalContext {
  *   when <= 2 pairs are available, unless base rate already >= policy.optimakinaMaxBaseRate (or 100%).
  */
 export function evaluateMakinaRecommendation(
-  ctx: MakinaEvalContext
+  ctx: MakinaEvalContext,
+  locale: Locale = 'fr'
 ): MakinaRecommendation {
+  const isEn = locale === 'en';
   const {
     targetGen,
     isOddMonocolorJump,
@@ -115,14 +118,23 @@ export function evaluateMakinaRecommendation(
     const wantsOptiOnHighGen =
       targetGen >= policy.optimakinaMinGen && baseRate < 65;
     if (!wantsOptiOnHighGen) {
-      const sexLabel = criticalMissingSexOnTarget === 'M' ? 'Mâle ♂' : 'Femelle ♀';
+      const sexLabel =
+        criticalMissingSexOnTarget === 'M'
+          ? isEn
+            ? 'Male ♂'
+            : 'Mâle ♂'
+          : isEn
+          ? 'Female ♀'
+          : 'Femelle ♀';
       return {
         type: criticalMissingSexOnTarget === 'M' ? 'animakina_M' : 'animakina_F',
         minMakinaGen: targetGen,
         effectiveRate: baseRate,
         baseRate,
         optimalLevelFor100: levelFor100WithOpti,
-        reason: `Blocage critique de paire : aucun(e) ${sexLabel} disponible pour la suite. Animakina G${targetGen}+ conseillée pour forcer le sexe manquant.`,
+        reason: isEn
+          ? `Critical pair block: no ${sexLabel} available for downstream breeding. Animakina G${targetGen}+ recommended to force the missing sex.`
+          : `Blocage critique de paire : aucun(e) ${sexLabel} disponible pour la suite. Animakina G${targetGen}+ conseillée pour forcer le sexe manquant.`,
       };
     }
   }
@@ -135,7 +147,9 @@ export function evaluateMakinaRecommendation(
       effectiveRate: baseRate,
       baseRate,
       optimalLevelFor100: levelFor100WithOpti,
-      reason: '100% déjà atteint sans Makina grâce au niveau des parents / Almanax.',
+      reason: isEn
+        ? '100% already reached without Makina thanks to parent level / Almanax.'
+        : '100% déjà atteint sans Makina grâce au niveau des parents / Almanax.',
     };
   }
 
@@ -154,7 +168,9 @@ export function evaluateMakinaRecommendation(
       effectiveRate: optiRate,
       baseRate,
       optimalLevelFor100: levelFor100WithOpti,
-      reason: `Passage G5 monocolore rare (${plannedAttemptsForTarget} essai${plannedAttemptsForTarget > 1 ? 's' : ''}) : Optimakina G5+ monte la réussite de ${baseRate}% à ${optiRate}%.`,
+      reason: isEn
+        ? `Rare G5 monocolor jump (${plannedAttemptsForTarget} attempt${plannedAttemptsForTarget > 1 ? 's' : ''}): Optimakina G5+ raises success rate from ${baseRate}% to ${optiRate}%.`
+        : `Passage G5 monocolore rare (${plannedAttemptsForTarget} essai${plannedAttemptsForTarget > 1 ? 's' : ''}) : Optimakina G5+ monte la réussite de ${baseRate}% à ${optiRate}%.`,
     };
   }
 
@@ -169,7 +185,9 @@ export function evaluateMakinaRecommendation(
     if (baseRate < maxThreshold) {
       const tip100 =
         levelFor100WithOpti <= 200 && parentLevel < levelFor100WithOpti
-          ? ` (100% garanti si parents niv. ${levelFor100WithOpti})`
+          ? isEn
+            ? ` (100% guaranteed at parent lv. ${levelFor100WithOpti})`
+            : ` (100% garanti si parents niv. ${levelFor100WithOpti})`
           : '';
       return {
         type: 'optimakina',
@@ -177,7 +195,9 @@ export function evaluateMakinaRecommendation(
         effectiveRate: optiRate,
         baseRate,
         optimalLevelFor100: levelFor100WithOpti,
-        reason: `Palier G${targetGen} coûteux en cas d'échec : Optimakina G${targetGen}+ passe le taux de ${baseRate}% à ${optiRate}%${tip100}.`,
+        reason: isEn
+          ? `Expensive G${targetGen} failure: Optimakina G${targetGen}+ raises the rate from ${baseRate}% to ${optiRate}%${tip100}.`
+          : `Palier G${targetGen} coûteux en cas d'échec : Optimakina G${targetGen}+ passe le taux de ${baseRate}% à ${optiRate}%${tip100}.`,
       };
     }
   }
@@ -191,7 +211,11 @@ export function evaluateMakinaRecommendation(
     optimalLevelFor100: levelFor100WithOpti,
     reason:
       targetGen <= 4
-        ? `G${targetGen} : Makina non rentable (privilégier le volume et le clonage).`
+        ? isEn
+          ? `G${targetGen}: Makina not cost-effective (prioritize volume and cloning).`
+          : `G${targetGen} : Makina non rentable (privilégier le volume et le clonage).`
+        : isEn
+        ? `Current rate (${baseRate}%) is sufficient without using a Makina.`
         : `Taux actuel (${baseRate}%) suffisant sans consommer de Makina.`,
   };
 }

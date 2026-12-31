@@ -1,6 +1,37 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { SPECIES_REGISTRY } from '../data';
+import { useI18n } from '../i18n';
 import { buildCloningPlan } from '../engine/cloningOptimizer';
+import {
+  DEFAULT_GENETON_DUPLICATION_LEVEL,
+  DEFAULT_GENETON_SEED_FLOOR,
+  GENETON_G9_G1_GAIN,
+  GenetonPlan,
+  MAX_GENETON_SEED_FLOOR,
+  buildGenetonPlan,
+  findCrossG10Id,
+} from '../engine/genetonOptimizer';
+import {
+  CaptureSession,
+  CaptureSessionTarget,
+  CaptureSuggestion,
+  CloningPairPlan,
+  ExtractionItem,
+  FertilityStatus,
+  GenerationCloningPlan,
+  GenetonCarriersStock,
+  MakinaPolicy,
+  MatingLine,
+  PlannerMode,
+  Sex,
+  SpeciesAchievements,
+  SpeciesId,
+  SpeciesMakinaPolicy,
+  SpeciesSettings,
+  SpeciesStock,
+  StockCounts,
+  computeGenetonGain,
+} from '../types/breeding';
 import {
   MatingPlanResult,
   MatingReoptDiffSummary,
@@ -22,6 +53,7 @@ import {
   ActionLogKind,
   appendActionLogEntry,
   clearStoredActionLog,
+  computeGenetonCarrierDeltas,
   computeStockDeltas,
   createActionLogEntry,
   readActionLog,
@@ -34,24 +66,6 @@ export type {
   ReoptimizeRemainingOptions,
   ReoptimizeRemainingResult,
 };
-import {
-  CaptureSession,
-  CaptureSessionTarget,
-  CaptureSuggestion,
-  CloningPairPlan,
-  ExtractionItem,
-  FertilityStatus,
-  GenerationCloningPlan,
-  MakinaPolicy,
-  MatingLine,
-  Sex,
-  SpeciesAchievements,
-  SpeciesId,
-  SpeciesMakinaPolicy,
-  SpeciesSettings,
-  SpeciesStock,
-  StockCounts,
-} from '../types/breeding';
 
 export type ActiveTab =
   | 'stable'
@@ -113,6 +127,7 @@ export interface PersistedState {
   isDemo?: boolean;
   onboarding: OnboardingState;
   stocks: Record<SpeciesId, SpeciesStock>;
+  genetonCarriers: Record<SpeciesId, GenetonCarriersStock>;
   achievements: Record<SpeciesId, SpeciesAchievements>;
   settings: Record<SpeciesId, SpeciesSettings>;
   makinaPolicyBySpecies: Record<SpeciesId, SpeciesMakinaPolicy>;
@@ -932,6 +947,433 @@ export function applyMatingAttemptToDraft(
   return { applied: true, reoptimized: false, closedActedLine: false, changedLineIds: [] };
 }
 
+export function applyG10BonusMatingToDraft(
+  draft: Pick<PersistedState, 'stocks' | 'achievements' | 'stats'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  maleId: string,
+  femaleId: string,
+  babyNodeId: string,
+  babySex?: Sex
+): boolean {
+  const mCounts = ensureNodeInStock(draft.stocks[species], maleId);
+  const fCounts = ensureNodeInStock(draft.stocks[species], femaleId);
+  if (mCounts.fecond.M < 1 || fCounts.fecond.F < 1) {
+    return false;
+  }
+
+  // 1. Both G10 parents move from FECOND to STERILE
+  mCounts.fecond.M -= 1;
+  mCounts.sterile.M += 1;
+  fCounts.fecond.F -= 1;
+  fCounts.sterile.F += 1;
+
+  if (mCounts.fecond.M + mCounts.fecond.F === 0) {
+    setSexEstimatedFlag(mCounts, 'fecond', false);
+  }
+  if (fCounts.fecond.M + fCounts.fecond.F === 0) {
+    setSexEstimatedFlag(fCounts, 'fecond', false);
+  }
+
+  // 2. Baby G10 goes directly to FERTILE (excluded from Enclos, routed to Extraction)
+  const bCounts = ensureNodeInStock(draft.stocks[species], babyNodeId);
+  bCounts.fertile[babySex ?? 'M'] += 1;
+  if (!babySex) {
+    setSexEstimatedFlag(bCounts, 'fertile', true);
+  }
+
+  // 3. Auto-unlock missing birth achievement if applicable
+  const meta = SPECIES_REGISTRY[species];
+  const babyNode = meta.byId[babyNodeId];
+  if (babyNode && babyNode.generation >= 2 && !draft.achievements[species].births[babyNodeId]) {
+    draft.achievements[species].births[babyNodeId] = true;
+  }
+
+  draft.stats[species].totalMatings += 1;
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
+export function applyGenetonCarrierEdit(
+  draft: Pick<PersistedState, 'genetonCarriers'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  g9NodeId: string,
+  status: FertilityStatus,
+  sex: Sex,
+  valueOrDelta: { mode: 'set'; value: number } | { mode: 'delta'; delta: number }
+): boolean {
+  const node = SPECIES_REGISTRY[species].byId[g9NodeId];
+  if (!node || node.generation !== 9) return false;
+
+  const sc = ensureNodeInStock(draft.genetonCarriers[species], g9NodeId);
+  const prevVal = sc[status][sex];
+  const nextVal =
+    valueOrDelta.mode === 'set'
+      ? Math.max(0, Math.round(Number.isFinite(valueOrDelta.value) ? valueOrDelta.value : prevVal))
+      : Math.max(0, prevVal + (Number.isFinite(valueOrDelta.delta) ? Math.round(valueOrDelta.delta) : 0));
+
+  if (nextVal === prevVal) return false;
+
+  sc[status][sex] = nextVal;
+  setSexEstimatedFlag(sc, status, false);
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
+export function applyGenetonDuplicationG9ToDraft(
+  draft: Pick<PersistedState, 'stocks' | 'genetonCarriers' | 'achievements' | 'stats'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  g9NodeId: string,
+  g9Sex: Sex,
+  g1NodeId: string,
+  outcome: 'g9' | 'carrier' | 'g10',
+  babySex: Sex
+): boolean {
+  const meta = SPECIES_REGISTRY[species];
+  const g9Node = meta.byId[g9NodeId];
+  const g1Node = meta.byId[g1NodeId];
+  if (!g9Node || g9Node.generation !== 9 || !g1Node || g1Node.generation !== 1) {
+    return false;
+  }
+
+  const g1Sex: Sex = g9Sex === 'M' ? 'F' : 'M';
+  const g9Counts = ensureNodeInStock(draft.stocks[species], g9NodeId);
+  const g1Counts = ensureNodeInStock(draft.stocks[species], g1NodeId);
+  if (g9Counts.fecond[g9Sex] < 1 || g1Counts.fecond[g1Sex] < 1) {
+    return false;
+  }
+
+  let crossG10Id: string | null = null;
+  if (outcome === 'g10') {
+    crossG10Id = findCrossG10Id(species, g9NodeId, g1NodeId);
+    if (!crossG10Id) return false;
+  }
+
+  g9Counts.fecond[g9Sex] -= 1;
+  g9Counts.sterile[g9Sex] += 1;
+  g1Counts.fecond[g1Sex] -= 1;
+  g1Counts.sterile[g1Sex] += 1;
+
+  if (g9Counts.fecond.M + g9Counts.fecond.F === 0) {
+    setSexEstimatedFlag(g9Counts, 'fecond', false);
+  }
+  if (g1Counts.fecond.M + g1Counts.fecond.F === 0) {
+    setSexEstimatedFlag(g1Counts, 'fecond', false);
+  }
+
+  if (outcome === 'g9') {
+    g9Counts.fertile[babySex] += 1;
+  } else if (outcome === 'carrier') {
+    const cCounts = ensureNodeInStock(draft.genetonCarriers[species], g9NodeId);
+    cCounts.fertile[babySex] += 1;
+  } else if (crossG10Id) {
+    const g10Counts = ensureNodeInStock(draft.stocks[species], crossG10Id);
+    g10Counts.fertile[babySex] += 1;
+    draft.achievements[species].births[crossG10Id] = true;
+    draft.stats[species].totalEstimatedGenetons += GENETON_G9_G1_GAIN;
+  }
+
+  draft.stats[species].totalMatings += 1;
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
+export function applyGenetonDuplicationCarrierToDraft(
+  draft: Pick<PersistedState, 'stocks' | 'genetonCarriers' | 'stats'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  g9NodeId: string,
+  carrierSex: Sex,
+  g1NodeId: string,
+  outcome: 'g9' | 'diluted',
+  babySex: Sex
+): boolean {
+  const meta = SPECIES_REGISTRY[species];
+  const g9Node = meta.byId[g9NodeId];
+  const g1Node = meta.byId[g1NodeId];
+  if (!g9Node || g9Node.generation !== 9 || !g1Node || g1Node.generation !== 1) {
+    return false;
+  }
+
+  const g1Sex: Sex = carrierSex === 'M' ? 'F' : 'M';
+  const cCounts = ensureNodeInStock(draft.genetonCarriers[species], g9NodeId);
+  const g1Counts = ensureNodeInStock(draft.stocks[species], g1NodeId);
+  if (cCounts.fecond[carrierSex] < 1 || g1Counts.fecond[g1Sex] < 1) {
+    return false;
+  }
+
+  cCounts.fecond[carrierSex] -= 1;
+  cCounts.sterile[carrierSex] += 1;
+  g1Counts.fecond[g1Sex] -= 1;
+  g1Counts.sterile[g1Sex] += 1;
+
+  if (cCounts.fecond.M + cCounts.fecond.F === 0) {
+    setSexEstimatedFlag(cCounts, 'fecond', false);
+  }
+  if (g1Counts.fecond.M + g1Counts.fecond.F === 0) {
+    setSexEstimatedFlag(g1Counts, 'fecond', false);
+  }
+
+  if (outcome === 'g9') {
+    const g9Counts = ensureNodeInStock(draft.stocks[species], g9NodeId);
+    g9Counts.fertile[babySex] += 1;
+  } else {
+    // Diluted G1 goes strictly into stocks[sp][g1NodeId], NEVER into genetonCarriers
+    g1Counts.fertile[babySex] += 1;
+  }
+
+  draft.stats[species].totalMatings += 1;
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
+export function applyGenetonCarrierCloneToDraft(
+  draft: Pick<PersistedState, 'genetonCarriers' | 'stats'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  g9NodeId: string,
+  sex: Sex
+): boolean {
+  const node = SPECIES_REGISTRY[species].byId[g9NodeId];
+  if (!node || node.generation !== 9) return false;
+
+  const cCounts = ensureNodeInStock(draft.genetonCarriers[species], g9NodeId);
+  if (cCounts.sterile[sex] < 2) return false;
+
+  cCounts.sterile[sex] -= 2;
+  cCounts.fertile[sex] += 1;
+  if (cCounts.sterile.M + cCounts.sterile.F === 0) {
+    setSexEstimatedFlag(cCounts, 'sterile', false);
+  }
+
+  draft.stats[species].totalClones += 1;
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
+export function applyGenetonCarrierCloneMixedToDraft(
+  draft: Pick<PersistedState, 'genetonCarriers' | 'stats'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  g9NodeId: string,
+  resultSex: Sex
+): boolean {
+  const node = SPECIES_REGISTRY[species].byId[g9NodeId];
+  if (!node || node.generation !== 9) return false;
+
+  const cCounts = ensureNodeInStock(draft.genetonCarriers[species], g9NodeId);
+  if (cCounts.sterile.M < 1 || cCounts.sterile.F < 1) return false;
+
+  cCounts.sterile.M -= 1;
+  cCounts.sterile.F -= 1;
+  cCounts.fertile[resultSex] += 1;
+  if (cCounts.sterile.M + cCounts.sterile.F === 0) {
+    setSexEstimatedFlag(cCounts, 'sterile', false);
+  }
+
+  draft.stats[species].totalClones += 1;
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
+export function applyExecuteAllGuaranteedGenetonClonesToDraft(
+  draft: Pick<PersistedState, 'stocks' | 'genetonCarriers' | 'stats'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  plan: Pick<GenetonPlan, 'cloningPairs' | 'carrierCloningPairs'>
+): number {
+  let totalCloned = 0;
+
+  for (const pair of plan.cloningPairs) {
+    const sc = ensureNodeInStock(draft.stocks[species], pair.nodeId);
+    const maxPairs = Math.min(pair.repeatCount, Math.floor(sc.sterile[pair.sex] / 2));
+    if (maxPairs <= 0) continue;
+    sc.sterile[pair.sex] -= maxPairs * 2;
+    sc.fertile[pair.sex] += maxPairs;
+    if (sc.sterile.M + sc.sterile.F === 0) {
+      setSexEstimatedFlag(sc, 'sterile', false);
+    }
+    totalCloned += maxPairs;
+  }
+
+  for (const pair of plan.carrierCloningPairs) {
+    const cSc = ensureNodeInStock(draft.genetonCarriers[species], pair.g9NodeId);
+    const maxPairs = Math.min(pair.repeatCount, Math.floor(cSc.sterile[pair.sex] / 2));
+    if (maxPairs <= 0) continue;
+    cSc.sterile[pair.sex] -= maxPairs * 2;
+    cSc.fertile[pair.sex] += maxPairs;
+    if (cSc.sterile.M + cSc.sterile.F === 0) {
+      setSexEstimatedFlag(cSc, 'sterile', false);
+    }
+    totalCloned += maxPairs;
+  }
+
+  if (totalCloned > 0) {
+    draft.stats[species].totalClones += totalCloned;
+    if (draft.captureSessions) {
+      draft.captureSessions[species] = null;
+    }
+  }
+  return totalCloned;
+}
+
+export function applyPromoteGenetonCarrierToDraft(
+  draft: Pick<PersistedState, 'genetonCarriers'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  g9NodeId: string,
+  sex: Sex,
+  count = 1
+): boolean {
+  const node = SPECIES_REGISTRY[species].byId[g9NodeId];
+  if (!node || node.generation !== 9) return false;
+  const cCounts = draft.genetonCarriers[species][g9NodeId];
+  if (!cCounts) return false;
+
+  const requested = Math.max(1, Math.round(Number.isFinite(count) ? count : 1));
+  const moved = Math.min(cCounts.fertile[sex], requested);
+  if (moved <= 0) return false;
+
+  const wasEstimated = cCounts.sexEstimated?.fertile === true;
+  cCounts.fertile[sex] -= moved;
+  cCounts.fecond[sex] += moved;
+
+  if (wasEstimated) {
+    setSexEstimatedFlag(cCounts, 'fecond', true);
+  }
+  if (cCounts.fertile.M + cCounts.fertile.F === 0) {
+    setSexEstimatedFlag(cCounts, 'fertile', false);
+  }
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
+export function applyPromoteAllGenetonCarriersToDraft(
+  draft: Pick<PersistedState, 'genetonCarriers'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  allowedG9Ids?: string[]
+): number {
+  const byId = SPECIES_REGISTRY[species].byId;
+  const keys = allowedG9Ids
+    ? allowedG9Ids
+    : Object.keys(draft.genetonCarriers[species]);
+
+  let totalMoved = 0;
+  for (const g9Id of keys) {
+    const node = byId[g9Id];
+    if (!node || node.generation !== 9) continue;
+    const cCounts = draft.genetonCarriers[species][g9Id];
+    if (!cCounts) continue;
+
+    const wasEstimated = cCounts.sexEstimated?.fertile === true;
+    const moveM = cCounts.fertile.M;
+    const moveF = cCounts.fertile.F;
+    const movedHere = moveM + moveF;
+    if (movedHere <= 0) continue;
+
+    cCounts.fertile.M -= moveM;
+    cCounts.fecond.M += moveM;
+    cCounts.fertile.F -= moveF;
+    cCounts.fecond.F += moveF;
+    if (wasEstimated) {
+      setSexEstimatedFlag(cCounts, 'fecond', true);
+    }
+    setSexEstimatedFlag(cCounts, 'fertile', false);
+    totalMoved += movedHere;
+  }
+
+  if (totalMoved > 0 && draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return totalMoved;
+}
+
+export function applyGenetonMatingToDraft(
+  draft: Pick<PersistedState, 'stocks' | 'achievements' | 'stats'> & {
+    captureSessions?: PersistedState['captureSessions'];
+  },
+  species: SpeciesId,
+  maleId: string,
+  femaleId: string,
+  babyNodeId: string,
+  babySex?: Sex
+): boolean {
+  const meta = SPECIES_REGISTRY[species];
+  const mNode = meta.byId[maleId];
+  const fNode = meta.byId[femaleId];
+  const babyNode = meta.byId[babyNodeId];
+  if (!mNode || !fNode || !babyNode) return false;
+
+  const mCounts = ensureNodeInStock(draft.stocks[species], maleId);
+  const fCounts = ensureNodeInStock(draft.stocks[species], femaleId);
+  if (mCounts.fecond.M < 1 || fCounts.fecond.F < 1) {
+    return false;
+  }
+
+  // Move both parents fecond -> sterile
+  mCounts.fecond.M -= 1;
+  mCounts.sterile.M += 1;
+  fCounts.fecond.F -= 1;
+  fCounts.sterile.F += 1;
+
+  if (mCounts.fecond.M + mCounts.fecond.F === 0) {
+    setSexEstimatedFlag(mCounts, 'fecond', false);
+  }
+  if (fCounts.fecond.M + fCounts.fecond.F === 0) {
+    setSexEstimatedFlag(fCounts, 'fecond', false);
+  }
+
+  // Offspring goes to fertile (excluded from enclosure if G10)
+  const bCounts = ensureNodeInStock(draft.stocks[species], babyNodeId);
+  bCounts.fertile[babySex ?? 'M'] += 1;
+  if (!babySex) {
+    setSexEstimatedFlag(bCounts, 'fertile', true);
+  }
+
+  if (babyNode.generation >= 2 && !draft.achievements[species].births[babyNodeId]) {
+    draft.achievements[species].births[babyNodeId] = true;
+  }
+
+  if (babyNode.generation > mNode.generation && babyNode.generation > fNode.generation) {
+    draft.stats[species].totalEstimatedGenetons += computeGenetonGain(
+      mNode.generation,
+      fNode.generation
+    );
+  }
+
+  draft.stats[species].totalMatings += 1;
+  if (draft.captureSessions) {
+    draft.captureSessions[species] = null;
+  }
+  return true;
+}
+
 const VALID_ACTIVE_TABS: ActiveTab[] = [
   'stable',
   'mating',
@@ -1106,6 +1548,12 @@ function createInitialState(): PersistedState {
     targetNodeId: null,
     targetGeneration: null,
     salvageOddSterile5050: false,
+    plannerMode: 'achievements',
+    genetonTargetG10Id: null,
+    genetonSeedFloor: DEFAULT_GENETON_SEED_FLOOR,
+    genetonEnableDuplication: true,
+    genetonDuplicationG1Id: null,
+    genetonDuplicationLevel: DEFAULT_GENETON_DUPLICATION_LEVEL,
   });
 
   const defaultStats = () => ({
@@ -1123,6 +1571,11 @@ function createInitialState(): PersistedState {
     isDemo: false,
     onboarding: createDefaultOnboarding('pending', 'none', 0),
     stocks: {
+      dragodinde: {},
+      muldo: {},
+      volkorne: {},
+    },
+    genetonCarriers: {
       dragodinde: {},
       muldo: {},
       volkorne: {},
@@ -1201,6 +1654,24 @@ function sanitizeSpeciesStock(species: SpeciesId, raw: unknown): SpeciesStock {
   return clean;
 }
 
+export function sanitizeGenetonCarriers(
+  species: SpeciesId,
+  raw: unknown
+): GenetonCarriersStock {
+  if (!isPlainObject(raw)) return {};
+  const byId = SPECIES_REGISTRY[species].byId;
+  const clean: GenetonCarriersStock = {};
+  for (const [g9NodeId, rawCounts] of Object.entries(raw)) {
+    const node = byId[g9NodeId];
+    if (!node || node.generation !== 9) continue;
+    const sanitized = sanitizeStockCounts(rawCounts);
+    if (sanitized) {
+      clean[g9NodeId] = sanitized;
+    }
+  }
+  return clean;
+}
+
 function sanitizeBooleanMap(raw: unknown): Record<string, boolean> {
   if (!isPlainObject(raw)) return {};
   const clean: Record<string, boolean> = {};
@@ -1222,7 +1693,8 @@ function sanitizeSpeciesAchievements(raw: unknown): SpeciesAchievements {
 
 function sanitizeSpeciesSettings(
   raw: unknown,
-  fallback: SpeciesSettings
+  fallback: SpeciesSettings,
+  species?: SpeciesId
 ): SpeciesSettings {
   if (!isPlainObject(raw)) return { ...fallback };
   const targetGeneration =
@@ -1231,6 +1703,51 @@ function sanitizeSpeciesSettings(
       : typeof raw.targetGeneration === 'number' && Number.isFinite(raw.targetGeneration)
       ? Math.max(2, Math.min(10, Math.round(raw.targetGeneration)))
       : fallback.targetGeneration;
+  const plannerMode: PlannerMode =
+    raw.plannerMode === 'geneton' || raw.plannerMode === 'achievements'
+      ? raw.plannerMode
+      : fallback.plannerMode ?? 'achievements';
+  let genetonTargetG10Id: string | null = fallback.genetonTargetG10Id ?? null;
+  if (raw.genetonTargetG10Id === null) {
+    genetonTargetG10Id = null;
+  } else if (typeof raw.genetonTargetG10Id === 'string' && raw.genetonTargetG10Id.trim()) {
+    const candidate = raw.genetonTargetG10Id;
+    if (!species || SPECIES_REGISTRY[species].byId[candidate]?.generation === 10) {
+      genetonTargetG10Id = candidate;
+    } else {
+      genetonTargetG10Id = null;
+    }
+  }
+  const genetonSeedFloor = toClampedInt(
+    raw.genetonSeedFloor,
+    0,
+    MAX_GENETON_SEED_FLOOR,
+    fallback.genetonSeedFloor ?? DEFAULT_GENETON_SEED_FLOOR
+  );
+  const genetonEnableDuplication =
+    typeof raw.genetonEnableDuplication === 'boolean'
+      ? raw.genetonEnableDuplication
+      : fallback.genetonEnableDuplication ?? true;
+  let genetonDuplicationG1Id: string | null = fallback.genetonDuplicationG1Id ?? null;
+  if (raw.genetonDuplicationG1Id === null) {
+    genetonDuplicationG1Id = null;
+  } else if (
+    typeof raw.genetonDuplicationG1Id === 'string' &&
+    raw.genetonDuplicationG1Id.trim()
+  ) {
+    const candidate = raw.genetonDuplicationG1Id;
+    if (!species || SPECIES_REGISTRY[species].byId[candidate]?.generation === 1) {
+      genetonDuplicationG1Id = candidate;
+    } else {
+      genetonDuplicationG1Id = null;
+    }
+  }
+  const genetonDuplicationLevel = toClampedInt(
+    raw.genetonDuplicationLevel,
+    1,
+    200,
+    fallback.genetonDuplicationLevel ?? DEFAULT_GENETON_DUPLICATION_LEVEL
+  );
   return {
     parentLevel: toClampedInt(raw.parentLevel, 1, 200, fallback.parentLevel),
     enclosureCount: toClampedInt(raw.enclosureCount, 1, 6, fallback.enclosureCount),
@@ -1243,6 +1760,12 @@ function sanitizeSpeciesSettings(
       typeof raw.salvageOddSterile5050 === 'boolean'
         ? raw.salvageOddSterile5050
         : fallback.salvageOddSterile5050,
+    plannerMode,
+    genetonTargetG10Id,
+    genetonSeedFloor,
+    genetonEnableDuplication,
+    genetonDuplicationG1Id,
+    genetonDuplicationLevel,
   };
 }
 
@@ -1387,6 +1910,11 @@ export function hydratePersistedState(
   const rawStocks: Record<string, unknown> = isPlainObject(safeParsed.stocks)
     ? safeParsed.stocks
     : {};
+  const rawGenetonCarriers: Record<string, unknown> = isPlainObject(
+    safeParsed.genetonCarriers
+  )
+    ? safeParsed.genetonCarriers
+    : {};
   const rawAchievements: Record<string, unknown> = isPlainObject(safeParsed.achievements)
     ? safeParsed.achievements
     : {};
@@ -1419,6 +1947,11 @@ export function hydratePersistedState(
       muldo: sanitizeSpeciesStock('muldo', rawStocks.muldo),
       volkorne: sanitizeSpeciesStock('volkorne', rawStocks.volkorne),
     },
+    genetonCarriers: {
+      dragodinde: sanitizeGenetonCarriers('dragodinde', rawGenetonCarriers.dragodinde),
+      muldo: sanitizeGenetonCarriers('muldo', rawGenetonCarriers.muldo),
+      volkorne: sanitizeGenetonCarriers('volkorne', rawGenetonCarriers.volkorne),
+    },
     achievements: {
       dragodinde: sanitizeSpeciesAchievements(rawAchievements.dragodinde),
       muldo: sanitizeSpeciesAchievements(rawAchievements.muldo),
@@ -1427,12 +1960,18 @@ export function hydratePersistedState(
     settings: {
       dragodinde: sanitizeSpeciesSettings(
         rawSettings.dragodinde,
-        base.settings.dragodinde
+        base.settings.dragodinde,
+        'dragodinde'
       ),
-      muldo: sanitizeSpeciesSettings(rawSettings.muldo, base.settings.muldo),
+      muldo: sanitizeSpeciesSettings(
+        rawSettings.muldo,
+        base.settings.muldo,
+        'muldo'
+      ),
       volkorne: sanitizeSpeciesSettings(
         rawSettings.volkorne,
-        base.settings.volkorne
+        base.settings.volkorne,
+        'volkorne'
       ),
     },
     makinaPolicyBySpecies,
@@ -1506,6 +2045,7 @@ export function applyFullBackupImportToAtom(
       (draft) => {
         draft.activeSpecies = hydrated.activeSpecies;
         draft.stocks = hydrated.stocks;
+        draft.genetonCarriers = hydrated.genetonCarriers;
         draft.achievements = hydrated.achievements;
         draft.settings = hydrated.settings;
         draft.makinaPolicyBySpecies = hydrated.makinaPolicyBySpecies;
@@ -1789,6 +2329,7 @@ function cloneSnapshot(state: PersistedState): Omit<PersistedState, 'activeTab'>
       isDemo: Boolean(state.isDemo),
       activeSpecies: state.activeSpecies,
       stocks: state.stocks,
+      genetonCarriers: state.genetonCarriers,
       achievements: state.achievements,
       settings: state.settings,
       makinaPolicyBySpecies: state.makinaPolicyBySpecies,
@@ -1915,11 +2456,18 @@ export function applyMutationWithUndo(
     let changed = false;
 
     for (const sid of SPECIES_IDS) {
-      const deltas = computeStockDeltas(
-        sid,
-        prev.present.stocks[sid],
-        next.stocks[sid]
-      );
+      const deltas = [
+        ...computeStockDeltas(
+          sid,
+          prev.present.stocks[sid],
+          next.stocks[sid]
+        ),
+        ...computeGenetonCarrierDeltas(
+          sid,
+          prev.present.genetonCarriers?.[sid],
+          next.genetonCarriers?.[sid]
+        ),
+      ];
       if (deltas.length === 0) continue;
       changed = true;
       actionLog = appendActionLogEntry(
@@ -1977,11 +2525,18 @@ export function applyUndoTransition(prev: StoreAtom): StoreAtom {
     const baseTimestamp = Date.now();
     let loggedAny = false;
     for (const sid of SPECIES_IDS) {
-      const deltas = computeStockDeltas(
-        sid,
-        prev.present.stocks[sid],
-        restored.stocks[sid]
-      );
+      const deltas = [
+        ...computeStockDeltas(
+          sid,
+          prev.present.stocks[sid],
+          restored.stocks[sid]
+        ),
+        ...computeGenetonCarrierDeltas(
+          sid,
+          prev.present.genetonCarriers?.[sid],
+          restored.genetonCarriers?.[sid]
+        ),
+      ];
       if (deltas.length === 0) continue;
       loggedAny = true;
       actionLog = appendActionLogEntry(
@@ -2032,6 +2587,7 @@ export function applyUndoTransition(prev: StoreAtom): StoreAtom {
 export interface BreedingStoreValue {
   state: PersistedState;
   computedPlan: MatingPlanResult;
+  genetonPlan: GenetonPlan;
   activeMatingLines: MatingLine[];
   matingDiffSummary: MatingReoptDiffSummary;
   lastReoptimizeEvent: ReoptimizeEvent | null;
@@ -2077,6 +2633,12 @@ export interface BreedingStoreValue {
     outcome: 'target_M' | 'target_F' | 'fail',
     options?: MatingAttemptOptions
   ) => void;
+  recordG10BonusMating: (
+    maleId: string,
+    femaleId: string,
+    babyNodeId: string,
+    babySex?: Sex
+  ) => void;
   confirmExtractionItem: (item: ExtractionItem) => void;
   confirmAllExtractionsForGen: (generation: number) => void;
   confirmAllSterileExtractions: () => void;
@@ -2101,6 +2663,56 @@ export interface BreedingStoreValue {
   updateSpeciesSettings: (
     patch: Partial<SpeciesSettings>,
     targetSpecies?: SpeciesId | 'all'
+  ) => void;
+  setPlannerMode: (mode: PlannerMode) => void;
+  setGenetonSettings: (
+    patch: Partial<
+      Pick<
+        SpeciesSettings,
+        | 'genetonTargetG10Id'
+        | 'genetonSeedFloor'
+        | 'genetonEnableDuplication'
+        | 'genetonDuplicationG1Id'
+        | 'genetonDuplicationLevel'
+      >
+    >
+  ) => void;
+  updateGenetonCarrierCount: (
+    g9NodeId: string,
+    status: FertilityStatus,
+    sex: Sex,
+    value: number
+  ) => void;
+  adjustGenetonCarrierDelta: (
+    g9NodeId: string,
+    status: FertilityStatus,
+    sex: Sex,
+    delta: number
+  ) => void;
+  recordGenetonDuplicationG9: (
+    g9NodeId: string,
+    g9Sex: Sex,
+    g1NodeId: string,
+    outcome: 'g9' | 'carrier' | 'g10',
+    babySex: Sex
+  ) => void;
+  recordGenetonDuplicationCarrier: (
+    g9NodeId: string,
+    carrierSex: Sex,
+    g1NodeId: string,
+    outcome: 'g9' | 'diluted',
+    babySex: Sex
+  ) => void;
+  recordGenetonCarrierClone: (g9NodeId: string, sex: Sex) => void;
+  recordGenetonCarrierCloneMixed: (g9NodeId: string, resultSex: Sex) => void;
+  executeAllGuaranteedGenetonClones: () => void;
+  promoteGenetonCarrier: (g9NodeId: string, sex: Sex, count?: number) => void;
+  promoteAllGenetonCarriers: () => void;
+  recordGenetonMating: (
+    maleId: string,
+    femaleId: string,
+    babyNodeId: string,
+    babySex?: Sex
   ) => void;
   updateMakinaPolicy: (
     patch: Partial<SpeciesMakinaPolicy>,
@@ -2162,6 +2774,7 @@ export const BreedingProvider: React.FC<{
   isWorkspaceActive?: boolean;
   children: React.ReactNode;
 }> = ({ isWorkspaceActive = true, children }) => {
+  const { locale } = useI18n();
   const [initialSession] = useState<InitialSessionResult>(() => loadInitialSession());
   const [storeAtom, setStoreAtom] = useState<StoreAtom>(() =>
     createInitialStoreAtom(initialSession.initialState, readActionLog())
@@ -2345,6 +2958,7 @@ export const BreedingProvider: React.FC<{
 
   const sp = state.activeSpecies;
   const currentStock = state.stocks[sp];
+  const currentCarriers = state.genetonCarriers[sp];
   const currentAch = state.achievements[sp];
   const currentSettings = state.settings[sp];
   const currentPolicy = getEffectiveMakinaPolicy(state, sp);
@@ -2356,9 +2970,19 @@ export const BreedingProvider: React.FC<{
         currentStock,
         currentAch,
         currentSettings,
-        currentPolicy
+        currentPolicy,
+        { locale }
       ),
-    [sp, currentStock, currentAch, currentSettings, currentPolicy]
+    [sp, currentStock, currentAch, currentSettings, currentPolicy, locale]
+  );
+
+  const genetonPlan = useMemo(
+    () =>
+      buildGenetonPlan(sp, currentStock, currentCarriers, currentSettings, {
+        almanaxBonusActive: state.almanaxBonusActive,
+        locale,
+      }),
+    [sp, currentStock, currentCarriers, currentSettings, state.almanaxBonusActive, locale]
   );
 
   const activeMatingLines = useMemo(() => {
@@ -2384,7 +3008,8 @@ export const BreedingProvider: React.FC<{
       currentStock,
       currentAch,
       currentSettings,
-      currentPolicy
+      currentPolicy,
+      { locale }
     );
   }, [
     state.sessionLines,
@@ -2394,11 +3019,13 @@ export const BreedingProvider: React.FC<{
     currentAch,
     currentSettings,
     currentPolicy,
+    locale,
   ]);
 
   const cloningPlans = useMemo(
-    () => buildCloningPlan(sp, currentStock, computedPlan.demand, currentSettings),
-    [sp, currentStock, computedPlan.demand, currentSettings]
+    () =>
+      buildCloningPlan(sp, currentStock, computedPlan.demand, currentSettings, locale),
+    [sp, currentStock, computedPlan.demand, currentSettings, locale]
   );
 
   const ensureNode = (stock: SpeciesStock, nodeId: string): StockCounts =>
@@ -2422,6 +3049,7 @@ export const BreedingProvider: React.FC<{
   const value: BreedingStoreValue = {
     state,
     computedPlan,
+    genetonPlan,
     activeMatingLines,
     matingDiffSummary: matingReoptPreview.diffSummary,
     lastReoptimizeEvent,
@@ -2631,6 +3259,23 @@ export const BreedingProvider: React.FC<{
           };
         },
         { celebrateOnUnlock: { anchor: options?.anchor }, logKind: 'mating' }
+      );
+    },
+
+    recordG10BonusMating: (maleId, femaleId, babyNodeId, babySex) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const maleSc = currentStock[maleId]?.fecond.M ?? 0;
+      const femaleSc = currentStock[femaleId]?.fecond.F ?? 0;
+      if (maleSc < 1 || femaleSc < 1) return;
+
+      const babyName = meta.byId[babyNodeId]?.name ?? babyNodeId;
+      const sexLabel = babySex ? ` ${babySex === 'M' ? '♂' : '♀'}` : '';
+
+      mutateWithUndo(
+        `Bonus G10 → ${babyName}${sexLabel}`,
+        (draft) =>
+          applyG10BonusMatingToDraft(draft, sp, maleId, femaleId, babyNodeId, babySex),
+        { celebrateOnUnlock: {}, logKind: 'mating' }
       );
     },
 
@@ -2897,6 +3542,214 @@ export const BreedingProvider: React.FC<{
       });
     },
 
+    setPlannerMode: (mode) => {
+      const label =
+        mode === 'geneton' ? 'Mode Génétons activé' : 'Mode Succès activé';
+      mutateWithUndo(label, (draft) => {
+        const current = draft.settings[sp];
+        const prevMode = current.plannerMode ?? 'achievements';
+        const clearsTargetNode = mode === 'geneton' && current.targetNodeId !== null;
+        if (prevMode === mode && !clearsTargetNode) {
+          return false;
+        }
+        draft.settings[sp] = {
+          ...current,
+          plannerMode: mode,
+          ...(mode === 'geneton' ? { targetNodeId: null } : {}),
+        };
+      });
+    },
+
+    setGenetonSettings: (patch) => {
+      mutateWithUndo('Réglages Mode Génétons', (draft) => {
+        const current = draft.settings[sp];
+        const next: SpeciesSettings = { ...current };
+        if ('genetonTargetG10Id' in patch) {
+          const id = patch.genetonTargetG10Id;
+          next.genetonTargetG10Id =
+            id && SPECIES_REGISTRY[sp].byId[id]?.generation === 10 ? id : null;
+        }
+        if ('genetonSeedFloor' in patch && patch.genetonSeedFloor !== undefined) {
+          next.genetonSeedFloor = toClampedInt(
+            patch.genetonSeedFloor,
+            0,
+            MAX_GENETON_SEED_FLOOR,
+            current.genetonSeedFloor ?? DEFAULT_GENETON_SEED_FLOOR
+          );
+        }
+        if (
+          'genetonEnableDuplication' in patch &&
+          typeof patch.genetonEnableDuplication === 'boolean'
+        ) {
+          next.genetonEnableDuplication = patch.genetonEnableDuplication;
+        }
+        if ('genetonDuplicationG1Id' in patch) {
+          const id = patch.genetonDuplicationG1Id;
+          next.genetonDuplicationG1Id =
+            id && SPECIES_REGISTRY[sp].byId[id]?.generation === 1 ? id : null;
+        }
+        if (
+          'genetonDuplicationLevel' in patch &&
+          patch.genetonDuplicationLevel !== undefined
+        ) {
+          next.genetonDuplicationLevel = toClampedInt(
+            patch.genetonDuplicationLevel,
+            1,
+            200,
+            current.genetonDuplicationLevel ?? DEFAULT_GENETON_DUPLICATION_LEVEL
+          );
+        }
+        draft.settings[sp] = next;
+      });
+    },
+
+    updateGenetonCarrierCount: (g9NodeId, status, sex, value) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const name = meta.byId[g9NodeId]?.name ?? g9NodeId;
+      mutateWithUndo(
+        `Porteuse de ${name} (${sex})`,
+        (draft) =>
+          applyGenetonCarrierEdit(draft, sp, g9NodeId, status, sex, {
+            mode: 'set',
+            value,
+          }),
+        { logKind: 'manual' }
+      );
+    },
+
+    adjustGenetonCarrierDelta: (g9NodeId, status, sex, delta) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const name = meta.byId[g9NodeId]?.name ?? g9NodeId;
+      mutateWithUndo(
+        `Porteuse de ${name} (${sex})`,
+        (draft) =>
+          applyGenetonCarrierEdit(draft, sp, g9NodeId, status, sex, {
+            mode: 'delta',
+            delta,
+          }),
+        { logKind: 'manual' }
+      );
+    },
+
+    recordGenetonDuplicationG9: (g9NodeId, g9Sex, g1NodeId, outcome, babySex) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const g9Name = meta.byId[g9NodeId]?.name ?? g9NodeId;
+      const g1Name = meta.byId[g1NodeId]?.name ?? g1NodeId;
+      const outcomeLabel =
+        outcome === 'g9'
+          ? `${g9Name} ${babySex === 'M' ? '♂' : '♀'}`
+          : outcome === 'carrier'
+          ? `Porteuse de ${g9Name} ${babySex === 'M' ? '♂' : '♀'}`
+          : `${meta.byId[findCrossG10Id(sp, g9NodeId, g1NodeId) ?? '']?.name ?? 'G10'} ${babySex === 'M' ? '♂' : '♀'}`;
+      mutateWithUndo(
+        `Duplication ${g9Name} × ${g1Name} → ${outcomeLabel}`,
+        (draft) =>
+          applyGenetonDuplicationG9ToDraft(
+            draft,
+            sp,
+            g9NodeId,
+            g9Sex,
+            g1NodeId,
+            outcome,
+            babySex
+          ),
+        { celebrateOnUnlock: outcome === 'g10' ? {} : undefined, logKind: 'mating' }
+      );
+    },
+
+    recordGenetonDuplicationCarrier: (
+      g9NodeId,
+      carrierSex,
+      g1NodeId,
+      outcome,
+      babySex
+    ) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const g9Name = meta.byId[g9NodeId]?.name ?? g9NodeId;
+      const g1Name = meta.byId[g1NodeId]?.name ?? g1NodeId;
+      const outcomeLabel =
+        outcome === 'g9'
+          ? `${g9Name} ${babySex === 'M' ? '♂' : '♀'}`
+          : `${g1Name} diluée ${babySex === 'M' ? '♂' : '♀'}`;
+      mutateWithUndo(
+        `Porteuse ${g9Name} × ${g1Name} → ${outcomeLabel}`,
+        (draft) =>
+          applyGenetonDuplicationCarrierToDraft(
+            draft,
+            sp,
+            g9NodeId,
+            carrierSex,
+            g1NodeId,
+            outcome,
+            babySex
+          ),
+        { logKind: 'mating' }
+      );
+    },
+
+    recordGenetonCarrierClone: (g9NodeId, sex) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const g9Name = meta.byId[g9NodeId]?.name ?? g9NodeId;
+      mutateWithUndo(
+        `Clonage porteuse de ${g9Name} (${sex === 'M' ? '♂' : '♀'})`,
+        (draft) => applyGenetonCarrierCloneToDraft(draft, sp, g9NodeId, sex),
+        { logKind: 'cloning' }
+      );
+    },
+
+    recordGenetonCarrierCloneMixed: (g9NodeId, resultSex) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const g9Name = meta.byId[g9NodeId]?.name ?? g9NodeId;
+      mutateWithUndo(
+        `Clonage mixte porteuse de ${g9Name} → ${resultSex === 'M' ? '♂' : '♀'}`,
+        (draft) => applyGenetonCarrierCloneMixedToDraft(draft, sp, g9NodeId, resultSex),
+        { logKind: 'cloning' }
+      );
+    },
+
+    executeAllGuaranteedGenetonClones: () => {
+      const guaranteedCount =
+        genetonPlan.cloningPairs.reduce((s, p) => s + p.repeatCount, 0) +
+        genetonPlan.carrierCloningPairs.reduce((s, p) => s + p.repeatCount, 0);
+      if (guaranteedCount <= 0) return;
+      mutateWithUndo(
+        `Clonage groupé (${guaranteedCount} paire${guaranteedCount > 1 ? 's' : ''} 100 %)`,
+        (draft) => applyExecuteAllGuaranteedGenetonClonesToDraft(draft, sp, genetonPlan) > 0,
+        { logKind: 'cloning' }
+      );
+    },
+
+    promoteGenetonCarrier: (g9NodeId, sex, count = 1) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const g9Name = meta.byId[g9NodeId]?.name ?? g9NodeId;
+      mutateWithUndo(
+        `Porteuse de ${g9Name} (${sex === 'M' ? '♂' : '♀'}) → Féconde`,
+        (draft) => applyPromoteGenetonCarrierToDraft(draft, sp, g9NodeId, sex, count),
+        { logKind: 'promote' }
+      );
+    },
+
+    promoteAllGenetonCarriers: () => {
+      const allowed = genetonPlan.parentG9Pair ?? undefined;
+      mutateWithUndo(
+        'Promotion des G1 porteuses → Fécondes',
+        (draft) => applyPromoteAllGenetonCarriersToDraft(draft, sp, allowed) > 0,
+        { logKind: 'promote' }
+      );
+    },
+
+    recordGenetonMating: (maleId, femaleId, babyNodeId, babySex) => {
+      const meta = SPECIES_REGISTRY[sp];
+      const babyName = meta.byId[babyNodeId]?.name ?? babyNodeId;
+      const sexLabel = babySex ? ` ${babySex === 'M' ? '♂' : '♀'}` : '';
+      mutateWithUndo(
+        `Génétons → ${babyName}${sexLabel}`,
+        (draft) =>
+          applyGenetonMatingToDraft(draft, sp, maleId, femaleId, babyNodeId, babySex),
+        { celebrateOnUnlock: {}, logKind: 'mating' }
+      );
+    },
+
     updateMakinaPolicy: (patch, targetSpecies) => {
       const scope = targetSpecies ?? sp;
       const label =
@@ -2962,6 +3815,7 @@ export const BreedingProvider: React.FC<{
         `Réinitialiser ${meta.labelPlural}`,
         (draft) => {
           draft.stocks[sp] = {};
+          draft.genetonCarriers[sp] = {};
           draft.sessionLines[sp] = null;
           draft.captureSessions[sp] = null;
         },
