@@ -20,7 +20,9 @@ import {
   ScrollText,
   Compass,
   Play,
+  Coins,
 } from 'lucide-react';
+import { useI18n } from '../../i18n';
 import {
   formatActionLogText,
   formatActionLogTime,
@@ -48,9 +50,9 @@ import { EnclosNotifModal } from '../enclos/EnclosModals';
 export type SettingsTab = 'elevage' | 'enclos' | 'backup';
 type SpeciesScope = 'all' | SpeciesId;
 
-const MixedFieldBadge: React.FC = () => (
+const MixedFieldBadge: React.FC<{ label: string }> = ({ label }) => (
   <span className="shrink-0 rounded border border-white/15 bg-[#1a1d24] px-1.5 py-0.5 text-[0.6875rem] font-medium text-zinc-300">
-    Varié selon l&apos;espèce
+    {label}
   </span>
 );
 
@@ -81,11 +83,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const {
     state,
+    genetonPlan,
     actionLog,
     clearActionLogEntries,
     updateSpeciesSettings,
     updateMakinaPolicy,
     setAlmanaxBonusActive,
+    setPlannerMode,
+    setGenetonSettings,
     applyScopeSettingsToAll,
     exportFullBackupJson,
     importFullBackupJson,
@@ -95,6 +100,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   } = useBreedingStore();
 
   const enclos = useEnclosTimers();
+  const { locale, setLocale, t, getMountName, getSpeciesName } = useI18n();
+  const isEn = locale === 'en';
+  const mixedLabel = t('settings.mixedBadge');
 
   const panelRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -116,9 +124,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await navigator.clipboard.writeText(formatActionLogText(actionLog));
       setCopiedLog(true);
       window.setTimeout(() => setCopiedLog(false), 1800);
-      notifyToast('Journal copié dans le presse-papiers.', 'success', false);
+      notifyToast(t('settings.log.copiedToast'), 'success', false);
     } catch {
-      notifyToast('Impossible de copier le journal automatiquement.', 'error', false);
+      notifyToast(t('settings.log.copyErrorToast'), 'error', false);
     }
   };
 
@@ -238,12 +246,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const notifLabel = enclos.inIframe
-    ? 'Bloquées (iframe)'
+    ? t('settings.enclos.notifIframe')
     : enclos.notifPerm === 'granted'
-    ? 'Actives'
+    ? t('settings.enclos.notifGranted')
     : enclos.notifPerm === 'denied'
-    ? 'Bloquées'
-    : 'À activer';
+    ? t('settings.enclos.notifDenied')
+    : t('settings.enclos.notifPrompt');
 
   const handleDownloadBackup = () => {
     const json = exportFullBackupJson();
@@ -255,7 +263,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     a.download = `dofus-elevage-backup-${date}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    notifyToast(`Sauvegarde exportée (dofus-elevage-backup-${date}.json)`, 'success');
+    notifyToast(
+      t('settings.backup.exportedToast', { file: `dofus-elevage-backup-${date}.json` }),
+      'success'
+    );
   };
 
   const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -270,7 +281,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           achievements?: Record<string, { captures?: Record<string, boolean>; births?: Record<string, boolean> }>;
         };
         if (!parsed || typeof parsed !== 'object' || !parsed.stocks) {
-          notifyToast('Ce fichier ne correspond pas à une sauvegarde complète.', 'error');
+          notifyToast(t('settings.backup.invalidFile'), 'error');
           return;
         }
         const speciesSummary = (['dragodinde', 'muldo', 'volkorne'] as SpeciesId[]).map((id) => {
@@ -287,14 +298,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             Object.values(spAch?.births ?? {}).filter(Boolean).length;
           return {
             id,
-            label: SPECIES_REGISTRY[id].labelPlural,
+            label: getSpeciesName(id, true),
             mounts,
             achievements,
           };
         });
         setPendingBackup({ fileName: file.name, rawJson, speciesSummary });
       } catch {
-        notifyToast('JSON invalide.', 'error');
+        notifyToast(t('settings.backup.invalidJson'), 'error');
       }
     };
     reader.readAsText(file);
@@ -306,16 +317,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = importFullBackupJson(pendingBackup.rawJson);
     setPendingBackup(null);
     if (!res.ok) {
-      notifyToast(res.error ?? 'Fichier de sauvegarde invalide.', 'error');
+      notifyToast(res.error ?? t('settings.backup.invalidBackup'), 'error');
     } else {
-      notifyToast('Sauvegarde complète restaurée avec succès.', 'success', true);
+      notifyToast(t('settings.backup.restoredToast'), 'success', true);
     }
   };
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'elevage', label: 'Élevage', icon: <HeartHandshake className="h-3.5 w-3.5" /> },
-    { id: 'enclos', label: 'Enclos & Timers', icon: <Clock className="h-3.5 w-3.5" /> },
-    { id: 'backup', label: 'Sauvegarde & Aide', icon: <HardDrive className="h-3.5 w-3.5" /> },
+    { id: 'elevage', label: t('settings.tab.elevage'), icon: <HeartHandshake className="h-3.5 w-3.5" /> },
+    { id: 'enclos', label: t('settings.tab.enclos'), icon: <Clock className="h-3.5 w-3.5" /> },
+    { id: 'backup', label: t('settings.tab.backup'), icon: <HardDrive className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -339,24 +350,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center gap-2">
               <Settings className="h-4 w-4 shrink-0 text-zinc-400" />
               <h2 id="settings-modal-title" className="text-sm font-bold text-[#f4f4f5]">
-                Réglages
+                {t('settings.title')}
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fermer les réglages"
-              className="rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-[#f4f4f5] sm:hidden"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1.5 sm:hidden">
+              <div
+                role="group"
+                aria-label={t('settings.language.label')}
+                className="inline-flex items-center rounded-md border border-white/10 bg-[#0c0d10] p-0.5 text-[0.6875rem]"
+              >
+                <button
+                  type="button"
+                  aria-pressed={locale === 'fr'}
+                  aria-label={t('settings.language.frAria')}
+                  onClick={() => setLocale('fr')}
+                  className={`rounded px-1.5 py-0.5 font-mono font-bold transition ${
+                    locale === 'fr'
+                      ? 'bg-[#27272a] text-[#f4f4f5]'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {t('settings.language.fr')}
+                </button>
+                <span aria-hidden="true" className="text-white/15">|</span>
+                <button
+                  type="button"
+                  aria-pressed={locale === 'en'}
+                  aria-label={t('settings.language.enAria')}
+                  onClick={() => setLocale('en')}
+                  className={`rounded px-1.5 py-0.5 font-mono font-bold transition ${
+                    locale === 'en'
+                      ? 'bg-[#27272a] text-[#f4f4f5]'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {t('settings.language.en')}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t('settings.closeAria')}
+                className="rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-[#f4f4f5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
             <div
               role="tablist"
-              aria-label="Catégories de réglages"
+              aria-label={t('settings.tabsAria')}
               className="grid w-full grid-cols-3 items-center gap-1 rounded-lg border border-white/10 bg-[#0c0d10] p-0.5 text-xs sm:inline-flex sm:w-auto"
             >
               {tabs.map((tab) => {
@@ -383,10 +429,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               })}
             </div>
 
+            <div
+              role="group"
+              aria-label={t('settings.language.label')}
+              className="hidden items-center rounded-md border border-white/10 bg-[#0c0d10] p-0.5 text-[0.6875rem] sm:inline-flex"
+            >
+              <button
+                type="button"
+                aria-pressed={locale === 'fr'}
+                aria-label={t('settings.language.frAria')}
+                onClick={() => setLocale('fr')}
+                className={`rounded px-1.5 py-0.5 font-mono font-bold transition ${
+                  locale === 'fr'
+                    ? 'bg-[#27272a] text-[#f4f4f5]'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {t('settings.language.fr')}
+              </button>
+              <span aria-hidden="true" className="text-white/15">|</span>
+              <button
+                type="button"
+                aria-pressed={locale === 'en'}
+                aria-label={t('settings.language.enAria')}
+                onClick={() => setLocale('en')}
+                className={`rounded px-1.5 py-0.5 font-mono font-bold transition ${
+                  locale === 'en'
+                    ? 'bg-[#27272a] text-[#f4f4f5]'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {t('settings.language.en')}
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={onClose}
-              aria-label="Fermer les réglages"
+              aria-label={t('settings.closeAria')}
               className="hidden rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-[#f4f4f5] sm:inline-flex"
             >
               <X className="h-4 w-4" />
@@ -407,15 +487,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
-                  aria-label="Portée des réglages d'élevage"
+                  aria-label={t('settings.scopeAria')}
                   className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-[#0c0d10] p-0.5 text-xs"
                 >
                   {(
                     [
-                      { id: 'all', label: 'Toutes', hasOverride: false },
+                      { id: 'all', label: t('settings.scope.all'), hasOverride: false },
                       ...SPECIES_IDS.map((id) => ({
                         id,
-                        label: SPECIES_REGISTRY[id].labelPlural,
+                        label: getSpeciesName(id, true),
                         hasOverride: overrides[id],
                       })),
                     ] as { id: SpeciesScope; label: string; hasOverride: boolean }[]
@@ -428,7 +508,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         aria-pressed={isSelected}
                         title={
                           item.hasOverride
-                            ? 'Réglages différents des autres espèces'
+                            ? t('settings.scope.specificTitle')
                             : undefined
                         }
                         onClick={() => setSpeciesScope(item.id)}
@@ -445,7 +525,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               className="h-1 w-1 shrink-0 rounded-full bg-[#f5b82e]"
                               aria-hidden="true"
                             />
-                            <span className="sr-only"> (réglages spécifiques)</span>
+                            <span className="sr-only">{t('settings.scope.specificSr')}</span>
                           </>
                         )}
                       </button>
@@ -459,7 +539,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={handleApplyScopeToAll}
                     className="rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-[#f4f4f5]"
                   >
-                    Appliquer à toutes
+                    {t('settings.scope.applyAll')}
                   </button>
                 )}
               </div>
@@ -468,7 +548,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-3">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
                   <Sliders className="h-4 w-4 shrink-0 text-zinc-400" />
-                  <span>Niveau moyen &amp; objectif</span>
+                  <span>{t('settings.level.heading')}</span>
                 </h3>
 
                 <div>
@@ -478,13 +558,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         htmlFor="settings-parent-level"
                         className="font-medium text-zinc-200"
                       >
-                        Niveau moyen des parents à l&apos;accouplement
+                        {t('settings.level.label')}
                       </label>
-                      {showParentLevelMixed && <MixedFieldBadge />}
+                      {showParentLevelMixed && <MixedFieldBadge label={mixedLabel} />}
                     </div>
                     {!showParentLevelMixed && (
                       <span className="rounded border border-white/15 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-[#f4f4f5] tabular-nums">
-                        Niv. {displayedParentLevel}
+                        {t('common.lvlShort')} {displayedParentLevel}
                       </span>
                     )}
                   </div>
@@ -529,9 +609,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-[#f4f4f5]'
                           }`}
                         >
-                          Niv. {preset.level}{' '}
+                          {t('common.lvlShort')} {preset.level}{' '}
                           <span className={isActive ? 'text-zinc-300' : 'text-[#a1a1aa]'}>
-                            ({preset.rateLabel})
+                            ({preset.level === 167 ? t('settings.level.presetOpti') : preset.rateLabel})
                           </span>
                         </button>
                       );
@@ -539,24 +619,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   {showParentLevelMixed ? (
                     <p className="mt-2 text-xs text-[#a1a1aa] tabular-nums">
-                      Actuel :{' '}
+                      {t('settings.level.currentPrefix')}{' '}
                       {SPECIES_IDS.map((id, idx) => (
                         <React.Fragment key={id}>
                           {idx > 0 && ' · '}
-                          <span>{SPECIES_REGISTRY[id].labelPlural}</span>{' '}
+                          <span>{getSpeciesName(id, true)}</span>{' '}
                           <strong className="font-mono text-zinc-200">
-                            Niv. {state.settings[id].parentLevel}
+                            {t('common.lvlShort')} {state.settings[id].parentLevel}
                           </strong>
                         </React.Fragment>
                       ))}
                     </p>
                   ) : (
                     <p className="mt-2 text-xs text-[#a1a1aa] tabular-nums">
-                      Taux de génération cible :{' '}
+                      {t('settings.level.ratePrefix')}{' '}
                       <strong className="font-mono text-[#f4f4f5]">{currentBaseRate}%</strong>{' '}
-                      sans Makina ·{' '}
+                      {t('settings.level.rateWithout')} ·{' '}
                       <strong className="font-mono text-emerald-300">{currentOptiRate}%</strong>{' '}
-                      avec Optimakina (+20%).
+                      {t('settings.level.rateWith')}
                     </p>
                   )}
                 </div>
@@ -567,9 +647,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       htmlFor="settings-target-generation"
                       className="text-xs font-medium text-zinc-300"
                     >
-                      Limiter l&apos;objectif à une génération max
+                      {t('settings.level.maxGenLabel')}
                     </label>
-                    {showTargetGenMixed && <MixedFieldBadge />}
+                    {showTargetGenMixed && <MixedFieldBadge label={mixedLabel} />}
                   </div>
                   <select
                     id="settings-target-generation"
@@ -587,12 +667,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     {showTargetGenMixed && (
                       <option value="" disabled>
-                        Varié selon l&apos;espèce — choisir pour unifier
+                        {t('settings.mixedOption')}
                       </option>
                     )}
                     {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((g) => (
                       <option key={g} value={g}>
-                        Jusqu&apos;à G{g} {g === 10 ? '(Tous les succès)' : ''}
+                        {t('settings.level.maxGenOption', { gen: g })}{g === 10 ? t('settings.level.maxGenAll') : ''}
                       </option>
                     ))}
                   </select>
@@ -609,7 +689,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="h-4.5 w-4.5"
                     fallback={<Sparkles className="h-4 w-4 shrink-0 text-zinc-400" />}
                   />
-                  <span>Politique Makinas</span>
+                  <span>{t('settings.makina.heading')}</span>
                 </h3>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -619,9 +699,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         htmlFor="settings-opti-min-gen"
                         className="text-xs font-medium text-zinc-300"
                       >
-                        Palier minimum pour l&apos;Optimakina (+20%)
+                        {t('settings.makina.optiMinGenLabel')}
                       </label>
-                      {showOptiMinGenMixed && <MixedFieldBadge />}
+                      {showOptiMinGenMixed && <MixedFieldBadge label={mixedLabel} />}
                     </div>
                     <select
                       id="settings-opti-min-gen"
@@ -638,14 +718,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       {showOptiMinGenMixed && (
                         <option value="" disabled>
-                          Varié selon l&apos;espèce — choisir pour unifier
+                          {t('settings.mixedOption')}
                         </option>
                       )}
-                      <option value={5}>Dès G5+ (approche sécurisée)</option>
-                      <option value={7}>Dès G7+ (recommandé)</option>
-                      <option value={8}>Dès G8+ (économe en pépites)</option>
-                      <option value={9}>Uniquement G9–G10 (endgame strict)</option>
-                      <option value={11}>Jamais d&apos;Optimakina</option>
+                      <option value={5}>{t('settings.makina.opti5')}</option>
+                      <option value={7}>{t('settings.makina.opti7')}</option>
+                      <option value={8}>{t('settings.makina.opti8')}</option>
+                      <option value={9}>{t('settings.makina.opti9')}</option>
+                      <option value={11}>{t('settings.makina.opti11')}</option>
                     </select>
                   </div>
 
@@ -655,9 +735,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         htmlFor="settings-opti-max-rate"
                         className="text-xs font-medium text-zinc-300"
                       >
-                        Seuil max de taux nu sans Optimakina
+                        {t('settings.makina.optiMaxRateLabel')}
                       </label>
-                      {showOptiMaxRateMixed && <MixedFieldBadge />}
+                      {showOptiMaxRateMixed && <MixedFieldBadge label={mixedLabel} />}
                     </div>
                     <select
                       id="settings-opti-max-rate"
@@ -674,13 +754,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       {showOptiMaxRateMixed && (
                         <option value="" disabled>
-                          Varié selon l&apos;espèce — choisir pour unifier
+                          {t('settings.mixedOption')}
                         </option>
                       )}
                       <option value={75}>75%</option>
-                      <option value={85}>85% (recommandé)</option>
-                      <option value={90}>90% (parents niv. 200)</option>
-                      <option value={100}>Toujours viser 100% (niv. {lvl100WithOpti}+)</option>
+                      <option value={85}>{isEn ? '85% (recommended)' : '85% (recommandé)'}</option>
+                      <option value={90}>{t('settings.makina.optiMax90')}</option>
+                      <option value={100}>{t('settings.makina.optiMax100', { lvl: lvl100WithOpti })}</option>
                     </select>
                   </div>
                 </div>
@@ -692,7 +772,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <label
                         title={
                           isOptiDisabled
-                            ? "Désactivé tant que le palier minimum d'Optimakina est réglé sur « Jamais »."
+                            ? t('settings.makina.oddG5DisabledTitle')
                             : undefined
                         }
                         className={`flex items-start gap-2.5 ${
@@ -718,11 +798,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                         <span className="flex-1 text-xs text-zinc-300">
                           <strong className="font-semibold text-[#f4f4f5]">
-                            Exception G5 monocolore rare :
+                            {t('settings.makina.oddG5Bold')}
                           </strong>{' '}
-                          suggérer une Optimakina G5 si ≤ 2 essais disponibles.
+                          {t('settings.makina.oddG5Text')}
                         </span>
-                        {showOddG5Mixed && <MixedFieldBadge />}
+                        {showOddG5Mixed && <MixedFieldBadge label={mixedLabel} />}
                       </label>
                     );
                   })()}
@@ -742,11 +822,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <span className="flex-1 text-xs text-zinc-300">
                       <strong className="font-semibold text-[#f4f4f5]">
-                        Animakina sur blocage absolu de sexe :
+                        {t('settings.makina.animakinaBold')}
                       </strong>{' '}
-                      forcer ♂ ou ♀ si 0 individu du sexe requis (jamais en G10).
+                      {t('settings.makina.animakinaText')}
                     </span>
-                    {showAnimakinaMixed && <MixedFieldBadge />}
+                    {showAnimakinaMixed && <MixedFieldBadge label={mixedLabel} />}
                   </label>
                 </div>
               </section>
@@ -756,9 +836,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
                     <ShieldAlert className="h-4 w-4 shrink-0 text-zinc-400" />
-                    <span>Stériles impaires</span>
+                    <span>{t('settings.salvage.heading')}</span>
                   </h3>
-                  {showSalvageMixed && <MixedFieldBadge />}
+                  {showSalvageMixed && <MixedFieldBadge label={mixedLabel} />}
                 </div>
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input
@@ -775,11 +855,176 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                   <span className="text-xs text-zinc-300">
                     <strong className="font-semibold text-[#f4f4f5]">
-                      Tenter un sauvetage 50/50 avec une stérile destinée à l&apos;extraction
+                      {t('settings.salvage.bold')}
                     </strong>{' '}
-                    (décoché par défaut : gardée de côté pour le prochain cycle).
+                    {t('settings.salvage.text')}
                   </span>
                 </label>
+              </section>
+
+              {/* Mode Génétons */}
+              <section className="rounded-lg border border-amber-400/20 bg-[#0c0d10] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
+                    <Coins className="h-4 w-4 shrink-0 text-[#f5b82e]" />
+                    <span>{t('settings.geneton.heading')}</span>
+                  </h3>
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={(state.settings[state.activeSpecies].plannerMode ?? 'achievements') === 'geneton'}
+                      onChange={(e) =>
+                        setPlannerMode(e.target.checked ? 'geneton' : 'achievements')
+                      }
+                      className="rounded accent-amber-400"
+                    />
+                    <span className="font-semibold text-amber-200">
+                      {t('settings.geneton.active', { species: getSpeciesName(state.activeSpecies, true) })}
+                    </span>
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="settings-geneton-target"
+                      className="text-xs font-medium text-zinc-300"
+                    >
+                      {t('settings.geneton.targetLabel', { species: getSpeciesName(state.activeSpecies, true) })}
+                    </label>
+                    <select
+                      id="settings-geneton-target"
+                      value={state.settings[state.activeSpecies].genetonTargetG10Id ?? ''}
+                      onChange={(e) =>
+                        setGenetonSettings({
+                          genetonTargetG10Id: e.target.value ? e.target.value : null,
+                        })
+                      }
+                      className="mt-1 w-full rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs text-[#f4f4f5] focus:border-[#f5b82e] focus:outline-none"
+                    >
+                      <option value="">{t('settings.geneton.targetAuto')}</option>
+                      {genetonPlan.availableG10Targets.map((g10Id) => {
+                        const node = SPECIES_REGISTRY[state.activeSpecies].byId[g10Id];
+                        return (
+                          <option key={g10Id} value={g10Id}>
+                            {node ? getMountName(node) : g10Id}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="settings-geneton-floor"
+                        className="text-xs font-medium text-zinc-300"
+                      >
+                        {t('settings.geneton.floorLabel')}
+                      </label>
+                      <NumericDraftInput
+                        id="settings-geneton-floor"
+                        min={0}
+                        max={20}
+                        liveCommit
+                        ariaLabel={t('settings.geneton.floorAria')}
+                        value={state.settings[state.activeSpecies].genetonSeedFloor ?? 4}
+                        onCommit={(val) => setGenetonSettings({ genetonSeedFloor: val })}
+                        className="no-spinners w-16 rounded border border-white/15 bg-[#13151a] px-2 py-1 text-right font-mono text-xs font-bold text-[#f4f4f5] tabular-nums focus:border-[#f5b82e] focus:outline-none"
+                      />
+                    </div>
+                    <p className="mt-1 text-[0.6875rem] text-[#a1a1aa]">
+                      {t('settings.geneton.floorHint')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 items-center pt-0.5">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={state.settings[state.activeSpecies].genetonEnableDuplication ?? true}
+                      onChange={(e) =>
+                        setGenetonSettings({ genetonEnableDuplication: e.target.checked })
+                      }
+                      className="mt-0.5 rounded accent-amber-400"
+                    />
+                    <span className="text-xs text-zinc-300">
+                      <strong className="font-semibold text-[#f4f4f5]">
+                        {t('settings.geneton.dupBold')}
+                      </strong>{' '}
+                      {t('settings.geneton.dupText')}
+                    </span>
+                  </label>
+
+                  {(state.settings[state.activeSpecies].genetonEnableDuplication ?? true) && (
+                    <div className="space-y-3">
+                      <div>
+                        <label
+                          htmlFor="settings-geneton-dup-g1"
+                          className="text-xs font-medium text-zinc-300"
+                        >
+                          {t('settings.geneton.dupG1Label')}
+                        </label>
+                        <select
+                          id="settings-geneton-dup-g1"
+                          value={state.settings[state.activeSpecies].genetonDuplicationG1Id ?? ''}
+                          onChange={(e) =>
+                            setGenetonSettings({
+                              genetonDuplicationG1Id: e.target.value ? e.target.value : null,
+                            })
+                          }
+                          className="mt-1 w-full rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs text-[#f4f4f5] focus:border-[#f5b82e] focus:outline-none"
+                        >
+                          <option value="">
+                            Auto (
+                            {(() => {
+                              const g1Node = genetonPlan.neutralG1Id
+                                ? SPECIES_REGISTRY[state.activeSpecies].byId[genetonPlan.neutralG1Id]
+                                : null;
+                              return g1Node ? getMountName(g1Node) : genetonPlan.neutralG1Id ?? 'G1';
+                            })()}
+                            )
+                          </option>
+                          {genetonPlan.availableG1Ids.map((g1Id) => {
+                            const node = SPECIES_REGISTRY[state.activeSpecies].byId[g1Id];
+                            return (
+                              <option key={g1Id} value={g1Id}>
+                                {node ? getMountName(node) : g1Id}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="settings-geneton-dup-level"
+                            className="text-xs font-medium text-zinc-300"
+                          >
+                            {t('settings.geneton.dupLevelLabel')}
+                          </label>
+                          <NumericDraftInput
+                            id="settings-geneton-dup-level"
+                            min={1}
+                            max={200}
+                            liveCommit
+                            ariaLabel={t('settings.geneton.dupLevelAria')}
+                            value={state.settings[state.activeSpecies].genetonDuplicationLevel ?? 1}
+                            onCommit={(val) =>
+                              setGenetonSettings({ genetonDuplicationLevel: val })
+                            }
+                            className="no-spinners w-16 rounded border border-white/15 bg-[#13151a] px-2 py-1 text-right font-mono text-xs font-bold text-[#f4f4f5] tabular-nums focus:border-[#f5b82e] focus:outline-none"
+                          />
+                        </div>
+                        <p className="mt-1 text-[0.6875rem] text-[#a1a1aa]">
+                          {t('settings.geneton.dupLevelHint')}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </section>
 
               {/* Réglage serveur global : Bonus Almanax */}
@@ -800,13 +1045,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <span>
                       <strong className="font-semibold text-[#f4f4f5]">
-                        Bonus Almanax actif (+20% génération cible) :
+                        {t('settings.almanax.bold')}
                       </strong>{' '}
-                      Takeza (12 oct.) ou Otoul (10 nov.).
+                      {t('settings.almanax.text')}
                     </span>
                   </label>
                   <span className="shrink-0 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-[0.6875rem] font-medium text-[#a1a1aa]">
-                    Global · Serveur
+                    {t('settings.almanax.scope')}
                   </span>
                 </div>
               </div>
@@ -824,7 +1069,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-3">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
                   <Volume2 className="h-4 w-4 shrink-0 text-zinc-400" />
-                  <span>Alarme &amp; notifications</span>
+                  <span>{t('settings.enclos.heading')}</span>
                 </h3>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -833,7 +1078,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       htmlFor="settings-alarm-mode"
                       className="block text-xs font-medium text-zinc-300"
                     >
-                      Mode d&apos;alarme
+                      {t('settings.enclos.alarmModeLabel')}
                     </label>
                     <select
                       id="settings-alarm-mode"
@@ -841,9 +1086,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => enclos.setAlarmMode(e.target.value as AlarmMode)}
                       className="mt-1 w-full rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 text-xs text-[#f4f4f5] focus:border-[#f5b82e] focus:outline-none"
                     >
-                      <option value="chime10">Carillon long (~10s)</option>
-                      <option value="insistent15">Alarme insistante (~15s)</option>
-                      <option value="loop">Boucle continue</option>
+                      <option value="chime10">{t('settings.enclos.modeChime10')}</option>
+                      <option value="insistent15">{t('settings.enclos.modeInsistent15')}</option>
+                      <option value="loop">{t('settings.enclos.modeLoop')}</option>
                     </select>
                   </div>
 
@@ -853,7 +1098,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         htmlFor="settings-alarm-vol"
                         className="text-xs font-medium text-zinc-300"
                       >
-                        Volume sonore
+                        {t('settings.enclos.volumeLabel')}
                       </label>
                       <span className="font-mono text-xs font-bold text-[#f4f4f5] tabular-nums">
                         {enclos.state.alarmVol}%
@@ -885,7 +1130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
                     >
                       <Bell className="h-3.5 w-3.5 text-zinc-400" />
-                      <span>Tester l&apos;alarme</span>
+                      <span>{t('settings.enclos.testAlarm')}</span>
                     </button>
 
                     {enclos.isAlarmRinging && (
@@ -895,7 +1140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="inline-flex items-center gap-1.5 rounded-md border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/30"
                       >
                         <VolumeX className="h-3.5 w-3.5" />
-                        <span>Couper le son</span>
+                        <span>{t('settings.enclos.mute')}</span>
                       </button>
                     )}
 
@@ -908,7 +1153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
                     >
                       <Bell className="h-3.5 w-3.5 text-zinc-400" />
-                      <span>Notifications :</span>
+                      <span>{t('settings.enclos.notifications')}</span>
                       <span className="font-mono text-[#a1a1aa]">{notifLabel}</span>
                     </button>
                   </div>
@@ -917,15 +1162,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     label={
                       <span className="inline-flex items-center gap-1.5">
                         <Trash2 className="h-3.5 w-3.5" />
-                        <span>Reset enclos</span>
+                        <span>{t('settings.enclos.resetBtn')}</span>
                       </span>
                     }
                     confirmLabel={
                       enclos.activeTimerCount > 0 || enclos.doneTimerCount > 0
-                        ? `Reset (${enclos.activeTimerCount + enclos.doneTimerCount} timer${
-                            enclos.activeTimerCount + enclos.doneTimerCount > 1 ? 's' : ''
-                          })`
-                        : 'Confirmer reset'
+                        ? t('settings.enclos.resetConfirm', {
+                            count: enclos.activeTimerCount + enclos.doneTimerCount,
+                            plural: enclos.activeTimerCount + enclos.doneTimerCount > 1 ? 's' : '',
+                          })
+                        : t('settings.enclos.resetConfirmEmpty')
                     }
                     tone="danger"
                     onConfirm={enclos.resetAll}
@@ -939,7 +1185,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
                     <Clock className="h-4 w-4 shrink-0 text-zinc-400" />
-                    <span>Marge de sécurité Sérénité (multi-vagues)</span>
+                    <span>{t('settings.enclos.marginHeading')}</span>
                   </h3>
                   <div className="flex items-center gap-1.5">
                     <NumericDraftInput
@@ -948,7 +1194,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       max={500}
                       step={10}
                       liveCommit
-                      ariaLabel="Marge de sécurité multi-vagues en points de sérénité"
+                      ariaLabel={t('settings.enclos.marginAria')}
                       value={enclos.state.serSafetyMargin}
                       onCommit={(val) => enclos.setSerSafetyMargin(val)}
                       className="w-20 rounded border border-white/15 bg-[#13151a] px-2 py-1 text-right font-mono text-xs font-bold text-[#f4f4f5] tabular-nums focus:border-[#f5b82e] focus:outline-none"
@@ -957,10 +1203,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
                 <p className="text-xs text-[#a1a1aa] leading-relaxed">
-                  Appliquée lorsqu&apos;un lot dépasse la zone utile ou nécessite plusieurs vagues,
-                  pour éviter de franchir −2 000, 0 ou +2 000 entre deux retraits.
+                  {t('settings.enclos.marginDesc')}
                 </p>
-                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Valeurs rapides de marge de sécurité">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('settings.enclos.marginPresetsAria')}>
                   {[0, 50, 100, 200, 300].map((v) => {
                     const isMatch = enclos.state.serSafetyMargin === v;
                     return (
@@ -975,7 +1220,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-white'
                         }`}
                       >
-                        {v === 0 ? '0 (off)' : `${v} pts`}
+                        {v === 0 ? t('settings.enclos.marginOff') : `${v} pts`}
                       </button>
                     );
                   })}
@@ -994,12 +1239,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-3">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
                   <HardDrive className="h-4 w-4 shrink-0 text-zinc-400" />
-                  <span>Sauvegarde complète &amp; Restauration (.json)</span>
+                  <span>{t('settings.backup.heading')}</span>
                 </h3>
                 <p className="text-xs text-[#a1a1aa] leading-relaxed">
-                  Sauvegarde intégrale de toutes les espèces (étable, succès et réglages),
-                  distincte de l&apos;import par screenshots de l&apos;onglet{' '}
-                  <PhaseTag phase="stable" />.
+                  {t('settings.backup.descPrefix')} <PhaseTag phase="stable" />.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1008,7 +1251,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
                   >
                     <Download className="h-3.5 w-3.5 text-zinc-400" />
-                    <span>Exporter la sauvegarde (.json)</span>
+                    <span>{t('settings.backup.exportBtn')}</span>
                   </button>
                   <button
                     type="button"
@@ -1016,7 +1259,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
                   >
                     <Upload className="h-3.5 w-3.5 text-zinc-400" />
-                    <span>Restaurer une sauvegarde (.json)</span>
+                    <span>{t('settings.backup.importBtn')}</span>
                   </button>
                   <input
                     ref={fileInputRef}
@@ -1033,9 +1276,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <AlertTriangle className="h-4 w-4 shrink-0 text-zinc-300 mt-0.5" />
                       <div className="space-y-1.5">
                         <p className="font-semibold text-[#f4f4f5]">
-                          Aperçu de <span className="font-mono">{pendingBackup.fileName}</span> —
-                          cet import remplace l&apos;étable, les succès et les réglages des 3
-                          espèces :
+                          {t('settings.backup.previewIntro')}{' '}
+                          <span className="font-mono">{pendingBackup.fileName}</span> —{' '}
+                          {t('settings.backup.previewDesc')}
                         </p>
                         <ul className="flex flex-wrap gap-2 font-mono text-[0.7rem] text-zinc-300">
                           {pendingBackup.speciesSummary.map((s) => (
@@ -1043,7 +1286,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               key={s.id}
                               className="rounded border border-white/10 bg-[#0c0d10] px-2 py-0.5 tabular-nums"
                             >
-                              {s.label} : {s.mounts} montures · {s.achievements} succès
+                              {t('settings.backup.previewRow', {
+                                label: s.label,
+                                mounts: s.mounts,
+                                achievements: s.achievements,
+                              })}
                             </li>
                           ))}
                         </ul>
@@ -1055,14 +1302,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => setPendingBackup(null)}
                         className="rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 font-semibold text-zinc-300 transition hover:border-white/25 hover:text-[#f4f4f5]"
                       >
-                        Annuler
+                        {t('common.cancel')}
                       </button>
                       <button
                         type="button"
                         onClick={confirmRestoreBackup}
                         className="rounded-md border border-white/[0.28] bg-[#27272a] px-3 py-1.5 font-semibold text-[#f4f4f5] transition hover:bg-zinc-700"
                       >
-                        Confirmer la restauration
+                        {t('settings.backup.confirmRestore')}
                       </button>
                     </div>
                   </div>
@@ -1073,11 +1320,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <section className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-2.5">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[#f4f4f5]">
                   <Compass className="h-4 w-4 shrink-0 text-zinc-400" />
-                  <span>Aide &amp; Onboarding</span>
+                  <span>{t('settings.help.heading')}</span>
                 </h3>
                 <p className="text-xs text-[#a1a1aa] leading-relaxed">
-                  Relance à tout moment la visite guidée sur un élevage démo ou la checklist pas-à-pas
-                  pour ta première boucle.
+                  {t('settings.help.desc')}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1089,7 +1335,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
                   >
                     <Play className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
-                    <span>Tour de l&apos;outil (démo)</span>
+                    <span>{t('settings.help.tourBtn')}</span>
                   </button>
                   <button
                     type="button"
@@ -1100,7 +1346,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/30 hover:bg-[#27272a]"
                   >
                     <Compass className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
-                    <span>Checklist 1re boucle</span>
+                    <span>{t('settings.help.checklistBtn')}</span>
                   </button>
                 </div>
               </section>
@@ -1110,7 +1356,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <summary className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 select-none hover:text-[#f4f4f5]">
                   <span className="inline-flex items-center gap-2">
                     <ScrollText className="h-3.5 w-3.5 text-zinc-400" />
-                    <span>Journal des opérations (debug)</span>
+                    <span>{t('settings.log.heading')}</span>
                   </span>
                   <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-400 tabular-nums">
                     {actionLog.length}
@@ -1120,7 +1366,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="border-t border-white/10 p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[0.6875rem] text-zinc-500">
-                      100 dernières opérations de stock (hors mode démo)
+                      {t('settings.log.desc')}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -1132,12 +1378,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {copiedLog ? (
                           <>
                             <Check className="h-3 w-3 text-emerald-400" />
-                            <span>Copié</span>
+                            <span>{t('settings.log.copied')}</span>
                           </>
                         ) : (
                           <>
                             <ClipboardCopy className="h-3 w-3 text-zinc-400" />
-                            <span>Copier le journal</span>
+                            <span>{t('settings.log.copy')}</span>
                           </>
                         )}
                       </button>
@@ -1146,19 +1392,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         disabled={actionLog.length === 0}
                         onClick={() => {
                           clearActionLogEntries();
-                          notifyToast('Journal des opérations vidé.', 'info', false);
+                          notifyToast(t('settings.log.clearedToast'), 'info', false);
                         }}
                         className="inline-flex items-center gap-1 rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.6875rem] font-semibold text-zinc-300 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Trash2 className="h-3 w-3" />
-                        <span>Vider</span>
+                        <span>{t('settings.log.clear')}</span>
                       </button>
                     </div>
                   </div>
 
                   {actionLog.length === 0 ? (
                     <p className="py-2 text-xs text-zinc-500">
-                      Aucune opération enregistrée pour le moment.
+                      {t('settings.log.empty')}
                     </p>
                   ) : (
                     <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
@@ -1175,7 +1421,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 {formatActionLogTime(entry.timestamp)}
                               </span>
                               <span className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 text-[0.625rem] font-semibold text-zinc-300">
-                                {SPECIES_REGISTRY[entry.species]?.labelPlural ?? entry.species}
+                                {getSpeciesName(entry.species, true)}
                               </span>
                               <span className="font-medium text-zinc-200">
                                 {entry.summary}
@@ -1193,7 +1439,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     }`}
                                   >
                                     {d.delta > 0 ? `+${d.delta}` : d.delta} {d.nodeName}{' '}
-                                    {d.sex === 'M' ? '♂' : '♀'} ({d.status === 'fecond' ? 'féc.' : d.status === 'fertile' ? 'n.féc.' : 'sté.'})
+                                    {d.sex === 'M' ? '♂' : '♀'} ({t(`status.${d.status}.short`)})
                                   </span>
                                 ))}
                               </div>
@@ -1215,7 +1461,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               href="https://github.com/kariamoss/elevage-opti"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Dépôt GitHub d'Élevage.opti (nouvel onglet)"
+              aria-label={t('settings.footer.githubAria')}
               className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-zinc-200"
             >
               <svg
@@ -1228,7 +1474,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
               </svg>
-              <span>GitHub</span>
+              <span>{t('app.footer.github')}</span>
             </a>
             <span aria-hidden="true" className="text-white/15">
               ·
@@ -1237,10 +1483,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               href="https://github.com/kariamoss/elevage-opti/issues"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Proposer une suggestion ou signaler un bug sur GitHub Issues (nouvel onglet)"
+              aria-label={t('settings.footer.issuesAria')}
               className="inline-flex items-center gap-1 whitespace-nowrap transition-colors hover:text-zinc-200"
             >
-              <span>Suggestions &amp; bugs</span>
+              <span>{t('app.footer.issues')}</span>
               <span aria-hidden="true" className="text-[10px] opacity-80">
                 ↗
               </span>
@@ -1251,7 +1497,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={onClose}
             className="rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
           >
-            Fermer et appliquer
+            {t('settings.footer.closeBtn')}
           </button>
         </div>
       </div>

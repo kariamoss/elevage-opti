@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
+import { useI18n } from '../../i18n';
 
 interface ConfirmActionButtonProps {
   label: React.ReactNode;
+  icon?: React.ReactNode;
   confirmLabel?: string;
   title?: string;
   ariaLabel?: string;
@@ -14,12 +16,13 @@ interface ConfirmActionButtonProps {
 
 /**
  * Two-step inline confirmation button:
- * First click arms the action for 4s (showing explicit "Confirmer" + "Annuler"),
+ * First click arms the action for 4s (showing explicit Confirm + Cancel),
  * preventing accidental mass deletions or overwrites without blocking modals.
  */
 export const ConfirmActionButton: React.FC<ConfirmActionButtonProps> = ({
   label,
-  confirmLabel = 'Confirmer',
+  icon,
+  confirmLabel,
   title,
   ariaLabel,
   disabled = false,
@@ -27,6 +30,7 @@ export const ConfirmActionButton: React.FC<ConfirmActionButtonProps> = ({
   className = '',
   onConfirm,
 }) => {
+  const { t } = useI18n();
   const [armed, setArmed] = useState(false);
 
   useEffect(() => {
@@ -68,7 +72,7 @@ export const ConfirmActionButton: React.FC<ConfirmActionButtonProps> = ({
           ) : (
             <Check className="h-3 w-3" />
           )}
-          <span>{confirmLabel}</span>
+          <span>{confirmLabel ?? t('common.confirm')}</span>
         </button>
         <button
           type="button"
@@ -76,8 +80,8 @@ export const ConfirmActionButton: React.FC<ConfirmActionButtonProps> = ({
             e.stopPropagation();
             setArmed(false);
           }}
-          aria-label="Annuler la confirmation"
-          title="Annuler"
+          aria-label={t('common.cancelConfirmAria')}
+          title={t('common.cancel')}
           className="inline-flex items-center justify-center rounded-md p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
         >
           <X className="h-3 w-3" />
@@ -98,6 +102,7 @@ export const ConfirmActionButton: React.FC<ConfirmActionButtonProps> = ({
       }}
       className={className}
     >
+      {icon}
       {label}
     </button>
   );

@@ -10,6 +10,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
+import { useI18n } from '../../i18n';
 import { ActiveTab, hasAnyRealStock, useBreedingStore } from '../../store/useBreedingStore';
 import { useEnclosTimers } from '../../store/useEnclosTimersStore';
 import { SpeciesId } from '../../types/breeding';
@@ -32,6 +33,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   const {
     state,
     computedPlan,
+    genetonPlan,
     activeMatingLines,
     cloningPlans,
     canUndo,
@@ -41,9 +43,12 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     setActiveTab,
     resumeGuide,
     updateSpeciesSettings,
+    setPlannerMode,
   } = useBreedingStore();
 
   const enclos = useEnclosTimers();
+  const { locale, t, getMountName, getSpeciesName } = useI18n();
+  const isEn = locale === 'en';
   const guideProgress = state.onboarding.guideProgress;
   const isStockEmpty = !hasAnyRealStock(state);
   const dimOtherNavTabs =
@@ -62,6 +67,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   const ach = state.achievements[sp];
   const stock = state.stocks[sp];
   const settings = state.settings[sp];
+  const isGenetonMode = (settings.plannerMode ?? 'achievements') === 'geneton';
 
   const getAchievementSummary = (speciesId: SpeciesId) => {
     const m = SPECIES_REGISTRY[speciesId];
@@ -86,14 +92,48 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
       const node = meta.byId[id];
       if (!node) continue;
       fecondTotal += sc.fecond.M + sc.fecond.F;
-      const dInfo = computedPlan.demand.byNode[id];
-      const isUsefulFertile =
-        node.generation < 10 &&
-        (dInfo?.isUsefulDownstream ?? (dInfo?.downstreamGrossNeed ?? 0) > 0);
-      if (isUsefulFertile) {
-        fertileTotal += sc.fertile.M + sc.fertile.F;
+      if (!isGenetonMode) {
+        const dInfo = computedPlan.demand.byNode[id];
+        const isUsefulFertile =
+          node.generation < 10 &&
+          (dInfo?.isUsefulDownstream ?? (dInfo?.downstreamGrossNeed ?? 0) > 0);
+        if (isUsefulFertile) {
+          fertileTotal += sc.fertile.M + sc.fertile.F;
+        }
       }
       remainingFecondPool[id] = { M: sc.fecond.M, F: sc.fecond.F };
+    }
+
+    if (isGenetonMode) {
+      const genetonEnclosureTotal = genetonPlan.enclosureItems.reduce(
+        (acc, item) => acc + item.count,
+        0
+      );
+      const genetonPlannedMatings =
+        genetonPlan.summary.productionMatings +
+        genetonPlan.summary.duplicationG9Matings +
+        genetonPlan.summary.duplicationCarrierMatings +
+        genetonPlan.summary.g8FallbackMatings;
+      const genetonCapturesCount = genetonPlan.captureSuggestions
+        .filter((c) => c.urgency === 'immediate')
+        .reduce((acc, c) => acc + c.immediateCount, 0);
+      const genetonExtractCount = genetonPlan.extractions.reduce(
+        (acc, e) => acc + e.count,
+        0
+      );
+      const genetonCloneCount =
+        genetonPlan.cloningPairs.reduce((acc, p) => acc + p.repeatCount, 0) +
+        genetonPlan.carrierCloningPairs.reduce((acc, p) => acc + p.repeatCount, 0) +
+        genetonPlan.mixedCloningPairs.length;
+
+      return {
+        fecondTotal,
+        fertileTotal: genetonEnclosureTotal,
+        urgentCapturesCount: genetonCapturesCount,
+        remainingMatings: genetonPlannedMatings,
+        toDestroyCount: genetonExtractCount,
+        cloneResultCount: genetonCloneCount,
+      };
     }
 
     let remainingMatings = 0;
@@ -145,6 +185,8 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   }, [
     meta,
     stock,
+    isGenetonMode,
+    genetonPlan,
     activeMatingLines,
     computedPlan.demand,
     computedPlan.captureSuggestions,
@@ -190,7 +232,8 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   const activeUndoLabel =
     workspaceMode === 'enclos' ? enclos.lastUndoLabel : lastUndoLabel;
   const activeUndo = workspaceMode === 'enclos' ? enclos.undo : undo;
-  const activeScopeName = workspaceMode === 'enclos' ? 'Enclos' : 'Élevage';
+  const activeScopeName =
+    workspaceMode === 'enclos' ? t('header.workspace.enclosShort') : t('header.workspace.elevage');
 
   interface NavBadgeDef {
     value: number;
@@ -208,11 +251,13 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     {
       id: 'stable',
       stepNum: '1',
-      label: 'Étable',
+      label: t('phase.stable'),
       badges: [
         {
           value: badges.fecondTotal,
-          title: `${badges.fecondTotal} monture(s) féconde(s)`,
+          title: isEn
+            ? `${badges.fecondTotal} breedable mount(s)`
+            : `${badges.fecondTotal} monture(s) féconde(s)`,
           className:
             badges.fecondTotal > 0
               ? 'border border-white/10 bg-[#1a1d24] text-zinc-300'
@@ -222,7 +267,9 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
           ? [
               {
                 value: badges.urgentCapturesCount,
-                title: `${badges.urgentCapturesCount} capture${badges.urgentCapturesCount > 1 ? 's' : ''} G1 urgente${badges.urgentCapturesCount > 1 ? 's' : ''}`,
+                title: isEn
+                  ? `${badges.urgentCapturesCount} urgent G1 capture${badges.urgentCapturesCount > 1 ? 's' : ''}`
+                  : `${badges.urgentCapturesCount} capture${badges.urgentCapturesCount > 1 ? 's' : ''} G1 urgente${badges.urgentCapturesCount > 1 ? 's' : ''}`,
                 className:
                   'inline-flex items-center gap-1 border border-amber-400/35 bg-[#1a1d24] text-amber-300',
                 dotClassName: 'h-1.5 w-1.5 shrink-0 rounded-full bg-[#f5b82e]',
@@ -234,11 +281,13 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     {
       id: 'enclosure',
       stepNum: '2',
-      label: 'Enclos',
+      label: t('phase.enclosure'),
       badges: [
         {
           value: badges.fertileTotal,
-          title: `${badges.fertileTotal} monture(s) non féconde(s)`,
+          title: isEn
+            ? `${badges.fertileTotal} fertile mount(s)`
+            : `${badges.fertileTotal} monture(s) non féconde(s)`,
           className:
             badges.fertileTotal > 0
               ? 'border border-sky-400/25 bg-[#1a1d24] text-sky-300'
@@ -249,11 +298,13 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     {
       id: 'mating',
       stepNum: '3',
-      label: 'Accoupler',
+      label: t('phase.mating'),
       badges: [
         {
           value: badges.remainingMatings,
-          title: `${badges.remainingMatings} accouplement${badges.remainingMatings > 1 ? 's' : ''} réel${badges.remainingMatings > 1 ? 's' : ''} restant${badges.remainingMatings > 1 ? 's' : ''}`,
+          title: isEn
+            ? `${badges.remainingMatings} remaining mating${badges.remainingMatings > 1 ? 's' : ''}`
+            : `${badges.remainingMatings} accouplement${badges.remainingMatings > 1 ? 's' : ''} réel${badges.remainingMatings > 1 ? 's' : ''} restant${badges.remainingMatings > 1 ? 's' : ''}`,
           className:
             badges.remainingMatings > 0
               ? 'border border-white/15 bg-[#1a1d24] text-zinc-100'
@@ -264,20 +315,24 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     {
       id: 'cloning',
       stepNum: '4',
-      label: 'Cloner',
+      label: t('phase.cloning'),
       badges:
         badges.toDestroyCount === 0 && badges.cloneResultCount === 0
           ? [
               {
                 value: 0,
-                title: '0 monture à supprimer / extraire ou cloner',
+                title: isEn
+                  ? '0 mounts to extract or clone'
+                  : '0 monture à supprimer / extraire ou cloner',
                 className: 'border border-white/5 bg-[#1a1d24]/60 text-zinc-500',
               },
             ]
           : [
               {
                 value: badges.toDestroyCount,
-                title: `${badges.toDestroyCount} monture${badges.toDestroyCount > 1 ? 's' : ''} à supprimer / extraire`,
+                title: isEn
+                  ? `${badges.toDestroyCount} mount${badges.toDestroyCount > 1 ? 's' : ''} to release / extract`
+                  : `${badges.toDestroyCount} monture${badges.toDestroyCount > 1 ? 's' : ''} à supprimer / extraire`,
                 className:
                   badges.toDestroyCount > 0
                     ? 'border border-rose-400/25 bg-[#1a1d24] text-rose-300'
@@ -285,7 +340,9 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
               },
               {
                 value: badges.cloneResultCount,
-                title: `${badges.cloneResultCount} monture${badges.cloneResultCount > 1 ? 's' : ''} obtenue${badges.cloneResultCount > 1 ? 's' : ''} par clonage (2 → 1)`,
+                title: isEn
+                  ? `${badges.cloneResultCount} mount${badges.cloneResultCount > 1 ? 's' : ''} obtained via cloning (2 → 1)`
+                  : `${badges.cloneResultCount} monture${badges.cloneResultCount > 1 ? 's' : ''} obtenue${badges.cloneResultCount > 1 ? 's' : ''} par clonage (2 → 1)`,
                 className:
                   badges.cloneResultCount > 0
                     ? 'border border-emerald-400/25 bg-[#1a1d24] text-emerald-300'
@@ -295,15 +352,15 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
     },
     {
       id: 'achievements',
-      label: 'Succès',
+      label: t('header.nav.achievements'),
     },
     {
       id: 'tree',
-      label: 'Arbre',
+      label: t('header.nav.tree'),
     },
     {
       id: 'guide',
-      label: 'Guide',
+      label: t('header.nav.guide'),
     },
   ];
 
@@ -336,7 +393,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                       className="h-4 w-4"
                       fallback={<Sparkles className="h-3 w-3" />}
                     />
-                    Almanax +20%
+                    {t('header.almanax.active')}
                   </span>
                 )}
               </div>
@@ -345,7 +402,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
             {/* Top-level Workspace Switcher: Élevage <-> Enclos & Timers */}
             <div
               role="group"
-              aria-label="Mode principal"
+              aria-label={t('header.workspaceAria')}
               className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#13151a] p-0.5"
             >
               <button
@@ -358,7 +415,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                     : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
                 }`}
               >
-                <span>Élevage</span>
+                <span>{t('header.workspace.elevage')}</span>
               </button>
               <button
                 type="button"
@@ -371,7 +428,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                     : 'border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-[#f4f4f5]'
                 }`}
               >
-                <span>Enclos &amp; Timers</span>
+                <span>{t('header.workspace.enclos')}</span>
                 {(enclos.activeTimerCount > 0 || enclos.doneTimerCount > 0) && (
                   <span
                     className={`rounded border px-1.5 py-0.5 font-mono text-xs font-semibold leading-none tabular-nums ${
@@ -397,9 +454,9 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                 className="grid w-full grid-cols-3 gap-0.5 rounded-lg border border-white/10 bg-[#13151a] p-0.5 sm:flex sm:w-auto sm:items-center"
               >
                 {SPECIES_LIST.map((speciesId) => {
-                  const m = SPECIES_REGISTRY[speciesId];
                   const isActive = state.activeSpecies === speciesId;
                   const summary = getAchievementSummary(speciesId);
+                  const spPlural = getSpeciesName(speciesId, true);
                   return (
                     <button
                       key={speciesId}
@@ -412,9 +469,9 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                       }`}
                     >
                       <span className="truncate sm:hidden">
-                        {speciesId === 'dragodinde' ? 'Drago' : m.labelPlural}
+                        {speciesId === 'dragodinde' ? 'Drago' : spPlural}
                       </span>
-                      <span className="hidden truncate sm:inline">{m.labelPlural}</span>
+                      <span className="hidden truncate sm:inline">{spPlural}</span>
                       <span
                         className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[0.6875rem] font-semibold leading-none tabular-nums sm:px-1.5 sm:text-xs ${
                           isActive
@@ -439,13 +496,13 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-md border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-[0.8125rem] font-semibold text-rose-200 hover:bg-rose-500/30"
                 >
                   <VolumeX className="h-4 w-4" />
-                  Couper le son
+                  {t('settings.enclos.mute')}
                 </button>
               )}
 
               {workspaceMode === 'enclos' && (
                 <div
-                  title="Heure locale"
+                  title={isEn ? 'Local time' : 'Heure locale'}
                   className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-3 py-1.5 font-mono text-[0.8125rem] font-semibold text-zinc-200 tabular-nums"
                 >
                   <Clock className="h-4 w-4 text-zinc-400" />
@@ -459,13 +516,13 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                 onClick={activeUndo}
                 aria-label={
                   activeCanUndo
-                    ? `Annuler (${activeScopeName}) : ${activeUndoLabel}`
-                    : `Annuler (${activeScopeName})`
+                    ? `${t('header.undo.label')} (${activeScopeName}): ${activeUndoLabel}`
+                    : `${t('header.undo.label')} (${activeScopeName})`
                 }
                 title={
                   activeCanUndo
-                    ? `Annuler (${activeScopeName} · Ctrl+Z) : ${activeUndoLabel}`
-                    : `Aucune action récente à annuler (${activeScopeName})`
+                    ? `${t('header.undo.label')} (${activeScopeName} · Ctrl+Z): ${activeUndoLabel}`
+                    : t('header.undo.titleEmpty')
                 }
                 className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[0.8125rem] font-semibold transition ${
                   activeCanUndo
@@ -474,29 +531,25 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                 }`}
               >
                 <Undo2 className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Annuler</span>
+                <span className="hidden sm:inline">{t('header.undo.label')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenSettings}
-                aria-label={
-                  workspaceMode === 'elevage'
-                    ? 'Ouvrir les réglages (Élevage et sauvegarde)'
-                    : 'Ouvrir les réglages (Enclos & Timers et sauvegarde)'
-                }
+                aria-label={t('header.settings.openAria')}
                 className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-3 py-1.5 text-[0.8125rem] font-semibold text-zinc-300 transition hover:border-white/25 hover:bg-[#1a1d24] hover:text-[#f4f4f5]"
               >
                 <Settings className="h-4 w-4 text-zinc-400" />
                 {workspaceMode === 'elevage' ? (
                   <span>
                     <span className="font-mono tabular-nums">
-                      Niv. {settings.parentLevel}
+                      {t('common.lvlShort')} {settings.parentLevel}
                     </span>
-                    <span className="hidden sm:inline"> · Réglages</span>
+                    <span className="hidden sm:inline"> · {t('header.settings.btnShort')}</span>
                   </span>
                 ) : (
-                  <span>Réglages</span>
+                  <span>{t('header.settings.btnShort')}</span>
                 )}
               </button>
             </div>
@@ -507,7 +560,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
         {workspaceMode === 'elevage' && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 py-2">
             <nav
-              aria-label="Phases du cycle d'élevage"
+              aria-label={t('header.nav.phasesAria')}
               className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap lg:flex-nowrap sm:items-center sm:gap-1.5 xl:gap-2"
             >
               {navItems.map((item) => {
@@ -556,7 +609,11 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
                       <span className="truncate">{item.label}</span>
                       {item.id === 'guide' && showGuideProgressPill && (
                         <span
-                          title={`Reprendre le Guide (Ch. 0${guideProgress?.lastChapter ?? 1})`}
+                          title={
+                            isEn
+                              ? `Resume Guide (Ch. 0${guideProgress?.lastChapter ?? 1})`
+                              : `Reprendre le Guide (Ch. 0${guideProgress?.lastChapter ?? 1})`
+                          }
                           className="rounded border border-white/20 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[0.6875rem] font-bold leading-none text-zinc-200 tabular-nums"
                         >
                           {visitedGuideCount}/3
@@ -589,7 +646,7 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('achievements')}
-                title="Voir le détail des succès G1 à G10"
+                title={isEn ? 'View G1 to G10 achievements' : 'Voir le détail des succès G1 à G10'}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#13151a] px-2.5 py-1.5 font-mono text-xs text-zinc-300 tabular-nums transition hover:border-white/25 hover:text-[#f4f4f5]"
               >
                 <DofusAssetIcon
@@ -610,44 +667,57 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
 
               {/* Explicit Global Target Control */}
               <div data-tutorial="goal-selector" className="flex items-center gap-1.5">
-                {focusedNode ? (
+                {focusedNode && !isGenetonMode ? (
                   <button
                     type="button"
                     onClick={() =>
                       updateSpeciesSettings({ targetNodeId: null, targetGeneration: null })
                     }
-                    title="Réinitialiser le ciblage de monture"
+                    title={t('header.goal.clearTargetAria')}
                     className="inline-flex items-center gap-1 rounded-md border border-white/[0.28] bg-[#27272a] px-2.5 py-1.5 text-xs font-semibold text-[#f4f4f5] hover:bg-zinc-700"
                   >
                     <Crosshair className="h-3.5 w-3.5 text-zinc-300" />
-                    <span>Cible : {focusedNode.name}</span>
+                    <span>{t('header.goal.targetChip', { name: getMountName(focusedNode) })}</span>
                     <X className="h-3.5 w-3.5 text-zinc-400" />
                   </button>
                 ) : (
                   <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
-                    <span className="font-semibold">Objectif :</span>
+                    <span className="font-semibold">{t('header.goal.label')} :</span>
                     <select
-                      aria-label="Limiter l'objectif global à une génération"
-                      value={settings.targetGeneration ?? 10}
+                      aria-label={t('header.goal.label')}
+                      value={isGenetonMode ? 'geneton' : String(settings.targetGeneration ?? 10)}
                       onChange={(e) => {
-                        const v = Number(e.target.value);
+                        const raw = e.target.value;
+                        if (raw === 'geneton') {
+                          setPlannerMode('geneton');
+                          return;
+                        }
+                        const v = Number(raw);
                         updateSpeciesSettings({
+                          plannerMode: 'achievements',
                           targetNodeId: null,
                           targetGeneration: v === 10 ? null : v,
                         });
                       }}
                       className={`rounded-md border px-2.5 py-1 font-mono text-xs font-semibold focus:border-amber-400 focus:outline-none ${
-                        settings.targetGeneration !== null
+                        isGenetonMode
+                          ? 'border-amber-400/45 bg-amber-400/15 text-amber-200'
+                          : settings.targetGeneration !== null
                           ? 'border-white/[0.28] bg-[#27272a] text-[#f4f4f5]'
                           : 'border-white/10 bg-[#13151a] text-zinc-200'
                       }`}
                     >
-                      <option value={10}>G10 (Tous)</option>
-                      {[2, 3, 4, 5, 6, 7, 8, 9].map((g) => (
-                        <option key={g} value={g}>
-                          ≤G{g}
-                        </option>
-                      ))}
+                      <optgroup label={t('header.goal.groupAchievements')}>
+                        <option value="10">{isEn ? 'G10 (All)' : 'G10 (Tous)'}</option>
+                        {[2, 3, 4, 5, 6, 7, 8, 9].map((g) => (
+                          <option key={g} value={String(g)}>
+                            ≤G{g}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label={t('header.goal.groupYield')}>
+                        <option value="geneton">{t('header.goal.geneton')}</option>
+                      </optgroup>
                     </select>
                   </label>
                 )}

@@ -1,5 +1,6 @@
 ﻿import React from 'react';
 import { MountNode, Sex, SpeciesId } from '../../types/breeding';
+import { useI18n } from '../../i18n';
 import { DofusAssetIcon } from './DofusAssetIcon';
 import { SexIcon } from './SexIcon';
 
@@ -57,6 +58,9 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
   starred = false,
   onClick,
 }) => {
+  const { getMountName, formatStats, t } = useI18n();
+  const displayName = getMountName(node);
+  const displayStats = node.stats.map((s) => formatStats(s)).join(' · ');
   const Wrapper = onClick ? 'button' : 'span';
 
   const variantClasses =
@@ -72,7 +76,7 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
     <Wrapper
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      title={`${node.name} (G${node.generation}) — ${node.stats.join(' · ')}`}
+      title={`${displayName} (G${node.generation}) — ${displayStats}`}
       className={variantClasses}
     >
       <MountIcon
@@ -85,10 +89,10 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
           G{node.generation}
         </span>
       )}
-      <span className="truncate">{node.name}</span>
+      <span className="truncate">{displayName}</span>
       {sex && (
         <span
-          aria-label={sex === 'M' ? 'Mâle' : 'Femelle'}
+          aria-label={sex === 'M' ? t('sex.male') : t('sex.female')}
           className={`ml-0.5 inline-flex items-center justify-center rounded px-1.5 py-0.5 leading-none ${
             sex === 'M'
               ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/40'
@@ -99,7 +103,7 @@ export const MountBadge: React.FC<MountBadgeProps> = ({
         </span>
       )}
       {starred && (
-        <span className="text-amber-300" title="Succès de naissance manquant">
+        <span className="text-amber-300" title={t('common.missingAchievementStar')}>
           ★
         </span>
       )}

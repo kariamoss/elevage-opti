@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { CaptureTravelCommands } from '../../data';
+import { useI18n } from '../../i18n';
 import { useBreedingStore } from '../../store/useBreedingStore';
 
 interface CaptureTravelCommandProps {
@@ -13,6 +14,7 @@ interface CaptureTravelCommandProps {
  */
 export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ travel }) => {
   const { notifyToast } = useBreedingStore();
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -32,13 +34,9 @@ export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ trav
         window.clearTimeout(timerRef.current);
       }
       timerRef.current = window.setTimeout(() => setCopied(false), 2000);
-      notifyToast(`Commande copiée : ${travel.copy}`, 'success', false);
+      notifyToast(t('common.commandCopied', { cmd: travel.copy }), 'success', false);
     } catch {
-      notifyToast(
-        'Accès au presse-papiers refusé : copie impossible automatiquement.',
-        'error',
-        false
-      );
+      notifyToast(t('common.clipboardDenied'), 'error', false);
     }
   };
 
@@ -46,8 +44,8 @@ export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ trav
     <button
       type="button"
       onClick={handleCopy}
-      title={`Cliquer pour copier : ${travel.copy}`}
-      aria-label={`Copier la commande de trajet ${travel.display}`}
+      title={t('common.copyCommandTitle', { cmd: travel.copy })}
+      aria-label={t('common.copyCommandAria', { cmd: travel.display })}
       className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-semibold tabular-nums transition ${
         copied
           ? 'border-emerald-400/45 bg-[#1a1d24] text-emerald-200'
@@ -61,7 +59,9 @@ export const CaptureTravelCommand: React.FC<CaptureTravelCommandProps> = ({ trav
       )}
       <span className="truncate">{travel.display}</span>
       {copied && (
-        <span className="font-sans text-[0.625rem] font-semibold text-emerald-300">Copié</span>
+        <span className="font-sans text-[0.625rem] font-semibold text-emerald-300">
+          {t('common.copied')}
+        </span>
       )}
     </button>
   );

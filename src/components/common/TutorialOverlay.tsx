@@ -13,6 +13,7 @@ import {
 import { ActiveTab, OnboardingStatus, StableSubTab } from '../../store/useBreedingStore';
 import { WorkspaceMode } from '../layout/UnifiedHeader';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { useI18n } from '../../i18n';
 import { SpeciesId } from '../../types/breeding';
 import { CaptureUrgency } from '../../types/breeding';
 import { URGENCY_BADGE_CONFIG } from '../phases/StablePhase';
@@ -24,15 +25,20 @@ export type TutorialSessionSource = 'first_visit' | 'replay_empty' | 'replay_wit
 interface TutorialLegendItem {
   urgency: CaptureUrgency;
   label: string;
+  labelEn: string;
   description: string;
+  descriptionEn: string;
 }
 
 interface TutorialStepDef {
   id: string;
   title: string;
+  titleEn: string;
   body: string;
+  bodyEn: string;
   legend?: readonly TutorialLegendItem[];
   optimizationNote?: string;
+  optimizationNoteEn?: string;
   actionHint?: string;
   targetSelector: string;
   requiredSelectors?: readonly string[];
@@ -50,7 +56,10 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'species',
     title: 'Espèces & Objectif',
+    titleEn: 'Species & Goal',
     body: 'Un élevage Muldo fictif est chargé pour la visite. Bascule entre Dragodindes, Muldos et Volkornes : chaque espèce garde son stock, ses succès G1–G10 et son objectif de génération.',
+    bodyEn:
+      'A sample Seemyool stable is loaded for this tour. Switch between Dragoturkeys, Seemyools, and Rhineetles: each species keeps its own stock, G1–G10 achievements, and generation goal.',
     targetSelector: '[data-tutorial="species-switcher"], [data-tutorial="goal-selector"]',
     mobileTargetSelector: '[data-tutorial="species-switcher"]',
     multiCutout: true,
@@ -61,7 +70,10 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'stable-inventory',
     title: '1. Étable — Stock & import',
+    titleEn: '1. Stable — Stock & import',
     body: 'Saisis tes Fécondes, Non fécondes et Stériles avec − / +, ou clique sur « Importer » pour charger ton étable entière via un screenshot envoyé à une IA (ChatGPT, Gemini…).',
+    bodyEn:
+      'Enter your Breedable, Fertile, and Sterile mounts with − / +, or click "Import" to load your entire stable from a screenshot sent to an AI (ChatGPT, Gemini…).',
     targetSelector: '[data-tutorial="stable-inventory-section"]',
     requiredSelectors: ['[data-tutorial="stable-inventory-section"]'],
     requiredWorkspace: 'elevage',
@@ -72,22 +84,31 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'stable-captures',
     title: '1. Étable → Captures G1',
+    titleEn: '1. Stable → G1 Captures',
     body: 'Liste les sauvages G1 qui te manquent selon ton stock, triées par priorité pour débloquer ton prochain cycle.',
+    bodyEn:
+      'Lists the wild G1s missing from your stock, sorted by priority to unlock your next breeding cycle.',
     legend: [
       {
         urgency: 'immediate',
         label: 'Urgent',
+        labelEn: 'Urgent',
         description: 'débloque un couple prêt.',
+        descriptionEn: 'unlocks a ready pair.',
       },
       {
         urgency: 'pipeline',
         label: 'Relais G2+',
+        labelEn: 'G2+ Relay',
         description: 'évite une pénurie G2+.',
+        descriptionEn: 'prevents a G2+ shortage.',
       },
       {
         urgency: 'longterm',
         label: 'À terme',
+        labelEn: 'Later',
         description: 'pour la suite de l’arbre.',
+        descriptionEn: 'for the rest of the tree.',
       },
     ],
     targetSelector:
@@ -103,8 +124,14 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'enclosure',
     title: '2. Enclos — Monter & Passer en Fécondes',
+    titleEn: '2. Paddock — Train & Mark Breedable',
     body: 'Seules les Non fécondes encore utiles sont listées ici. Dès qu’elles sont prêtes en jeu, clique sur « Passer en Fécondes » pour lancer la vague d’accouplements.',
-    optimizationNote: 'Les non fécondes inutiles sont automatiquement envoyées vers « À extraire » en 4 Cloner.',
+    bodyEn:
+      'Only still-useful Fertile mounts are listed here. Once they are ready in game, click "Mark all Breedable" to kick off the mating wave.',
+    optimizationNote:
+      'Les non fécondes inutiles sont automatiquement envoyées vers « À extraire » en 4 Cloner.',
+    optimizationNoteEn:
+      'Unneeded Fertile mounts are automatically routed to "To extract" in 4 Clone.',
     targetSelector: '[data-tutorial="enclosure-promote-section"]',
     requiredSelectors: ['[data-tutorial="enclosure-promote-section"]'],
     requiredWorkspace: 'elevage',
@@ -114,8 +141,14 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'mating',
     title: '3. Accoupler — Couples optimaux',
+    titleEn: '3. Mate — Optimal pairs',
     body: 'Enregistre tes succès (+1 ♂, +1 ♀) ou tes échecs (+1 Échec). Les stocks, les succès et la réoptimisation automatique des couples restants se mettent à jour instantanément.',
-    optimizationNote: 'Les paires affichées maximisent le nombre de succès débloqués en un minimum de cycles.',
+    bodyEn:
+      'Log your successes (+1 ♂, +1 ♀) or failures (+1 Fail). Stock, achievements, and remaining pair optimization update instantly.',
+    optimizationNote:
+      'Les paires affichées maximisent le nombre de succès débloqués en un minimum de cycles.',
+    optimizationNoteEn:
+      'Displayed pairs maximize achievements unlocked in the fewest breeding cycles.',
     targetSelector: '[data-tutorial="mating-first-group"]',
     requiredSelectors: ['[data-tutorial="mating-first-group"]'],
     requiredWorkspace: 'elevage',
@@ -125,9 +158,14 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'cloning',
     title: '4. Cloner — Extraire & cloner',
+    titleEn: '4. Clone — Extract & clone',
     body: 'Après accouplement, tes parents deviennent Stériles. Extrais d’abord le bloc « À extraire », puis clone le bloc vert « Paires à cloner ».',
+    bodyEn:
+      'After mating, both parents become Sterile. Clear the "To extract" block first, then clone the green "Pairs to clone" block.',
     optimizationNote:
       'Aucune couleur utile supprimée : chaque monture est vérifiée sur l’ensemble des croisements des générations suivantes — seuls les surplus stériles et les couleurs qui ne servent plus à aucun succès partent à l’extraction.',
+    optimizationNoteEn:
+      'No useful color is ever discarded: every mount is checked against all recipes in later generations — only sterile surpluses and finished colors go to extraction.',
     targetSelector: '[data-tour="cloning-destroy-block"], [data-tour="cloning-pairs-block"]',
     requiredSelectors: ['[data-tour="cloning-destroy-block"]', '[data-tour="cloning-pairs-block"]'],
     fallbackTargetSelector: '[data-tour="cloning-header"]',
@@ -139,7 +177,10 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'achievements-tree',
     title: 'Succès & Arbre généalogique',
+    titleEn: 'Achievements & Lineage Tree',
     body: 'Suis ta progression G1–G10 dans « Succès » (avec ciblage d’une monture précise) et explore les recettes parents/descendants optimales dans « Arbre ».',
+    bodyEn:
+      'Track your G1–G10 progress in "Achievements" (including focusing a specific mount) and explore optimal parent/offspring recipes in "Tree".',
     targetSelector: '[data-tutorial="nav-achievements"], [data-tutorial="nav-tree"]',
     requiredSelectors: ['[data-tutorial="nav-achievements"]', '[data-tutorial="nav-tree"]'],
     requiredWorkspace: 'elevage',
@@ -149,7 +190,10 @@ export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
     id: 'enclos-timers',
     title: 'Enclos & Timers',
+    titleEn: 'Paddocks & Timers',
     body: 'Bascule ici pour suivre tes 6 enclos en direct : jauges, paliers de carburants, vagues de sérénité et alarmes sonores de fin de timer.',
+    bodyEn:
+      'Switch here to track all 6 paddocks live: gauges, fuel tiers, serenity waves, and audio alarms when timers end.',
     targetSelector: '[data-tutorial="workspace-mode-enclos"]',
     requiredSelectors: ['[data-tutorial="workspace-mode-enclos"]'],
     requiredWorkspace: 'elevage',
@@ -220,6 +264,8 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
   onChooseKeepDemo,
   onChooseRestoreBackup,
 }) => {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
   const step = TUTORIAL_STEPS[stepIndex] ?? TUTORIAL_STEPS[0];
   const maskId = useId();
   const [displayed, setDisplayed] = useState<DisplayedTourState | null>(null);
@@ -608,28 +654,31 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     const welcomeChoices = [
       {
         id: 'beginner',
-        title: "Débuter l'élevage",
-        meta: 'Guide + checklist',
-        description:
-          "Je découvre l'élevage ou je pars de zéro : bases interactives en 3 chapitres, puis visite guidée ou checklist en parallèle du jeu.",
+        title: isEn ? 'Start breeding' : "Débuter l'élevage",
+        meta: isEn ? 'Guide + checklist' : 'Guide + checklist',
+        description: isEn
+          ? 'I am new to breeding or starting from scratch: 3 interactive guide chapters, then a guided tour or step-by-step checklist alongside the game.'
+          : "Je découvre l'élevage ou je pars de zéro : bases interactives en 3 chapitres, puis visite guidée ou checklist en parallèle du jeu.",
         icon: <Compass className="h-4 w-4 shrink-0 text-[#f5b82e]" aria-hidden="true" />,
         onSelect: onStartBeginnerGuide,
       },
       {
         id: 'tour',
-        title: "Découvrir l'outil",
-        meta: '~1 min · visite guidée',
-        description:
-          "Je connais l'élevage, guide-moi clic par clic sur un élevage démo pré-rempli.",
+        title: isEn ? 'Discover the tool' : "Découvrir l'outil",
+        meta: isEn ? '~1 min · guided tour' : '~1 min · visite guidée',
+        description: isEn
+          ? 'I already know breeding — walk me click by click through a pre-filled demo stable.'
+          : "Je connais l'élevage, guide-moi clic par clic sur un élevage démo pré-rempli.",
         icon: <Play className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />,
         onSelect: onStartToolTour,
       },
       {
         id: 'direct',
-        title: "Accéder directement à l'outil",
-        meta: 'immédiat',
-        description:
-          "J'ai déjà mes montures, j'ouvre une étable vierge pour importer ou saisir mon stock.",
+        title: isEn ? 'Go straight to the tool' : "Accéder directement à l'outil",
+        meta: isEn ? 'instant' : 'immédiat',
+        description: isEn
+          ? 'I already have my mounts — open an empty stable to import or enter my stock.'
+          : "J'ai déjà mes montures, j'ouvre une étable vierge pour importer ou saisir mon stock.",
         icon: <Warehouse className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />,
         onSelect: onDismissOnboarding,
       },
@@ -661,10 +710,12 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                   id="onboarding-welcome-title"
                   className="text-base font-bold leading-snug text-[#f4f4f5]"
                 >
-                  Bienvenue sur Élevage.opti
+                  {isEn ? 'Welcome to Élevage.opti' : 'Bienvenue sur Élevage.opti'}
                 </h2>
                 <p className="mt-0.5 text-xs text-[#a1a1aa]">
-                  Choisis ton point de départ pour l&apos;élevage Dofus.
+                  {isEn
+                    ? 'Choose your starting point for Dofus breeding.'
+                    : "Choisis ton point de départ pour l'élevage Dofus."}
                 </p>
               </div>
             </div>
@@ -672,7 +723,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
             <button
               type="button"
               onClick={onDismissOnboarding}
-              aria-label="Fermer et accéder directement à l'outil"
+              aria-label={
+                isEn
+                  ? 'Close and go straight to the tool'
+                  : "Fermer et accéder directement à l'outil"
+              }
               className="rounded-md border border-white/10 bg-[#13151a] p-1.5 text-zinc-400 transition hover:border-white/25 hover:bg-[#27272a] hover:text-[#f4f4f5]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -719,7 +774,9 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
               onClick={onExploreDemoFree}
               className="text-xs text-[#a1a1aa] underline decoration-white/25 underline-offset-4 transition hover:text-[#f4f4f5]"
             >
-              Ou explorer librement l&apos;élevage démo sans tutoriel
+              {isEn
+                ? 'Or freely explore the demo stable without a tutorial'
+                : "Ou explorer librement l'élevage démo sans tutoriel"}
             </button>
           </div>
         </div>
@@ -750,7 +807,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 <Check className="h-4 w-4" aria-hidden="true" />
               </div>
               <h2 id="tutorial-choice-title" className="text-sm font-bold text-[#f4f4f5]">
-                Visite terminée
+                {isEn ? 'Tour finished' : 'Visite terminée'}
               </h2>
             </div>
 
@@ -760,13 +817,17 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
               className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1 text-[0.7rem] font-semibold text-zinc-300 transition hover:border-white/25 hover:text-white"
             >
               <RotateCcw className="h-3 w-3" aria-hidden="true" />
-              Revoir
+              {isEn ? 'Replay' : 'Revoir'}
             </button>
           </div>
 
           <p className="text-xs leading-relaxed text-zinc-300">
             {isBackupReplay
-              ? 'Tes données personnelles ont été mises de côté pendant la visite. Tu peux les restaurer maintenant ou repartir à zéro.'
+              ? isEn
+                ? 'Your personal data was safely backed up during the tour. Restore it now or start fresh.'
+                : 'Tes données personnelles ont été mises de côté pendant la visite. Tu peux les restaurer maintenant ou repartir à zéro.'
+              : isEn
+              ? 'The Seemyool data shown is sample data. Choose whether to start from an empty stable with your own mounts or keep exploring this demo.'
               : 'Les données Muldo affichées sont fictives. Choisis si tu veux repartir d’une étable vierge pour tes propres montures ou continuer avec cet exemple.'}
           </p>
 
@@ -780,7 +841,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 >
                   <span className="inline-flex items-center gap-2">
                     <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Revenir à mes données</span>
+                    <span>{isEn ? 'Restore my data' : 'Revenir à mes données'}</span>
                   </span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
@@ -789,7 +850,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                   onClick={() => onChooseStartChecklist('dragodinde')}
                   className="flex w-full items-center justify-between gap-3 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a]"
                 >
-                  <span>Lancer ma 1re boucle (étable vierge + Checklist)</span>
+                  <span>
+                    {isEn
+                      ? 'Start my first loop (empty stable + Checklist)'
+                      : 'Lancer ma 1re boucle (étable vierge + Checklist)'}
+                  </span>
                   <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 </button>
                 <button
@@ -797,7 +862,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                   onClick={() => onChooseReset('dragodinde')}
                   className="flex w-full items-center justify-between gap-3 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-[#27272a]"
                 >
-                  <span>Étable vierge sans checklist</span>
+                  <span>
+                    {isEn
+                      ? 'Empty stable without checklist'
+                      : 'Étable vierge sans checklist'}
+                  </span>
                   <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 </button>
               </>
@@ -810,7 +879,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 >
                   <span className="inline-flex items-center gap-2">
                     <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Lancer ma 1re boucle (étable vierge + Checklist)</span>
+                    <span>
+                      {isEn
+                        ? 'Start my first loop (empty stable + Checklist)'
+                        : 'Lancer ma 1re boucle (étable vierge + Checklist)'}
+                    </span>
                   </span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
@@ -822,7 +895,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 >
                   <span className="inline-flex items-center gap-2">
                     <RotateCcw className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
-                    <span>Étable vierge sans checklist</span>
+                    <span>
+                      {isEn
+                        ? 'Empty stable without checklist'
+                        : 'Étable vierge sans checklist'}
+                    </span>
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 </button>
@@ -834,7 +911,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 >
                   <span className="inline-flex items-center gap-2">
                     <Play className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
-                    <span>Continuer sur les données démo</span>
+                    <span>
+                      {isEn
+                        ? 'Continue with demo data'
+                        : 'Continuer sur les données démo'}
+                    </span>
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 </button>
@@ -952,7 +1033,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
               id="tutorial-step-title"
               className="text-sm font-bold leading-snug text-[#f4f4f5]"
             >
-              {renderWithPhaseTags(shownStep.title, 'bare')}
+              {renderWithPhaseTags(isEn ? shownStep.titleEn : shownStep.title, 'bare')}
             </h2>
           </div>
 
@@ -963,8 +1044,8 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
             <button
               type="button"
               onClick={onSkipToChoice}
-              aria-label="Passer le tutoriel"
-              title="Passer le tutoriel (Échap)"
+              aria-label={isEn ? 'Skip tutorial' : 'Passer le tutoriel'}
+              title={isEn ? 'Skip tutorial (Esc)' : 'Passer le tutoriel (Échap)'}
               className="rounded p-1 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -973,7 +1054,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
         </div>
 
         <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
-          {renderWithPhaseTags(shownStep.body)}
+          {renderWithPhaseTags(isEn ? shownStep.bodyEn : shownStep.body)}
         </p>
 
         {shownStep.legend && (
@@ -989,9 +1070,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                     {badge.dotClassName && (
                       <span className={badge.dotClassName} aria-hidden="true" />
                     )}
-                    <span>{item.label}</span>
+                    <span>{isEn ? item.labelEn : item.label}</span>
                   </span>
-                  <span className="text-zinc-400">{item.description}</span>
+                  <span className="text-zinc-400">
+                    {isEn ? item.descriptionEn : item.description}
+                  </span>
                 </li>
               );
             })}
@@ -1001,7 +1084,13 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
         {shownStep.optimizationNote && (
           <p className="mt-1.5 flex items-start gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[0.6875rem] leading-snug text-emerald-200">
             <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" aria-hidden="true" />
-            <span>{renderWithPhaseTags(shownStep.optimizationNote)}</span>
+            <span>
+              {renderWithPhaseTags(
+                isEn
+                  ? shownStep.optimizationNoteEn ?? shownStep.optimizationNote
+                  : shownStep.optimizationNote
+              )}
+            </span>
           </p>
         )}
 
@@ -1010,11 +1099,11 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
             <button
               type="button"
               onClick={() => onStepChange(shownStepIndex - 1)}
-              aria-label="Étape précédente"
+              aria-label={isEn ? 'Previous step' : 'Étape précédente'}
               className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-white/25 hover:text-white"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Précédent</span>
+              <span>{isEn ? 'Previous' : 'Précédent'}</span>
             </button>
           )}
           <button
@@ -1022,12 +1111,18 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
             onClick={onSkipToChoice}
             className="rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-200"
           >
-            Passer
+            {isEn ? 'Skip' : 'Passer'}
           </button>
           <button
             type="button"
             disabled={isNextLocked}
-            title={isNextLocked ? 'Clique sur le bouton surligné pour continuer' : undefined}
+            title={
+              isNextLocked
+                ? isEn
+                  ? 'Click the highlighted button to continue'
+                  : 'Clique sur le bouton surligné pour continuer'
+                : undefined
+            }
             onClick={() => {
               if (isNextLocked) return;
               if (isLastStep) {
@@ -1042,7 +1137,15 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
                 : 'bg-[#f5b82e] text-[#0c0d10] hover:bg-[#f7c54d]'
             }`}
           >
-            <span>{isLastStep ? 'Terminer' : 'Suivant'}</span>
+            <span>
+              {isLastStep
+                ? isEn
+                  ? 'Finish'
+                  : 'Terminer'
+                : isEn
+                ? 'Next'
+                : 'Suivant'}
+            </span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>

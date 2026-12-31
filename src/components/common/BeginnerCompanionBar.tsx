@@ -7,6 +7,7 @@ import {
   useBreedingStore,
 } from '../../store/useBreedingStore';
 import { WorkspaceMode } from '../layout/UnifiedHeader';
+import { useI18n } from '../../i18n';
 import { renderWithPhaseTags } from './PhaseTag';
 
 interface BeginnerCompanionBarProps {
@@ -16,76 +17,118 @@ interface BeginnerCompanionBarProps {
 
 interface CompanionStepDef {
   shortTitle: string;
+  shortTitleEn: string;
   title: string;
+  titleEn: string;
   inGame: string;
+  inGameEn: string;
   inTool: string;
+  inToolEn: string;
   primaryLabel: string;
+  primaryLabelEn: string;
   targetWorkspace: WorkspaceMode;
   targetTab?: ActiveTab;
   targetStableSubTab?: StableSubTab;
   secondaryWorkspaceLabel?: string;
+  secondaryWorkspaceLabelEn?: string;
   guideLabel: string;
+  guideLabelEn: string;
   guideChapter: GuideChapterNumber;
 }
 
 const COMPANION_STEPS: readonly CompanionStepDef[] = [
   {
     shortTitle: 'Capturer G1',
+    shortTitleEn: 'Capture G1',
     title: 'Capturer tes premières G1',
+    titleEn: 'Capture your first G1s',
     inGame:
       'Équipe un filet, capture 2–4 montures sauvages G1 (copie la commande /travel dans Captures G1 et colle-la dans le chat Dofus).',
+    inGameEn:
+      'Equip a net and capture 2–4 wild G1 mounts (copy the /travel command in G1 Captures and paste it in Dofus chat).',
     inTool: 'Clique +1 Enclos dans 1 Étable → Captures G1 (ou importe ton étable).',
+    inToolEn: 'Click +1 Paddock in 1 Stable → G1 Captures (or import your stable).',
     primaryLabel: 'Aller à 1 Étable (Captures G1)',
+    primaryLabelEn: 'Go to 1 Stable (G1 Captures)',
     targetWorkspace: 'elevage',
     targetTab: 'stable',
     targetStableSubTab: 'captures',
     guideLabel: 'Revoir Ch. 01',
+    guideLabelEn: 'Review Ch. 01',
     guideChapter: 1,
   },
   {
     shortTitle: 'Monter Féconde',
+    shortTitleEn: 'Train Breedable',
     title: 'Monter en enclos jusqu’à Féconde',
+    titleEn: 'Train in paddock until Breedable',
     inGame:
       'Place tes Non fécondes en enclos et remplis Endurance, Maturité et Amour à 20 000 (2 jauges actives max).',
+    inGameEn:
+      'Place your Fertile mounts in a paddock and fill Stamina, Maturity, and Love to 20,000 (2 active gauges max).',
     inTool: 'Suis tes durées d’enclos dans Enclos & Timers, puis clique ✓ Féconde dans 2 Enclos.',
+    inToolEn:
+      'Track paddock durations in Paddocks & Timers, then click ✓ Breedable in 2 Paddock.',
     primaryLabel: 'Aller à 2 Enclos',
+    primaryLabelEn: 'Go to 2 Paddock',
     targetWorkspace: 'elevage',
     targetTab: 'enclosure',
     secondaryWorkspaceLabel: 'Enclos & Timers',
+    secondaryWorkspaceLabelEn: 'Paddocks & Timers',
     guideLabel: 'Simulateur Ch. 02',
+    guideLabelEn: 'Simulator Ch. 02',
     guideChapter: 2,
   },
   {
     shortTitle: '1er accouplement',
+    shortTitleEn: 'First mating',
     title: 'Faire ton 1er accouplement',
+    titleEn: 'Run your first mating',
     inGame: 'Accouple la paire recommandée en tête de liste (les deux parents deviennent Stériles).',
+    inGameEn: 'Mate the top recommended pair (both parents become Sterile).',
     inTool: 'Clique le résultat obtenu (♂, ♀ ou Échec) dans 3 Accoupler.',
+    inToolEn: 'Click the outcome (♂, ♀, or Fail) in 3 Mate.',
     primaryLabel: 'Aller à 3 Accoupler',
+    primaryLabelEn: 'Go to 3 Mate',
     targetWorkspace: 'elevage',
     targetTab: 'mating',
     guideLabel: 'Règles Ch. 03',
+    guideLabelEn: 'Rules Ch. 03',
     guideChapter: 3,
   },
   {
     shortTitle: 'Extraire & Cloner',
+    shortTitleEn: 'Extract & Clone',
     title: 'Extraire les inutiles & cloner 2 → 1',
+    titleEn: 'Extract unneeded & clone 2 → 1',
     inGame:
       'Extrais d’abord les montures terminées en carburants, puis clone les paires stériles restantes (2 → 1).',
+    inGameEn:
+      'Extract unneeded mounts into fuel first, then clone the remaining sterile pairs (2 → 1).',
     inTool: 'Valide tes extractions et clonages dans 4 Cloner.',
+    inToolEn: 'Confirm your extractions and clones in 4 Clone.',
     primaryLabel: 'Aller à 4 Cloner',
+    primaryLabelEn: 'Go to 4 Clone',
     targetWorkspace: 'elevage',
     targetTab: 'cloning',
     guideLabel: 'Labo clonage Ch. 03',
+    guideLabelEn: 'Cloning lab Ch. 03',
     guideChapter: 3,
   },
   {
     shortTitle: 'Boucle prête',
+    shortTitleEn: 'Loop ready',
     title: 'Boucle d’élevage prête !',
+    titleEn: 'Breeding loop ready!',
     inGame: '',
+    inGameEn: '',
     inTool: '',
+    inToolEn: '',
     primaryLabel: 'Terminer la checklist',
+    primaryLabelEn: 'Finish checklist',
     targetWorkspace: 'elevage',
     guideLabel: 'Revoir le guide',
+    guideLabelEn: 'Review guide',
     guideChapter: 1,
   },
 ];
@@ -107,6 +150,8 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
     triggerCelebration,
     notifyToast,
   } = useBreedingStore();
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
 
   const currentStep = Math.min(4, Math.max(0, state.onboarding.beginnerStep));
   const isCollapsed = state.onboarding.beginnerCollapsed === true;
@@ -165,17 +210,31 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
       completedGenerations: [],
       completedSpecies: false,
       title: isLoopComplete
-        ? 'Boucle d’élevage prête !'
+        ? isEn
+          ? 'Breeding loop ready!'
+          : 'Boucle d’élevage prête !'
+        : isEn
+        ? `Step ${validatedStepIndex + 1} completed`
         : `Étape ${validatedStepIndex + 1} validée`,
       subtitle: isLoopComplete
-        ? 'Étapes 1 à 4 terminées'
+        ? isEn
+          ? 'Steps 1 to 4 completed'
+          : 'Étapes 1 à 4 terminées'
+        : isEn
+        ? COMPANION_STEPS[validatedStepIndex]?.shortTitleEn
         : COMPANION_STEPS[validatedStepIndex]?.shortTitle,
       accentColors: isLoopComplete ? ['#f5b82e', '#34d399'] : ['#34d399', '#f5b82e'],
       anchor,
       hideBanner: true,
     });
     if (isLoopComplete) {
-      notifyToast('Boucle d’élevage prête ! Étapes 1 à 4 terminées.', 'success', false);
+      notifyToast(
+        isEn
+          ? 'Breeding loop ready! Steps 1 to 4 completed.'
+          : 'Boucle d’élevage prête ! Étapes 1 à 4 terminées.',
+        'success',
+        false
+      );
     }
   };
 
@@ -240,17 +299,19 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
   if (isCollapsed) {
     return (
       <section
-        aria-label="Checklist débutant (réduite)"
+        aria-label={isEn ? 'Beginner checklist (collapsed)' : 'Checklist débutant (réduite)'}
         className="mb-3 flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#13151a] px-3.5 py-1.5 text-xs"
       >
         <div className="flex min-w-0 items-center gap-2">
-          <span className="font-semibold text-[#f4f4f5]">Checklist débutant</span>
+          <span className="font-semibold text-[#f4f4f5]">
+            {isEn ? 'Beginner checklist' : 'Checklist débutant'}
+          </span>
           <span className="text-zinc-500">·</span>
           <span className="font-mono text-[0.75rem] font-bold text-[#a1a1aa] tabular-nums">
-            Étape {currentStep + 1}/5
+            {isEn ? `Step ${currentStep + 1}/5` : `Étape ${currentStep + 1}/5`}
           </span>
           <span className="hidden truncate text-[#a1a1aa] sm:inline">
-            · {stepDef.shortTitle}
+            · {isEn ? stepDef.shortTitleEn : stepDef.shortTitle}
           </span>
         </div>
 
@@ -260,13 +321,13 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
             onClick={() => setBeginnerCollapsed(false)}
             className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.75rem] font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
           >
-            <span>Ouvrir</span>
+            <span>{isEn ? 'Open' : 'Ouvrir'}</span>
           </button>
           <button
             type="button"
             onClick={dismissBeginnerGuide}
-            aria-label="Quitter la checklist débutant"
-            title="Quitter la checklist"
+            aria-label={isEn ? 'Exit beginner checklist' : 'Quitter la checklist débutant'}
+            title={isEn ? 'Exit checklist' : 'Quitter la checklist'}
             className="rounded-md border border-white/10 bg-[#1a1d24] p-1 text-zinc-400 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-[#f4f4f5]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -292,26 +353,28 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
 
   return (
     <section
-      aria-label="Checklist débutant pas-à-pas"
+      aria-label={isEn ? 'Step-by-step beginner checklist' : 'Checklist débutant pas-à-pas'}
       className="mb-4 rounded-xl border border-white/10 bg-[#13151a] px-4 py-3 text-xs"
     >
       {/* Ligne haute : titre + mini-stepper + contrôles */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-[#f4f4f5] tabular-nums">
-            Étape {currentStep + 1}/5
+            {isEn ? `Step ${currentStep + 1}/5` : `Étape ${currentStep + 1}/5`}
           </span>
-          <h2 className="text-xs sm:text-sm font-bold text-[#f4f4f5]">{stepDef.title}</h2>
+          <h2 className="text-xs sm:text-sm font-bold text-[#f4f4f5]">
+            {isEn ? stepDef.titleEn : stepDef.title}
+          </h2>
           {currentStep === 4 && (
             <span className="animate-step-check inline-flex items-center gap-1 rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[0.6875rem] font-semibold text-emerald-300">
               <Check className="h-3 w-3" aria-hidden="true" />
-              Étapes 1 à 4 terminées
+              {isEn ? 'Steps 1 to 4 completed' : 'Étapes 1 à 4 terminées'}
             </span>
           )}
           {isCurrentStepDone && currentStep < 4 && (
             <span className="animate-step-check inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-emerald-300">
               <Check className="h-3 w-3" aria-hidden="true" />
-              Fait
+              {isEn ? 'Done' : 'Fait'}
             </span>
           )}
           {justValidatedStep !== null && (
@@ -320,7 +383,9 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
               className="animate-step-check inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-emerald-300"
             >
               <Check className="h-3 w-3" aria-hidden="true" />
-              Étape {justValidatedStep} validée
+              {isEn
+                ? `Step ${justValidatedStep} completed`
+                : `Étape ${justValidatedStep} validée`}
             </span>
           )}
         </div>
@@ -328,7 +393,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Mini-stepper 1 · 2 · 3 · 4 · 5 */}
           <nav
-            aria-label="Étapes de la checklist"
+            aria-label={isEn ? 'Checklist steps' : 'Étapes de la checklist'}
             className="flex items-center gap-1 rounded-md border border-white/10 bg-[#0c0d10] p-0.5"
           >
             {COMPANION_STEPS.map((s, idx) => {
@@ -336,6 +401,9 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
               const isFinalCompleted = idx === 4 && currentStep === 4;
               const isDone = stepCompletion[idx] || idx < currentStep || isFinalCompleted;
               const isJustValidatedPill = justValidatedStep === idx + 1;
+              const label = isEn
+                ? `Step ${idx + 1}: ${s.shortTitleEn}`
+                : `Étape ${idx + 1} : ${s.shortTitle}`;
               return (
                 <button
                   key={s.shortTitle}
@@ -344,9 +412,9 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                   }}
                   type="button"
                   onClick={() => setBeginnerStep(idx)}
-                  aria-label={`Étape ${idx + 1} : ${s.shortTitle}`}
+                  aria-label={label}
                   aria-current={isSelected ? 'step' : undefined}
-                  title={`Étape ${idx + 1} : ${s.shortTitle}`}
+                  title={label}
                   className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded px-1.5 font-mono text-[0.6875rem] font-bold tabular-nums transition ${
                     isFinalCompleted
                       ? 'border border-emerald-400/45 bg-emerald-500/15 text-emerald-300'
@@ -373,24 +441,24 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
               onClick={() => setBeginnerStep(currentStep + 1)}
               className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-[0.75rem] font-semibold text-[#a1a1aa] transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-[#f4f4f5]"
             >
-              <span>Passer</span>
+              <span>{isEn ? 'Skip' : 'Passer'}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setBeginnerCollapsed(true)}
-            aria-label="Réduire la checklist"
+            aria-label={isEn ? 'Collapse checklist' : 'Réduire la checklist'}
             className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1 text-[0.75rem] font-semibold text-zinc-300 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-[#f4f4f5]"
           >
-            <span>Réduire</span>
+            <span>{isEn ? 'Collapse' : 'Réduire'}</span>
           </button>
 
           <button
             type="button"
             onClick={dismissBeginnerGuide}
-            aria-label="Quitter la checklist débutant"
-            title="Quitter la checklist"
+            aria-label={isEn ? 'Exit beginner checklist' : 'Quitter la checklist débutant'}
+            title={isEn ? 'Exit checklist' : 'Quitter la checklist'}
             className="rounded-md border border-white/10 bg-[#1a1d24] p-1 text-zinc-400 transition hover:border-white/[0.28] hover:bg-[#27272a] hover:text-[#f4f4f5]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -405,7 +473,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
         aria-valuenow={progressPct}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-label="Progression de la première boucle"
+        aria-label={isEn ? 'First loop progress' : 'Progression de la première boucle'}
       >
         <div
           className="h-full rounded-full bg-emerald-400/80 transition-[width] duration-300 ease-out"
@@ -418,11 +486,21 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
         {currentStep === 4 ? (
           <div className="mt-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-relaxed text-zinc-200">
-              Félicitations, ta boucle d&apos;élevage tourne ! Enchaîne chaque cycle{' '}
-              <span className="font-semibold text-[#f4f4f5]">
-                Enclos → Accoupler → Cloner
-              </span>{' '}
-              jusqu&apos;à la G10.
+              {isEn ? (
+                <>
+                  Congratulations, your breeding loop is running! Repeat each cycle{' '}
+                  <span className="font-semibold text-[#f4f4f5]">Paddock → Mate → Clone</span> all
+                  the way to G10.
+                </>
+              ) : (
+                <>
+                  Félicitations, ta boucle d&apos;élevage tourne ! Enchaîne chaque cycle{' '}
+                  <span className="font-semibold text-[#f4f4f5]">
+                    Enclos → Accoupler → Cloner
+                  </span>{' '}
+                  jusqu&apos;à la G10.
+                </>
+              )}
             </p>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
@@ -431,7 +509,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/65 hover:bg-emerald-500/25"
               >
                 <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
-                <span>Terminer la checklist</span>
+                <span>{isEn ? 'Finish checklist' : 'Terminer la checklist'}</span>
               </button>
             </div>
           </div>
@@ -439,11 +517,16 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
           <div className="mt-2.5 flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 space-y-1 text-xs leading-snug">
               <p className="text-zinc-300">
-                <span className="font-semibold text-[#f4f4f5]">En jeu :</span> {stepDef.inGame}
+                <span className="font-semibold text-[#f4f4f5]">
+                  {isEn ? 'In game:' : 'En jeu :'}
+                </span>{' '}
+                {isEn ? stepDef.inGameEn : stepDef.inGame}
               </p>
               <p className="text-[#a1a1aa]">
-                <span className="font-semibold text-zinc-200">Dans l&apos;outil :</span>{' '}
-                {renderWithPhaseTags(stepDef.inTool)}
+                <span className="font-semibold text-zinc-200">
+                  {isEn ? 'In the tool:' : "Dans l'outil :"}
+                </span>{' '}
+                {renderWithPhaseTags(isEn ? stepDef.inToolEn : stepDef.inTool)}
               </p>
             </div>
 
@@ -458,7 +541,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                   className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Étape suivante</span>
+                  <span>{isEn ? 'Next step' : 'Étape suivante'}</span>
                 </button>
               )}
 
@@ -470,7 +553,11 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                     onClick={() => navigateToTarget('enclos')}
                     className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
                   >
-                    <span>{stepDef.secondaryWorkspaceLabel}</span>
+                    <span>
+                      {isEn
+                        ? stepDef.secondaryWorkspaceLabelEn
+                        : stepDef.secondaryWorkspaceLabel}
+                    </span>
                   </button>
                 )}
 
@@ -487,7 +574,10 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
                 >
                   <span className="inline-flex items-center gap-1">
-                    {renderWithPhaseTags(stepDef.primaryLabel, 'bare')}
+                    {renderWithPhaseTags(
+                      isEn ? stepDef.primaryLabelEn : stepDef.primaryLabel,
+                      'bare'
+                    )}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
                 </button>
@@ -498,7 +588,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
                 onClick={() => openGuideChapter(stepDef.guideChapter)}
                 className="inline-flex items-center px-1.5 py-1 text-[0.75rem] font-medium text-[#a1a1aa] underline decoration-white/20 underline-offset-4 transition hover:text-[#f4f4f5]"
               >
-                <span>{stepDef.guideLabel}</span>
+                <span>{isEn ? stepDef.guideLabelEn : stepDef.guideLabel}</span>
               </button>
             </div>
           </div>
