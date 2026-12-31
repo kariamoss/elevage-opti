@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Dices, Sparkles } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../../data';
+import { useI18n } from '../../../i18n';
 import { SpeciesId } from '../../../types/breeding';
 import { DofusAssetIcon } from '../../common/DofusAssetIcon';
 import { MountBadge } from '../../common/MountBadge';
@@ -40,6 +41,8 @@ export function getCloningOutcomes(
 }
 
 export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) => {
+  const { locale, getMountName } = useI18n();
+  const isEn = locale === 'en';
   const g1Nodes = useMemo(
     () => SPECIES_REGISTRY[species].nodes.filter((n) => n.generation === 1).slice(0, 3),
     [species]
@@ -84,13 +87,24 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
             size={52}
             className="h-12 w-12 shrink-0"
           />
-          <span>Clonage</span>
+          <span>{isEn ? 'Cloning' : 'Clonage'}</span>
         </h2>
         <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
-          Après chaque accouplement, les deux parents deviennent{' '}
-          <strong className="text-[#f4f4f5]">Stériles</strong>. Le clonage garde une copie exacte
-          (couleur, sexe et généalogie) d&apos;une des deux montures Stériles choisies : 100 % si
-          elles sont identiques, sinon 50/50 entre les deux.
+          {isEn ? (
+            <>
+              After each mating, both parents become{' '}
+              <strong className="text-[#f4f4f5]">Sterile</strong>. Cloning keeps an exact copy
+              (color, sex, and lineage) of one of the two chosen Sterile mounts: 100% if both are
+              identical, otherwise 50/50 between the two.
+            </>
+          ) : (
+            <>
+              Après chaque accouplement, les deux parents deviennent{' '}
+              <strong className="text-[#f4f4f5]">Stériles</strong>. Le clonage garde une copie exacte
+              (couleur, sexe et généalogie) d&apos;une des deux montures Stériles choisies : 100 % si
+              elles sont identiques, sinon 50/50 entre les deux.
+            </>
+          )}
         </p>
       </div>
 
@@ -98,8 +112,8 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
         {/* Sélecteurs des 2 parents */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {[
-            { label: 'Parent stérile 1', id: nodeA.id, setId: setParentAId, sex: parentASex, setSex: setParentASex },
-            { label: 'Parent stérile 2', id: nodeB.id, setId: setParentBId, sex: parentBSex, setSex: setParentBSex },
+            { label: isEn ? 'Sterile parent 1' : 'Parent stérile 1', id: nodeA.id, setId: setParentAId, sex: parentASex, setSex: setParentASex },
+            { label: isEn ? 'Sterile parent 2' : 'Parent stérile 2', id: nodeB.id, setId: setParentBId, sex: parentBSex, setSex: setParentBSex },
           ].map((p) => (
             <div key={p.label} className="space-y-2 rounded-lg border border-white/10 bg-[#0c0d10] p-3">
               <span className="block text-[0.6875rem] font-semibold text-[#a1a1aa]">{p.label}</span>
@@ -116,7 +130,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                         : 'border-white/10 bg-[#13151a] text-zinc-400 hover:text-[#f4f4f5]'
                     }`}
                   >
-                    {n.name}
+                    {getMountName(n)}
                   </button>
                 ))}
               </div>
@@ -136,7 +150,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                     }`}
                   >
                     <SexIcon sex={s} className="h-3 w-3" />
-                    <span>{s === 'M' ? 'Mâle' : 'Femelle'}</span>
+                    <span>{s === 'M' ? (isEn ? 'Male' : 'Mâle') : isEn ? 'Female' : 'Femelle'}</span>
                   </button>
                 ))}
               </div>
@@ -152,7 +166,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
         <div className="space-y-3 rounded-lg border border-white/10 bg-[#0c0d10] p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-zinc-300">
-              Issu du clonage (Non féconde)
+              {isEn ? 'Cloning outcome (Fertile)' : 'Issu du clonage (Non féconde)'}
             </span>
             <button
               type="button"
@@ -160,7 +174,7 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
               className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-2.5 py-1 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b82e]/60"
             >
               <Dices className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Tester</span>
+              <span>{isEn ? 'Test' : 'Tester'}</span>
             </button>
           </div>
 
@@ -179,7 +193,8 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
                       o.probability === 100 ? 'text-emerald-300' : 'text-zinc-200'
                     }`}
                   >
-                    {o.probability} %
+                    {o.probability}
+                    {isEn ? '%' : ' %'}
                   </span>
                 </div>
               );
@@ -191,7 +206,9 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
               key={lastRoll.count}
               className="animate-panel-enter flex items-center justify-between rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs"
             >
-              <span className="text-emerald-200">Tirage #{lastRoll.count} :</span>
+              <span className="text-emerald-200">
+                {isEn ? `Roll #${lastRoll.count}:` : `Tirage #${lastRoll.count} :`}
+              </span>
               <MountBadge
                 node={SPECIES_REGISTRY[species].byId[lastRoll.nodeId]}
                 sex={lastRoll.sex}
@@ -205,10 +222,20 @@ export const CloningSimulator: React.FC<CloningSimulatorProps> = ({ species }) =
       <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
         <span>
-          <strong className="text-emerald-100">Maximum de clones garantis :</strong> l&apos;outil
-          te propose le clonage de tes paires identiques (100 % sûr), regroupe les stériles isolées
-          par même sexe pour limiter le hasard, et rééquilibre tes mâles et femelles pour les
-          prochains accouplements.
+          {isEn ? (
+            <>
+              <strong className="text-emerald-100">Maximum guaranteed clones:</strong> the tool
+              pairs identical sterile mounts first (100% sure), groups singletons by the same sex to
+              limit randomness, and rebalances your males and females for upcoming matings.
+            </>
+          ) : (
+            <>
+              <strong className="text-emerald-100">Maximum de clones garantis :</strong> l&apos;outil
+              te propose le clonage de tes paires identiques (100 % sûr), regroupe les stériles
+              isolées par même sexe pour limiter le hasard, et rééquilibre tes mâles et femelles pour
+              les prochains accouplements.
+            </>
+          )}
         </span>
       </div>
     </section>

@@ -8,6 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../data';
+import { formatMountStats, useI18n } from '../../i18n';
 import {
   ActiveTab,
   GUIDE_CHAPTER_META,
@@ -69,60 +70,81 @@ const SPECIES_MOUNT_ASSETS: Record<string, string> = {
 };
 
 const BREEDER_WORKSHOPS = [
-  { city: 'Village Éleveurs', display: '[-20, 1]', copy: '/travel -20,1' },
-  { city: 'Bonta', display: '[-30, -58]', copy: '/travel -30,-58' },
-  { city: 'Brâkmar', display: '[-25, 38]', copy: '/travel -25,38' },
-  { city: 'Sufokia', display: '[19, 23]', copy: '/travel 19,23' },
+  { cityFr: 'Village Éleveurs', cityEn: "Breeders' Village", display: '[-20, 1]', copy: '/travel -20,1' },
+  { cityFr: 'Bonta', cityEn: 'Bonta', display: '[-30, -58]', copy: '/travel -30,-58' },
+  { cityFr: 'Brâkmar', cityEn: 'Brakmar', display: '[-25, 38]', copy: '/travel -25,38' },
+  { cityFr: 'Sufokia', cityEn: 'Sufokia', display: '[19, 23]', copy: '/travel 19,23' },
 ] as const;
 
 const XP_MILESTONES = [
   {
     gens: 'G1 – G4',
-    level: 'Niv. 35',
+    levelFr: 'Niv. 35',
+    levelEn: 'Lv. 35',
     xp: '~20k XP',
-    baseRate: '40,5 %',
-    optiRate: '60,5 %',
-    note: 'Gratuit en activant la jauge XP en parallèle de tes stats.',
+    baseRateFr: '40,5 %',
+    baseRateEn: '40.5%',
+    optiRateFr: '60,5 %',
+    optiRateEn: '60.5%',
+    noteFr: 'Gratuit en activant la jauge XP en parallèle de tes stats.',
+    noteEn: 'Free when running the XP gauge alongside your stats.',
     costLevel: 1,
     accent: 'text-emerald-300 border-emerald-400/30 bg-emerald-500/10',
   },
   {
     gens: 'G4 – G7',
-    level: 'Niv. 50',
+    levelFr: 'Niv. 50',
+    levelEn: 'Lv. 50',
     xp: '~42k XP',
-    baseRate: '45 %',
-    optiRate: '65 %',
-    note: 'Le meilleur équilibre quotidien sans sacrifier de carburant.',
+    baseRateFr: '45 %',
+    baseRateEn: '45%',
+    optiRateFr: '65 %',
+    optiRateEn: '65%',
+    noteFr: 'Le meilleur équilibre quotidien sans sacrifier de carburant.',
+    noteEn: 'Best daily balance without burning extra fuel.',
     costLevel: 2,
     accent: 'text-sky-300 border-sky-400/30 bg-sky-500/10',
   },
   {
     gens: 'G6 – G8',
-    level: 'Niv. 67',
+    levelFr: 'Niv. 67',
+    levelEn: 'Lv. 67',
     xp: '~77k XP',
-    baseRate: '50,1 %',
-    optiRate: '70,1 %',
-    note: 'Passe la barre du 50/50 et tient encore dans 1 jauge T1 (Extrait).',
+    baseRateFr: '50,1 %',
+    baseRateEn: '50.1%',
+    optiRateFr: '70,1 %',
+    optiRateEn: '70.1%',
+    noteFr: 'Passe la barre du 50/50 et tient encore dans 1 jauge T1 (Extrait).',
+    noteEn: 'Crosses 50/50 and still fits inside 1 T1 gauge (Extract).',
     costLevel: 3,
     accent: 'text-[#f5b82e] border-[#f5b82e]/35 bg-[#f5b82e]/10',
   },
   {
     gens: 'G8 – G10',
-    level: 'Niv. 100',
+    levelFr: 'Niv. 100',
+    levelEn: 'Lv. 100',
     xp: '173k XP',
-    baseRate: '60 %',
-    optiRate: '80 %',
-    note: 'Plafond rentable sur la fin d’arbre avant que l’XP n’explose.',
+    baseRateFr: '60 %',
+    baseRateEn: '60%',
+    optiRateFr: '80 %',
+    optiRateEn: '80%',
+    noteFr: 'Plafond rentable sur la fin d’arbre avant que l’XP n’explose.',
+    noteEn: 'Efficient cap for late tree before XP costs explode.',
     costLevel: 4,
     accent: 'text-amber-300 border-amber-400/30 bg-amber-500/10',
   },
   {
-    gens: 'Rush final',
-    level: 'Niv. 167',
+    gensFr: 'Rush final',
+    gensEn: 'Final push',
+    levelFr: 'Niv. 167',
+    levelEn: 'Lv. 167',
     xp: '~555k XP',
-    baseRate: '80,1 %',
-    optiRate: '100 %',
-    note: 'Sécurise 100 % avec Optimakina, réservé aux couples critiques.',
+    baseRateFr: '80,1 %',
+    baseRateEn: '80.1%',
+    optiRateFr: '100 %',
+    optiRateEn: '100%',
+    noteFr: 'Sécurise 100 % avec Optimakina, réservé aux couples critiques.',
+    noteEn: 'Guarantees 100% with Optimakina, reserved for critical pairs.',
     costLevel: 5,
     accent: 'text-rose-300 border-rose-400/30 bg-rose-500/10',
   },
@@ -130,95 +152,142 @@ const XP_MILESTONES = [
 
 const CAPTURE_FAQ = [
   {
-    question: 'Dois-je faire le donjon Koulosse pour obtenir le sort de capture ?',
-    badge: 'Non, c’est terminé !',
-    answer:
+    questionFr: 'Dois-je faire le donjon Koulosse pour obtenir le sort de capture ?',
+    questionEn: 'Do I need to run the Koolich dungeon to unlock the capture spell?',
+    badgeFr: 'Non, c’est terminé !',
+    badgeEn: 'No, that’s gone!',
+    answerFr:
       'Le sort Apprivoisement de monture s’ajoute automatiquement à ta barre de sorts dès que tu équipes un filet en consommable de combat.',
+    answerEn:
+      'The Mount Taming spell is added to your spell bar automatically as soon as you equip a net in your combat consumable slot.',
   },
   {
-    question: 'Dois-je retirer ma monture équipée avant d’entrer en combat ?',
-    badge: 'Non, garde-la',
-    answer:
+    questionFr: 'Dois-je retirer ma monture équipée avant d’entrer en combat ?',
+    questionEn: 'Do I need to unequip my current mount before entering combat?',
+    badgeFr: 'Non, garde-la',
+    badgeEn: 'No, keep it on',
+    answerFr:
       'Tu peux tout à fait capturer en restant sur ta monture actuelle. La monture capturée rejoint directement ton inventaire sans te gêner.',
+    answerEn:
+      'You can capture freely while riding your current mount. The captured mount goes straight into your inventory.',
   },
   {
-    question: 'Peut-on capturer à plusieurs dans le même combat ?',
-    badge: 'Oui, 1 cible / joueur',
-    answer:
+    questionFr: 'Peut-on capturer à plusieurs dans le même combat ?',
+    questionEn: 'Can multiple players capture in the same fight?',
+    badgeFr: 'Oui, 1 cible / joueur',
+    badgeEn: 'Yes, 1 target / player',
+    answerFr:
       'Chaque joueur peut lancer son filet dans le même combat, à condition de ne pas viser exactement la même monture sauvage.',
+    answerEn:
+      'Each player can throw a net in the same fight, as long as they do not target the exact same wild mount.',
   },
   {
-    question: 'Un filet Multiplicateur (×2) donne-t-il deux clones du même sexe ?',
-    badge: 'Non, tirage séparé',
-    answer:
+    questionFr: 'Un filet Multiplicateur (×2) donne-t-il deux clones du même sexe ?',
+    questionEn: 'Does a Multiplying net (×2) give two copies of the same sex?',
+    badgeFr: 'Non, tirage séparé',
+    badgeEn: 'No, separate rolls',
+    answerFr:
       'Chaque monture dupliquée tire son sexe indépendamment : tu peux donc tomber directement sur un couple mâle + femelle en un seul combat.',
+    answerEn:
+      'Each duplicated mount rolls its sex independently, so you can drop a male + female pair in a single fight.',
   },
 ] as const;
 
 interface BreedingStepItem {
   id: 'capture' | 'enclos' | 'mating' | 'cloning';
   step: string;
-  title: string;
-  statusBadge: string;
+  titleFr: string;
+  titleEn: string;
+  statusBadgeFr: string;
+  statusBadgeEn: string;
   statusClass: string;
-  action: string;
+  actionFr: string;
+  actionEn: string;
   targetTab: ActiveTab;
   openCapturesSubTab?: boolean;
-  tabLabel: string;
-  ctaLabel?: string;
-  ingameHint: string;
+  tabLabelFr: string;
+  tabLabelEn: string;
+  ctaLabelFr?: string;
+  ctaLabelEn?: string;
+  ingameHintFr: string;
+  ingameHintEn: string;
 }
 
 const BREEDING_LOOP_STEPS: readonly BreedingStepItem[] = [
   {
     id: 'capture',
     step: '1',
-    title: 'Capturer G1',
-    statusBadge: 'Non féconde',
+    titleFr: 'Capturer G1',
+    titleEn: 'Capture G1',
+    statusBadgeFr: 'Non féconde',
+    statusBadgeEn: 'Fertile',
     statusClass: 'border-sky-400/30 bg-[#1a1d24] text-sky-300',
-    action: 'Ramène les sauvages G1 qui te manquent pour amorcer tes premiers couples.',
+    actionFr: 'Ramène les sauvages G1 qui te manquent pour amorcer tes premiers couples.',
+    actionEn: 'Bring back the wild G1s you are missing to start your first pairs.',
     targetTab: 'stable',
     openCapturesSubTab: true,
-    tabLabel: '1 Étable · Captures G1',
-    ctaLabel: '1 Étable (Captures G1)',
-    ingameHint:
+    tabLabelFr: '1 Étable · Captures G1',
+    tabLabelEn: '1 Stable · G1 Captures',
+    ctaLabelFr: '1 Étable (Captures G1)',
+    ctaLabelEn: '1 Stable (G1 Captures)',
+    ingameHintFr:
       'Dès ton retour de capture, déclare tes G1 dans 1 Étable → Captures G1 : l’outil te dira exactement lesquelles monter en priorité.',
+    ingameHintEn:
+      'Right after capturing, log your G1s in 1 Stable → G1 Captures: the tool will tell you exactly which ones to train first.',
   },
   {
     id: 'enclos',
     step: '2',
-    title: 'Monter en enclos',
-    statusBadge: 'Non féconde',
+    titleFr: 'Monter en enclos',
+    titleEn: 'Train in paddock',
+    statusBadgeFr: 'Non féconde',
+    statusBadgeEn: 'Fertile',
     statusClass: 'border-sky-400/30 bg-[#1a1d24] text-sky-300',
-    action: 'Remplis Endu, Matu et Amour par lots de 10 jusqu’à passer Féconde.',
+    actionFr: 'Remplis Endu, Matu et Amour par lots de 10 jusqu’à passer Féconde.',
+    actionEn: 'Fill Stamina, Maturity, and Love in batches of 10 until they turn Breedable.',
     targetTab: 'enclosure',
-    tabLabel: '2 Enclos',
-    ingameHint:
+    tabLabelFr: '2 Enclos',
+    tabLabelEn: '2 Paddock',
+    ingameHintFr:
       'En jeu, active le filtre « Non féconde » : ne dépense du carburant que sur les montures réellement utiles au plan.',
+    ingameHintEn:
+      'In game, enable the "Fertile" filter: only spend fuel on mounts that actually serve the plan.',
   },
   {
     id: 'mating',
     step: '3',
-    title: 'Accoupler',
-    statusBadge: 'Féconde',
+    titleFr: 'Accoupler',
+    titleEn: 'Mate',
+    statusBadgeFr: 'Féconde',
+    statusBadgeEn: 'Breedable',
     statusClass: 'border-emerald-400/30 bg-[#1a1d24] text-emerald-300',
-    action: 'Croise tes paires prioritaires : le bébé naît et les deux parents deviennent Stériles.',
+    actionFr: 'Croise tes paires prioritaires : le bébé naît et les deux parents deviennent Stériles.',
+    actionEn: 'Breed your priority pairs: the offspring is born and both parents become Sterile.',
     targetTab: 'mating',
-    tabLabel: '3 Accoupler',
-    ingameHint:
+    tabLabelFr: '3 Accoupler',
+    tabLabelEn: '3 Mate',
+    ingameHintFr:
       'En jeu, passe sur le filtre « Féconde » puis clique sur +1 ♂, +1 ♀ ou +1 Échec après chaque naissance.',
+    ingameHintEn:
+      'In game, switch to the "Breedable" filter, then click +1 ♂, +1 ♀, or +1 Fail after each birth.',
   },
   {
     id: 'cloning',
     step: '4',
-    title: 'Extraire & Cloner',
-    statusBadge: 'Stérile',
+    titleFr: 'Extraire & Cloner',
+    titleEn: 'Extract & Clone',
+    statusBadgeFr: 'Stérile',
+    statusBadgeEn: 'Sterile',
     statusClass: 'border-rose-400/30 bg-[#1a1d24] text-rose-300',
-    action: 'Transforme les inutiles en carburant, puis fusionne les autres 2 → 1.',
+    actionFr: 'Transforme les inutiles en carburant, puis fusionne les autres 2 → 1.',
+    actionEn: 'Extract unneeded mounts into fuel, then merge the rest 2 → 1.',
     targetTab: 'cloning',
-    tabLabel: '4 Cloner',
-    ingameHint:
+    tabLabelFr: '4 Cloner',
+    tabLabelEn: '4 Clone',
+    ingameHintFr:
       'Filtre « Stérile » en jeu : purge d’abord la section « À extraire » pour fabriquer ton carburant, puis clone les paires restantes.',
+    ingameHintEn:
+      'Filter "Sterile" in game: clear the "To extract" section first to craft fuel, then clone the remaining pairs.',
   },
 ];
 
@@ -240,6 +309,8 @@ export const GuideView: React.FC<GuideViewProps> = ({
     clearGuideReturnTarget,
   } = useBreedingStore();
 
+  const { locale, getSpeciesName, getResourceName, t } = useI18n();
+  const isEn = locale === 'en';
   const guideProgress = state.onboarding.guideProgress;
   const isStockEmpty = !hasAnyRealStock(state);
   const showVisitedChecks = Boolean(guideProgress?.active) && isStockEmpty;
@@ -296,22 +367,22 @@ export const GuideView: React.FC<GuideViewProps> = ({
       id: 'debuter',
       chapterNum: 1,
       step: '01',
-      label: 'Débuter & Capture',
-      subtitle: 'Familles, filets et métier',
+      label: isEn ? 'Start & Capture' : 'Débuter & Capture',
+      subtitle: isEn ? 'Species, nets, and profession' : 'Familles, filets et métier',
     },
     {
       id: 'enclos',
       chapterNum: 2,
       step: '02',
-      label: 'Enclos & Sérénité',
-      subtitle: 'Jauges, stats et carburants',
+      label: isEn ? 'Paddocks & Serenity' : 'Enclos & Sérénité',
+      subtitle: isEn ? 'Gauges, stats, and fuels' : 'Jauges, stats et carburants',
     },
     {
       id: 'reproduction',
       chapterNum: 3,
       step: '03',
-      label: 'Reproduction & Clonage',
-      subtitle: 'Boucle, Makinas et taux',
+      label: isEn ? 'Breeding & Cloning' : 'Reproduction & Clonage',
+      subtitle: isEn ? 'Loop, Makinas, and odds' : 'Boucle, Makinas et taux',
     },
   ];
 
@@ -320,15 +391,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
       {/* En-tête épuré + navigation 3 chapitres */}
       <section
         className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5"
-        aria-label="Navigation du guide"
+        aria-label={isEn ? 'Guide navigation' : 'Navigation du guide'}
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h1 className="text-base font-bold text-[#f4f4f5]">
-              Le Guide Interactif de l&apos;Élevage
+              {isEn
+                ? 'Interactive Breeding Guide'
+                : "Le Guide Interactif de l'Élevage"}
             </h1>
             <p className="text-xs text-[#a1a1aa]">
-              Teste chaque mécanique en direct avant de toucher à tes vraies montures en jeu.
+              {isEn
+                ? 'Test each mechanic live before touching your real mounts in game.'
+                : 'Teste chaque mécanique en direct avant de toucher à tes vraies montures en jeu.'}
             </p>
           </div>
 
@@ -350,7 +425,11 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
-                <span>Retour à l&apos;étape {guideReturnTarget.stepNumber}/5</span>
+                <span>
+                  {isEn
+                    ? `Back to step ${guideReturnTarget.stepNumber}/5`
+                    : `Retour à l'étape ${guideReturnTarget.stepNumber}/5`}
+                </span>
               </button>
             </div>
           )}
@@ -359,7 +438,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
         <div className="border-t border-white/10 pt-3">
           <div
             role="tablist"
-            aria-label="Chapitres du guide"
+            aria-label={isEn ? 'Guide chapters' : 'Chapitres du guide'}
             className="grid w-full grid-cols-1 gap-1.5 rounded-lg border border-white/10 bg-[#0c0d10] p-1 sm:inline-grid sm:w-auto sm:grid-cols-3"
           >
             {tabs.map((tab) => {
@@ -391,7 +470,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     {isVisited && (
                       <Check
                         className="h-3 w-3 shrink-0 text-emerald-400"
-                        aria-label="Chapitre parcouru"
+                        aria-label={isEn ? 'Chapter visited' : 'Chapitre parcouru'}
                       />
                     )}
                   </span>
@@ -427,17 +506,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
               <div className="space-y-3">
                 <div className="space-y-1">
                   <h2 className="text-base font-bold text-[#f4f4f5]">
-                    Les 3 familles de montures
+                    {isEn ? 'The 3 mount species' : 'Les 3 familles de montures'}
                   </h2>
                   <p className="text-xs leading-relaxed text-[#a1a1aa]">
-                    Toutes suivent exactement les mêmes mécaniques d&apos;enclos — seule leur
-                    statistique de base et le nombre de couleurs changent.
+                    {isEn
+                      ? 'All three follow the exact same paddock mechanics — only their base stat and color count differ.'
+                      : "Toutes suivent exactement les mêmes mécaniques d'enclos — seule leur statistique de base et le nombre de couleurs changent."}
                   </p>
                 </div>
 
                 <div className="space-y-2">
                   {SPECIES_LIST.map((spId) => {
                     const m = SPECIES_REGISTRY[spId];
+                    const spPlural = getSpeciesName(spId, true);
                     return (
                       <div
                         key={spId}
@@ -447,20 +528,22 @@ export const GuideView: React.FC<GuideViewProps> = ({
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#13151a] p-0.5">
                             <DofusAssetIcon
                               src={SPECIES_MOUNT_ASSETS[spId]}
-                              alt={m.labelPlural}
+                              alt={spPlural}
                               size={36}
                               className="h-9 w-9"
                             />
                           </div>
                           <div>
-                            <span className="block font-bold text-[#f4f4f5]">{m.labelPlural}</span>
+                            <span className="block font-bold text-[#f4f4f5]">{spPlural}</span>
                             <span className="text-[0.6875rem] text-[#a1a1aa]">
-                              {m.nodes.length} couleurs (G1 → G10)
+                              {isEn
+                                ? `${m.nodes.length} colors (G1 → G10)`
+                                : `${m.nodes.length} couleurs (G1 → G10)`}
                             </span>
                           </div>
                         </div>
                         <span className="rounded border border-white/10 bg-[#13151a] px-2 py-0.5 font-mono text-[0.6875rem] font-semibold text-zinc-200 tabular-nums">
-                          {m.baseBonus}
+                          {formatMountStats(m.baseBonus, locale)}
                         </span>
                       </div>
                     );
@@ -469,8 +552,17 @@ export const GuideView: React.FC<GuideViewProps> = ({
               </div>
 
               <div className="rounded-lg border border-white/10 bg-[#0c0d10] px-3 py-2 text-xs text-zinc-300">
-                Toute monture monte du <strong className="text-[#f4f4f5]">niv. 1 à 200</strong> et
-                peut être équipée dès le niveau 60 (compte abonné).
+                {isEn ? (
+                  <>
+                    Every mount levels from <strong className="text-[#f4f4f5]">Lv. 1 to 200</strong>{' '}
+                    and can be equipped starting at level 60 (subscribed account).
+                  </>
+                ) : (
+                  <>
+                    Toute monture monte du <strong className="text-[#f4f4f5]">niv. 1 à 200</strong>{' '}
+                    et peut être équipée dès le niveau 60 (compte abonné).
+                  </>
+                )}
               </div>
             </section>
 
@@ -485,11 +577,16 @@ export const GuideView: React.FC<GuideViewProps> = ({
                       size={20}
                       className="h-5 w-5"
                     />
-                    <span>Ton métier Éleveur monte tout seul</span>
+                    <span>
+                      {isEn
+                        ? 'Your Breeder profession levels itself'
+                        : 'Ton métier Éleveur monte tout seul'}
+                    </span>
                   </h2>
                   <p className="text-xs leading-relaxed text-[#a1a1aa]">
-                    Ne vide surtout pas tes kamas dans du craft en boucle : le simple fait de
-                    capturer et de faire naître des montures fait grimper ton métier naturellement.
+                    {isEn
+                      ? 'Do not burn kamas on endless crafting: simply capturing and birthing mounts levels your profession naturally.'
+                      : 'Ne vide surtout pas tes kamas dans du craft en boucle : le simple fait de capturer et de faire naître des montures fait grimper ton métier naturellement.'}
                   </p>
                 </div>
 
@@ -499,9 +596,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
                       1
                     </span>
                     <span>
-                      <strong className="text-[#f4f4f5]">Captures sauvages :</strong>{' '}
-                      <span className="font-mono text-zinc-200">30 XP</span> à chaque monture
-                      attrapée.
+                      {isEn ? (
+                        <>
+                          <strong className="text-[#f4f4f5]">Wild captures:</strong>{' '}
+                          <span className="font-mono text-zinc-200">30 XP</span> for every mount
+                          caught.
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-[#f4f4f5]">Captures sauvages :</strong>{' '}
+                          <span className="font-mono text-zinc-200">30 XP</span> à chaque monture
+                          attrapée.
+                        </>
+                      )}
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
@@ -509,8 +616,17 @@ export const GuideView: React.FC<GuideViewProps> = ({
                       2
                     </span>
                     <span>
-                      <strong className="text-[#f4f4f5]">Naissances :</strong> le vrai moteur d&apos;XP,
-                      de plus en plus généreux en montant vers la G10.
+                      {isEn ? (
+                        <>
+                          <strong className="text-[#f4f4f5]">Births:</strong> the real XP engine,
+                          scaling up generously as you reach G10.
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-[#f4f4f5]">Naissances :</strong> le vrai moteur
+                          d&apos;XP, de plus en plus généreux en montant vers la G10.
+                        </>
+                      )}
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
@@ -518,9 +634,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
                       3
                     </span>
                     <span>
-                      <strong className="text-[#f4f4f5]">Craft utile uniquement :</strong> filets,
-                      carburants d&apos;enclos et Makinas (consommables d&apos;accouplement, voir Ch. 03)
-                      que tu vas vraiment consommer.
+                      {isEn ? (
+                        <>
+                          <strong className="text-[#f4f4f5]">Useful crafts only:</strong> nets,
+                          paddock fuels, and Makinas (mating consumables, see Ch. 03) you will
+                          actually consume.
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-[#f4f4f5]">Craft utile uniquement :</strong>{' '}
+                          filets, carburants d&apos;enclos et Makinas (consommables
+                          d&apos;accouplement, voir Ch. 03) que tu vas vraiment consommer.
+                        </>
+                      )}
                     </span>
                   </li>
                 </ol>
@@ -528,15 +654,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
 
               <div className="space-y-1.5">
                 <span className="block text-[0.6875rem] font-semibold text-[#a1a1aa]">
-                  Ateliers des éleveurs (copie /travel)
+                  {isEn
+                    ? 'Breeder workshops (copy /travel)'
+                    : 'Ateliers des éleveurs (copie /travel)'}
                 </span>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {BREEDER_WORKSHOPS.map((w) => (
                     <div
-                      key={w.city}
+                      key={w.cityFr}
                       className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0c0d10] px-2.5 py-1.5 text-xs"
                     >
-                      <span className="truncate font-semibold text-zinc-200">{w.city}</span>
+                      <span className="truncate font-semibold text-zinc-200">
+                        {isEn ? w.cityEn : w.cityFr}
+                      </span>
                       <CaptureTravelCommand travel={{ display: w.display, copy: w.copy }} />
                     </div>
                   ))}
@@ -552,9 +682,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
           <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/25 bg-amber-500/8 px-4 py-3 text-xs text-amber-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
             <p className="leading-relaxed">
-              <strong className="font-bold">À savoir avant d&apos;acheter un gros filet :</strong>{' '}
-              dès le niveau 100, les filets demandent à la fois le niveau de personnage{' '}
-              <strong>et</strong> le niveau de métier Éleveur correspondant (100, 150 ou 200).
+              {isEn ? (
+                <>
+                  <strong className="font-bold">Before buying a higher-tier net:</strong> starting
+                  at level 100, nets require both your character level <strong>and</strong> the
+                  matching Breeder profession level (100, 150, or 200).
+                </>
+              ) : (
+                <>
+                  <strong className="font-bold">À savoir avant d&apos;acheter un gros filet :</strong>{' '}
+                  dès le niveau 100, les filets demandent à la fois le niveau de personnage{' '}
+                  <strong>et</strong> le niveau de métier Éleveur correspondant (100, 150 ou 200).
+                </>
+              )}
             </p>
           </div>
 
@@ -562,16 +702,22 @@ export const GuideView: React.FC<GuideViewProps> = ({
           <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[#f4f4f5]">
-                Où capturer tes premières G1 ?
+                {isEn ? 'Where to capture your first G1s?' : 'Où capturer tes premières G1 ?'}
               </h2>
-              <span className="text-xs text-[#a1a1aa]">Clic pour copier /travel</span>
+              <span className="text-xs text-[#a1a1aa]">
+                {isEn ? 'Click to copy /travel' : 'Clic pour copier /travel'}
+              </span>
             </div>
 
             <div className="space-y-2">
               {SPECIES_LIST.map((spId) => {
                 const m = SPECIES_REGISTRY[spId];
-                const zoneLabel =
-                  spId === 'dragodinde' ? 'Territoire sauvage' : m.captureZone;
+                const spPlural = getSpeciesName(spId, true);
+                const zoneLabel = isEn
+                  ? t(`zone.${spId}`)
+                  : spId === 'dragodinde'
+                  ? 'Territoire sauvage'
+                  : m.captureZone;
                 return (
                   <div
                     key={spId}
@@ -580,13 +726,11 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     <div className="flex min-w-0 items-center gap-3">
                       <DofusAssetIcon
                         src={SPECIES_MOUNT_ASSETS[spId]}
-                        alt={m.labelPlural}
+                        alt={spPlural}
                         size={22}
                         className="h-5 w-5 shrink-0"
                       />
-                      <span className="w-24 shrink-0 font-bold text-[#f4f4f5]">
-                        {m.labelPlural}
-                      </span>
+                      <span className="w-24 shrink-0 font-bold text-[#f4f4f5]">{spPlural}</span>
                       <span className="truncate text-[#a1a1aa]">{zoneLabel}</span>
                     </div>
                     <div className="shrink-0">
@@ -600,10 +744,20 @@ export const GuideView: React.FC<GuideViewProps> = ({
             <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
               <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
               <span>
-                <strong className="text-emerald-100">Sauvages ciblées selon ton stock :</strong>{' '}
-                sépare les captures urgentes (pour apparier une monture déjà en enclos) de celles à
-                prévoir pour préparer les générations suivantes, sans te faire faire
-                d&apos;allers-retours.
+                {isEn ? (
+                  <>
+                    <strong className="text-emerald-100">Targeted wild captures from your stock:</strong>{' '}
+                    separates urgent captures (to pair a mount already in paddock) from future ones
+                    needed for later generations, saving you wasted trips.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-emerald-100">Sauvages ciblées selon ton stock :</strong>{' '}
+                    sépare les captures urgentes (pour apparier une monture déjà en enclos) de celles
+                    à prévoir pour préparer les générations suivantes, sans te faire faire
+                    d&apos;allers-retours.
+                  </>
+                )}
               </span>
             </div>
           </section>
@@ -611,14 +765,16 @@ export const GuideView: React.FC<GuideViewProps> = ({
           {/* BLOC D — Questions de débutant (accordéon) */}
           <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <h2 className="text-base font-bold text-[#f4f4f5]">
-              Les 4 questions que tout le monde se pose
+              {isEn
+                ? 'The 4 questions everyone asks'
+                : 'Les 4 questions que tout le monde se pose'}
             </h2>
             <div className="space-y-2">
               {CAPTURE_FAQ.map((faq, idx) => {
                 const isOpen = openFaqIdx === idx;
                 return (
                   <div
-                    key={faq.question}
+                    key={faq.questionFr}
                     className="overflow-hidden rounded-lg border border-white/10 bg-[#0c0d10]"
                   >
                     <button
@@ -627,10 +783,12 @@ export const GuideView: React.FC<GuideViewProps> = ({
                       onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
                       className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs transition hover:bg-[#1a1d24]/60"
                     >
-                      <span className="font-semibold text-[#f4f4f5]">{faq.question}</span>
+                      <span className="font-semibold text-[#f4f4f5]">
+                        {isEn ? faq.questionEn : faq.questionFr}
+                      </span>
                       <div className="flex shrink-0 items-center gap-2">
                         <span className="hidden rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-[0.6875rem] text-emerald-300 sm:inline">
-                          {faq.badge}
+                          {isEn ? faq.badgeEn : faq.badgeFr}
                         </span>
                         <ChevronDown
                           className={`h-4 w-4 text-zinc-400 transition-transform duration-200 ${
@@ -642,7 +800,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     </button>
                     {isOpen && (
                       <div className="border-t border-white/10 px-3.5 py-2.5 text-xs leading-relaxed text-zinc-300">
-                        {faq.answer}
+                        {isEn ? faq.answerEn : faq.answerFr}
                       </div>
                     )}
                   </div>
@@ -657,7 +815,11 @@ export const GuideView: React.FC<GuideViewProps> = ({
               onClick={() => handleSelectTab('enclos')}
               className="inline-flex items-center gap-2 rounded-lg bg-[#f5b82e] px-4 py-2 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
             >
-              <span>Chapitre 02 : Enclos &amp; Sérénité</span>
+              <span>
+                {isEn
+                  ? 'Chapter 02: Paddocks & Serenity'
+                  : 'Chapitre 02 : Enclos & Sérénité'}
+              </span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -677,15 +839,27 @@ export const GuideView: React.FC<GuideViewProps> = ({
         >
           {/* Règles clés */}
           <section
-            aria-label="Règles des enclos"
+            aria-label={isEn ? 'Paddock rules' : 'Règles des enclos'}
             className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <p className="text-zinc-300">
-                <strong className="text-[#f4f4f5]">Fini la chasse aux enclos privés :</strong> tout
-                se passe désormais dans tes <strong className="text-[#f4f4f5]">6 enclos personnels</strong>{' '}
-                au Village des Éleveurs (+1 enclos tous les 40 niveaux de métier, 10 montures par
-                enclos, 500 en étable, métier lié au compte).
+                {isEn ? (
+                  <>
+                    <strong className="text-[#f4f4f5]">No more hunting private paddocks:</strong>{' '}
+                    everything now runs in your <strong className="text-[#f4f4f5]">6 personal paddocks</strong>{' '}
+                    at Breeders&apos; Village (+1 paddock every 40 profession levels, 10 mounts per
+                    paddock, 500 in stable, account-wide profession).
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-[#f4f4f5]">Fini la chasse aux enclos privés :</strong>{' '}
+                    tout se passe désormais dans tes{' '}
+                    <strong className="text-[#f4f4f5]">6 enclos personnels</strong> au Village des
+                    Éleveurs (+1 enclos tous les 40 niveaux de métier, 10 montures par enclos, 500 en
+                    étable, métier lié au compte).
+                  </>
+                )}
               </p>
               <CaptureTravelCommand
                 travel={{ display: '[-16, 1]', copy: '/travel -16,1' }}
@@ -697,8 +871,17 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 D
               </kbd>
               <span>
-                <strong>Astuce gain de temps :</strong> appuie sur <strong>D</strong> n&apos;importe
-                où en jeu pour remettre du carburant dans tes enclos à distance !
+                {isEn ? (
+                  <>
+                    <strong>Time-saver tip:</strong> press <strong>D</strong> anywhere in game to
+                    refill fuel in your paddocks remotely!
+                  </>
+                ) : (
+                  <>
+                    <strong>Astuce gain de temps :</strong> appuie sur <strong>D</strong>{' '}
+                    n&apos;importe où en jeu pour remettre du carburant dans tes enclos à distance !
+                  </>
+                )}
               </span>
             </div>
           </section>
@@ -713,19 +896,21 @@ export const GuideView: React.FC<GuideViewProps> = ({
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <div className="space-y-1">
               <h2 className="text-base font-bold text-[#f4f4f5]">
-                Jusqu&apos;à quel niveau monter ses parents ?
+                {isEn
+                  ? 'How high should you level your parents?'
+                  : "Jusqu'à quel niveau monter ses parents ?"}
               </h2>
               <p className="text-xs text-[#a1a1aa]">
-                Monter tes parents augmente les chances d&apos;obtenir la génération supérieure, mais
-                l&apos;XP demandée grimpe vite. Voici les 5 paliers rentables (taux sans / avec
-                Optimakina +20 %) :
+                {isEn
+                  ? 'Leveling parents boosts your chance of reaching the next generation, but required XP rises fast. Here are the 5 sweet spots (odds without / with Optimakina +20%):'
+                  : "Monter tes parents augmente les chances d'obtenir la génération supérieure, mais l'XP demandée grimpe vite. Voici les 5 paliers rentables (taux sans / avec Optimakina +20 %) :"}
               </p>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
               {XP_MILESTONES.map((m) => (
                 <div
-                  key={m.level}
+                  key={m.levelFr}
                   className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-[#0c0d10] p-3.5 text-xs"
                 >
                   <div className="space-y-2">
@@ -733,7 +918,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
                       <span
                         className={`rounded border px-1.5 py-0.5 font-mono text-[0.625rem] font-bold ${m.accent}`}
                       >
-                        {m.gens}
+                        {'gensEn' in m ? (isEn ? m.gensEn : m.gensFr) : m.gens}
                       </span>
                       <span className="font-mono text-[0.6875rem] text-[#a1a1aa] tabular-nums">
                         {m.xp}
@@ -741,11 +926,18 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     </div>
 
                     <div className="font-mono text-lg font-extrabold text-[#f4f4f5] tabular-nums">
-                      {m.level}
+                      {isEn ? m.levelEn : m.levelFr}
                     </div>
 
                     {/* Jauge visuelle de coût XP */}
-                    <div className="flex gap-1" aria-label={`Coût XP ${m.costLevel} sur 5`}>
+                    <div
+                      className="flex gap-1"
+                      aria-label={
+                        isEn
+                          ? `XP cost ${m.costLevel} out of 5`
+                          : `Coût XP ${m.costLevel} sur 5`
+                      }
+                    >
                       {[1, 2, 3, 4, 5].map((dot) => (
                         <span
                           key={dot}
@@ -762,18 +954,27 @@ export const GuideView: React.FC<GuideViewProps> = ({
                       ))}
                     </div>
 
-                    <p className="text-[0.6875rem] leading-relaxed text-zinc-300">{m.note}</p>
+                    <p className="text-[0.6875rem] leading-relaxed text-zinc-300">
+                      {isEn ? m.noteEn : m.noteFr}
+                    </p>
                   </div>
 
                   <div className="flex items-center justify-between gap-1 border-t border-white/10 pt-2 font-mono text-[0.6875rem] tabular-nums">
-                    <span className="text-zinc-400" title="Taux de base sans Optimakina">
-                      {m.baseRate}
+                    <span
+                      className="text-zinc-400"
+                      title={
+                        isEn
+                          ? 'Base rate without Optimakina'
+                          : 'Taux de base sans Optimakina'
+                      }
+                    >
+                      {isEn ? m.baseRateEn : m.baseRateFr}
                     </span>
                     <span
                       className="font-bold text-sky-300"
-                      title="Taux avec Optimakina (+20 %)"
+                      title={isEn ? 'Rate with Optimakina (+20%)' : 'Taux avec Optimakina (+20 %)'}
                     >
-                      {m.optiRate} (+Opti)
+                      {isEn ? m.optiRateEn : m.optiRateFr} (+Opti)
                     </span>
                   </div>
                 </div>
@@ -787,7 +988,11 @@ export const GuideView: React.FC<GuideViewProps> = ({
               onClick={() => handleSelectTab('reproduction')}
               className="inline-flex items-center gap-2 rounded-lg bg-[#f5b82e] px-4 py-2 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
             >
-              <span>Chapitre 03 : Reproduction &amp; Clonage</span>
+              <span>
+                {isEn
+                  ? 'Chapter 03: Breeding & Cloning'
+                  : 'Chapitre 03 : Reproduction & Clonage'}
+              </span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -809,11 +1014,12 @@ export const GuideView: React.FC<GuideViewProps> = ({
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#13151a] p-5 sm:p-6">
             <div className="space-y-1">
               <h2 className="text-base font-bold text-[#f4f4f5]">
-                La routine complète en 4 étapes
+                {isEn ? 'The complete 4-step routine' : 'La routine complète en 4 étapes'}
               </h2>
               <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
-                Une fois compris, tout l&apos;élevage tourne autour de cette boucle calquée sur
-                les filtres de ton étable. Clique sur une carte pour voir le réflexe associé :
+                {isEn
+                  ? 'Once it clicks, breeding revolves around this loop modeled after your stable filters. Click a card to see the matching habit:'
+                  : "Une fois compris, tout l'élevage tourne autour de cette boucle calquée sur les filtres de ton étable. Clique sur une carte pour voir le réflexe associé :"}
               </p>
             </div>
 
@@ -837,18 +1043,20 @@ export const GuideView: React.FC<GuideViewProps> = ({
                           <span className="flex h-5 w-5 items-center justify-center rounded border border-white/10 bg-[#13151a] font-mono text-[0.6875rem] font-bold text-[#f5b82e]">
                             {item.step}
                           </span>
-                          <span>{item.title}</span>
+                          <span>{isEn ? item.titleEn : item.titleFr}</span>
                         </div>
                         <span
                           className={`inline-block rounded border px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold ${item.statusClass}`}
                         >
-                          {item.statusBadge}
+                          {isEn ? item.statusBadgeEn : item.statusBadgeFr}
                         </span>
-                        <p className="text-xs leading-relaxed text-zinc-300">{item.action}</p>
+                        <p className="text-xs leading-relaxed text-zinc-300">
+                          {isEn ? item.actionEn : item.actionFr}
+                        </p>
                       </div>
                       <span className="inline-flex flex-wrap items-center gap-1 font-mono text-[0.6875rem] font-semibold text-[#a1a1aa]">
-                        <span>Onglet</span>
-                        {renderWithPhaseTags(item.tabLabel)}
+                        <span>{isEn ? 'Tab' : 'Onglet'}</span>
+                        {renderWithPhaseTags(isEn ? item.tabLabelEn : item.tabLabelFr)}
                       </span>
                     </button>
 
@@ -867,7 +1075,9 @@ export const GuideView: React.FC<GuideViewProps> = ({
               className="animate-panel-enter flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2.5 text-xs"
             >
               <p className="leading-relaxed text-zinc-200">
-                {renderWithPhaseTags(selectedLoopStep.ingameHint)}
+                {renderWithPhaseTags(
+                  isEn ? selectedLoopStep.ingameHintEn : selectedLoopStep.ingameHintFr
+                )}
               </p>
               <button
                 type="button"
@@ -881,9 +1091,11 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <span>Aller à</span>
+                  <span>{isEn ? 'Go to' : 'Aller à'}</span>
                   {renderWithPhaseTags(
-                    selectedLoopStep.ctaLabel ?? selectedLoopStep.tabLabel,
+                    isEn
+                      ? selectedLoopStep.ctaLabelEn ?? selectedLoopStep.tabLabelEn
+                      : selectedLoopStep.ctaLabelFr ?? selectedLoopStep.tabLabelFr,
                     'bare'
                   )}
                 </span>
@@ -901,7 +1113,11 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 size={52}
                 className="h-12 w-12 shrink-0"
               />
-              <span>Accouplement, probabilités &amp; Makinas</span>
+              <span>
+                {isEn
+                  ? 'Mating, probabilities & Makinas'
+                  : 'Accouplement, probabilités & Makinas'}
+              </span>
             </h2>
 
             <MatingChanceLab
@@ -920,9 +1136,24 @@ export const GuideView: React.FC<GuideViewProps> = ({
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-bold text-[#f4f4f5]">Optimakina (+20 %)</div>
+                  <div className="font-bold text-[#f4f4f5]">
+                    {isEn ? 'Optimakina (+20%)' : 'Optimakina (+20 %)'}
+                  </div>
                   <p className="mt-1 leading-relaxed text-zinc-300">
-                    Ajoute <strong className="text-[#f4f4f5]">+20 % de chance d&apos;obtenir la génération cible</strong>. Indispensable dès G7+ pour éviter les séries d&apos;échecs.
+                    {isEn ? (
+                      <>
+                        Adds <strong className="text-[#f4f4f5]">+20% chance to obtain the target generation</strong>.
+                        Essential from G7+ to avoid failure streaks.
+                      </>
+                    ) : (
+                      <>
+                        Ajoute{' '}
+                        <strong className="text-[#f4f4f5]">
+                          +20 % de chance d&apos;obtenir la génération cible
+                        </strong>
+                        . Indispensable dès G7+ pour éviter les séries d&apos;échecs.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -945,8 +1176,9 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     <span>)</span>
                   </div>
                   <p className="mt-1 leading-relaxed text-zinc-300">
-                    Force le sexe sur une paire bloquée (inutile en G10) et ouvre l&apos;accès aux
-                    capacités spéciales liées aux Makinas.
+                    {isEn
+                      ? 'Forces offspring sex on a blocked pair (useless on G10) and unlocks Makina-linked special abilities.'
+                      : "Force le sexe sur une paire bloquée (inutile en G10) et ouvre l'accès aux capacités spéciales liées aux Makinas."}
                   </p>
                 </div>
               </div>
@@ -963,8 +1195,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-[#f4f4f5]">Kromakina</div>
                   <p className="mt-1 leading-relaxed text-zinc-300">
-                    Garantit la capacité <strong className="text-[#f4f4f5]">Caméléone</strong> sur
-                    le bébé (<strong className="font-mono text-[#f4f4f5]">100 %</strong> de chance).
+                    {isEn ? (
+                      <>
+                        Guarantees the <strong className="text-[#f4f4f5]">Chameleon</strong> ability
+                        on the newborn (<strong className="font-mono text-[#f4f4f5]">100%</strong>{' '}
+                        chance).
+                      </>
+                    ) : (
+                      <>
+                        Garantit la capacité <strong className="text-[#f4f4f5]">Caméléone</strong>{' '}
+                        sur le bébé (<strong className="font-mono text-[#f4f4f5]">100 %</strong> de
+                        chance).
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -973,11 +1216,22 @@ export const GuideView: React.FC<GuideViewProps> = ({
             <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
               <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
               <span>
-                <strong className="text-emerald-100">Croisements calculés sur ton étable :</strong>{' '}
-                l&apos;outil priorise les couples qui débloquent tes succès manquants avec tes
-                parents déjà prêts, réajuste les accouplements restants dès qu&apos;une naissance
-                réussit, et n&apos;indique une Makina que sur les générations où elle évite un vrai
-                blocage.
+                {isEn ? (
+                  <>
+                    <strong className="text-emerald-100">Pairings tailored to your stable:</strong>{' '}
+                    the optimizer prioritizes couples that unlock missing achievements using your
+                    ready parents, adjusts remaining matings after every birth, and only suggests
+                    a Makina when it avoids a real bottleneck.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-emerald-100">Croisements calculés sur ton étable :</strong>{' '}
+                    l&apos;outil priorise les couples qui débloquent tes succès manquants avec tes
+                    parents déjà prêts, réajuste les accouplements restants dès qu&apos;une naissance
+                    réussit, et n&apos;indique une Makina que sur les générations où elle évite un
+                    vrai blocage.
+                  </>
+                )}
               </span>
             </div>
           </section>
@@ -998,25 +1252,47 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 <span>Extraction</span>
               </h2>
               <p className="text-xs sm:text-[0.8125rem] text-[#a1a1aa]">
-                Tes stériles inutiles (branche terminée ou G10) s&apos;extraient en{' '}
-                <strong className="text-[#f4f4f5]">Neurones, Ambres ou Cornes</strong> pour crafter
-                tes carburants d&apos;enclos. Tu peux aussi les vendre en HDV.
+                {isEn ? (
+                  <>
+                    Unneeded sterile mounts (completed branches or G10) are extracted into{' '}
+                    <strong className="text-[#f4f4f5]">Neurons, Ambers, or Horns</strong> to craft
+                    paddock fuel. You can also sell them on the market.
+                  </>
+                ) : (
+                  <>
+                    Tes stériles inutiles (branche terminée ou G10) s&apos;extraient en{' '}
+                    <strong className="text-[#f4f4f5]">Neurones, Ambres ou Cornes</strong> pour
+                    crafter tes carburants d&apos;enclos. Tu peux aussi les vendre en HDV.
+                  </>
+                )}
               </p>
             </div>
             <ExtractionSimulator species={state.activeSpecies} />
             <div className="flex items-start gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
               <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
               <span>
-                <strong className="text-emerald-100">Aucune couleur utile supprimée :</strong>{' '}
-                chaque monture est vérifiée sur l&apos;ensemble des croisements des générations
-                suivantes — seuls les surplus stériles et les couleurs qui ne servent plus à aucun
-                succès partent à l&apos;extraction.
+                {isEn ? (
+                  <>
+                    <strong className="text-emerald-100">No useful color is ever discarded:</strong>{' '}
+                    every mount is checked against all recipes in later generations — only sterile
+                    surpluses and finished colors go to extraction.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-emerald-100">Aucune couleur utile supprimée :</strong>{' '}
+                    chaque monture est vérifiée sur l&apos;ensemble des croisements des générations
+                    suivantes — seuls les surplus stériles et les couleurs qui ne servent plus à
+                    aucun succès partent à l&apos;extraction.
+                  </>
+                )}
               </span>
             </div>
             <div className="flex items-start gap-2 rounded-lg border border-rose-400/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
               <span>
-                Depuis la mise à jour 3.18, briser une monture ne donne plus de runes.
+                {isEn
+                  ? 'Since update 3.18, crushing a mount no longer yields runes.'
+                  : 'Depuis la mise à jour 3.18, briser une monture ne donne plus de runes.'}
               </span>
             </div>
           </section>
@@ -1031,7 +1307,11 @@ export const GuideView: React.FC<GuideViewProps> = ({
                   size={18}
                   className="h-4.5 w-4.5"
                 />
-                <span>Ce que tu gagnes au bout du chemin</span>
+                <span>
+                  {isEn
+                    ? 'What you earn along the way'
+                    : 'Ce que tu gagnes au bout du chemin'}
+                </span>
               </h2>
               <ul className="space-y-2.5 text-xs leading-relaxed text-zinc-300 tabular-nums">
                 <li className="flex items-start gap-2.5">
@@ -1042,22 +1322,41 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     className="mt-0.5 h-4 w-4"
                   />
                   <span>
-                    <strong className="text-[#f4f4f5]">Succès :</strong> jusqu&apos;à{' '}
-                    <strong className="font-mono text-[#f4f4f5]">1 211 points</strong> sur les
-                    naissances G1–G10.
+                    {isEn ? (
+                      <>
+                        <strong className="text-[#f4f4f5]">Achievements:</strong> up to{' '}
+                        <strong className="font-mono text-[#f4f4f5]">1,211 points</strong> from
+                        G1–G10 births.
+                      </>
+                    ) : (
+                      <>
+                        <strong className="text-[#f4f4f5]">Succès :</strong> jusqu&apos;à{' '}
+                        <strong className="font-mono text-[#f4f4f5]">1 211 points</strong> sur les
+                        naissances G1–G10.
+                      </>
+                    )}
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
                   <DofusAssetIcon
                     src="/assets/dofus/ressource-dragodinde.png"
-                    alt="Ressources d'extraction"
+                    alt={isEn ? 'Extraction resources' : "Ressources d'extraction"}
                     size={16}
                     className="mt-0.5 h-4 w-4 shrink-0"
                   />
                   <div className="space-y-1.5">
                     <span className="block">
-                      <strong className="text-[#f4f4f5]">Ressources d&apos;extraction :</strong>{' '}
-                      récupérées sur tes montures stériles inutiles (G2+) :
+                      {isEn ? (
+                        <>
+                          <strong className="text-[#f4f4f5]">Extraction resources:</strong> recovered
+                          from unneeded sterile mounts (G2+):
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-[#f4f4f5]">Ressources d&apos;extraction :</strong>{' '}
+                          récupérées sur tes montures stériles inutiles (G2+) :
+                        </>
+                      )}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {SPECIES_LIST.map((spId) => (
@@ -1071,7 +1370,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
                             size={14}
                             className="h-3.5 w-3.5 shrink-0"
                           />
-                          <span>{SPECIES_REGISTRY[spId].extractionResource}</span>
+                          <span>{getResourceName(spId)}</span>
                         </span>
                       ))}
                     </div>
@@ -1080,13 +1379,22 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 <li className="flex items-center gap-2.5">
                   <DofusAssetIcon
                     src="/assets/dofus/geneton.png"
-                    alt="Généton"
+                    alt="Geneton"
                     size={24}
                     className="h-6 w-6"
                   />
                   <span>
-                    <strong className="text-[#f4f4f5]">Génétons :</strong> monnaie dédiée à
-                    l&apos;élevage pour débloquer les récompenses exclusives.
+                    {isEn ? (
+                      <>
+                        <strong className="text-[#f4f4f5]">Genetons:</strong> dedicated breeding
+                        currency to unlock exclusive rewards.
+                      </>
+                    ) : (
+                      <>
+                        <strong className="text-[#f4f4f5]">Génétons :</strong> monnaie dédiée à
+                        l&apos;élevage pour débloquer les récompenses exclusives.
+                      </>
+                    )}
                   </span>
                 </li>
               </ul>
@@ -1094,7 +1402,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
 
             <section className="space-y-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5">
               <h2 className="text-sm font-bold text-[#f4f4f5]">
-                Raccourcis clavier de l&apos;outil
+                {isEn ? 'Keyboard shortcuts' : "Raccourcis clavier de l'outil"}
               </h2>
               <ul className="space-y-2 text-xs leading-relaxed text-zinc-300">
                 <li>
@@ -1102,7 +1410,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     1
                   </code>{' '}
                   <span className="inline-flex items-center gap-1 align-middle">
-                    <span>Cible</span>
+                    <span>{isEn ? 'Target' : 'Cible'}</span>
                     <SexIcon sex="M" className="h-3 w-3 text-sky-300" />
                   </span>{' '}
                   ·{' '}
@@ -1110,14 +1418,22 @@ export const GuideView: React.FC<GuideViewProps> = ({
                     2
                   </code>{' '}
                   <span className="inline-flex items-center gap-1 align-middle">
-                    <span>Cible</span>
+                    <span>{isEn ? 'Target' : 'Cible'}</span>
                     <SexIcon sex="F" className="h-3 w-3 text-pink-300" />
                   </span>{' '}
                   ·{' '}
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[#f4f4f5]">
                     3
                   </code>{' '}
-                  Échec (dans <em>Accoupler</em>, sur la ligne active).
+                  {isEn ? (
+                    <>
+                      Fail (in <em>Mate</em>, on the active row).
+                    </>
+                  ) : (
+                    <>
+                      Échec (dans <em>Accoupler</em>, sur la ligne active).
+                    </>
+                  )}
                 </li>
                 <li>
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[#f4f4f5]">
@@ -1127,34 +1443,48 @@ export const GuideView: React.FC<GuideViewProps> = ({
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[#f4f4f5]">
                     ↓
                   </code>{' '}
-                  : passe d&apos;un couple prêt au suivant dans <em>Accoupler</em>.
+                  {isEn ? (
+                    <>
+                      : jump between ready pairs in <em>Mate</em>.
+                    </>
+                  ) : (
+                    <>
+                      : passe d&apos;un couple prêt au suivant dans <em>Accoupler</em>.
+                    </>
+                  )}
                 </li>
                 <li>
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[#f4f4f5]">
                     Ctrl+Z
                   </code>{' '}
-                  : annule ta dernière saisie (jusqu&apos;à 35 retours en arrière).
+                  {isEn
+                    ? ': undo your last action (up to 35 steps).'
+                    : ": annule ta dernière saisie (jusqu'à 35 retours en arrière)."}
                 </li>
                 <li>
                   <code className="rounded border border-white/10 bg-[#1a1d24] px-1.5 py-0.5 font-mono text-[#f4f4f5]">
-                    Échap
+                    {isEn ? 'Esc' : 'Échap'}
                   </code>{' '}
-                  : referme rapidement les modales et confirmations.
+                  {isEn
+                    ? ': quickly dismiss modals and confirmations.'
+                    : ': referme rapidement les modales et confirmations.'}
                 </li>
               </ul>
             </section>
           </div>
 
           <section
-            aria-label="Passer à la pratique"
+            aria-label={isEn ? 'Start practicing' : 'Passer à la pratique'}
             className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#13151a] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
           >
             <div className="space-y-1">
               <h2 className="text-sm font-bold text-[#f4f4f5]">
-                Prêt à passer à la pratique ?
+                {isEn ? 'Ready to put it into practice?' : 'Prêt à passer à la pratique ?'}
               </h2>
               <p className="text-xs text-[#a1a1aa]">
-                Découvre l&apos;interface en 1 minute sur une étable démo ou lance ta checklist pas-à-pas.
+                {isEn
+                  ? 'Explore the interface in 1 minute on a demo stable or start your step-by-step checklist.'
+                  : "Découvre l'interface en 1 minute sur une étable démo ou lance ta checklist pas-à-pas."}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1163,14 +1493,18 @@ export const GuideView: React.FC<GuideViewProps> = ({
                 onClick={launchBeginnerChecklist}
                 className="inline-flex items-center rounded-lg border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-xs font-semibold text-[#f4f4f5] transition hover:border-white/[0.28] hover:bg-[#27272a]"
               >
-                <span>Lancer directement ma 1re boucle</span>
+                <span>
+                  {isEn
+                    ? 'Start my first loop directly'
+                    : 'Lancer directement ma 1re boucle'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={startToolTour}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#f5b82e] px-4 py-2 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
               >
-                <span>Visite guidée de l&apos;outil</span>
+                <span>{isEn ? 'Guided tool tour' : "Visite guidée de l'outil"}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>

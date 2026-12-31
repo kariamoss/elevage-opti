@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Dices, Heart, RotateCcw, Sparkles } from 'lucide-react';
 import { computeTargetGenRate } from '../../engine/probabilities';
+import { formatDecimal, useI18n } from '../../i18n';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 
 const QUICK_LEVELS = [1, 100, 200] as const;
@@ -14,6 +15,8 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
   initialLevel = 100,
   initialAlmanax = false,
 }) => {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
   const [level1, setLevel1] = useState<number>(initialLevel);
   const [level2, setLevel2] = useState<number>(Math.max(1, Math.min(200, Math.round(initialLevel * 0.6))));
   const [optimakina, setOptimakina] = useState<boolean>(false);
@@ -71,12 +74,21 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
     setLastOutcome({ id: Date.now(), success, roll });
   };
 
+  const fmtPct = (v: number) =>
+    Number.isInteger(v) ? `${v}${isEn ? '%' : ' %'}` : `${formatDecimal(v, 1, locale)}${isEn ? '%' : ' %'}`;
+  const ivoryLabel = isEn ? 'Ivory' : 'Ivoire';
+  const ebonyLabel = isEn ? 'Ebony' : 'Ébène';
+
   return (
     <div className="space-y-5 rounded-xl border border-white/10 bg-[#0c0d10] p-5">
       <div className="space-y-1 text-center">
-        <h3 className="text-base font-bold text-[#f4f4f5]">Calcule ta chance</h3>
+        <h3 className="text-base font-bold text-[#f4f4f5]">
+          {isEn ? 'Calculate your odds' : 'Calcule ta chance'}
+        </h3>
         <p className="text-xs text-[#a1a1aa]">
-          Ajuste le niveau des deux parents et clique au centre pour ajouter une Optimakina.
+          {isEn
+            ? 'Adjust both parent levels and click the center slot to add an Optimakina.'
+            : 'Ajuste le niveau des deux parents et clique au centre pour ajouter une Optimakina.'}
         </p>
       </div>
 
@@ -87,7 +99,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
           <div className="flex w-36 flex-col items-center rounded-xl border border-white/15 bg-[#151820] px-3 py-3 text-center">
             <DofusAssetIcon
               src="/assets/dofus/mounts/dragodinde/ivoire.png"
-              alt="Dragodinde Ivoire"
+              alt={isEn ? 'Ivory Dragoturkey' : 'Dragodinde Ivoire'}
               size={54}
               className="h-14 w-14"
               fallback={
@@ -99,9 +111,10 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
                 />
               }
             />
-            <span className="mt-1 text-xs font-bold text-[#f4f4f5]">Ivoire</span>
+            <span className="mt-1 text-xs font-bold text-[#f4f4f5]">{ivoryLabel}</span>
             <span className="text-[0.6875rem] text-[#a1a1aa] tabular-nums">
-              Niveau <strong className="text-[#f4f4f5]">{level1}</strong>
+              {isEn ? 'Level ' : 'Niveau '}
+              <strong className="text-[#f4f4f5]">{level1}</strong>
             </span>
           </div>
 
@@ -111,7 +124,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
             max={200}
             value={level1}
             onChange={(e) => setLevel1(Number(e.target.value))}
-            aria-label="Niveau du parent 1"
+            aria-label={isEn ? 'Parent 1 level' : 'Niveau du parent 1'}
             className="dofus-slider w-44"
             style={
               {
@@ -139,7 +152,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
           </div>
 
           <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
-            +{p1Raw} %
+            +{fmtPct(p1Raw)}
           </span>
         </div>
 
@@ -170,14 +183,20 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
           </div>
 
           <span className="text-[0.6875rem] text-[#a1a1aa]">
-            {optimakina ? 'Optimakina équipée' : 'Clique pour ajouter'}
+            {optimakina
+              ? isEn
+                ? 'Optimakina equipped'
+                : 'Optimakina équipée'
+              : isEn
+              ? 'Click to add'
+              : 'Clique pour ajouter'}
           </span>
           <span
             className={`font-mono text-xs font-bold tabular-nums ${
               optimakina ? 'text-[#f5b82e]' : 'text-zinc-400'
             }`}
           >
-            +{optiRaw} %
+            +{fmtPct(optiRaw)}
           </span>
 
           <label className="mt-1 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-[#151820] px-2.5 py-1 text-[0.6875rem] text-zinc-300 hover:border-white/25">
@@ -187,7 +206,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
               onChange={(e) => setAlmanax(e.target.checked)}
               className="rounded accent-violet-400"
             />
-            <span>Almanax (+20 %)</span>
+            <span>{isEn ? 'Almanax (+20%)' : 'Almanax (+20 %)'}</span>
           </label>
         </div>
 
@@ -196,7 +215,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
           <div className="flex w-36 flex-col items-center rounded-xl border border-white/15 bg-[#151820] px-3 py-3 text-center">
             <DofusAssetIcon
               src="/assets/dofus/mounts/dragodinde/ebene.png"
-              alt="Dragodinde Ébène"
+              alt={isEn ? 'Ebony Dragoturkey' : 'Dragodinde Ébène'}
               size={54}
               className="h-14 w-14"
               fallback={
@@ -208,9 +227,10 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
                 />
               }
             />
-            <span className="mt-1 text-xs font-bold text-[#f4f4f5]">Ébène</span>
+            <span className="mt-1 text-xs font-bold text-[#f4f4f5]">{ebonyLabel}</span>
             <span className="text-[0.6875rem] text-[#a1a1aa] tabular-nums">
-              Niveau <strong className="text-[#f4f4f5]">{level2}</strong>
+              {isEn ? 'Level ' : 'Niveau '}
+              <strong className="text-[#f4f4f5]">{level2}</strong>
             </span>
           </div>
 
@@ -220,7 +240,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
             max={200}
             value={level2}
             onChange={(e) => setLevel2(Number(e.target.value))}
-            aria-label="Niveau du parent 2"
+            aria-label={isEn ? 'Parent 2 level' : 'Niveau du parent 2'}
             className="dofus-slider w-44"
             style={
               {
@@ -248,7 +268,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
           </div>
 
           <span className="font-mono text-xs font-bold text-fuchsia-300 tabular-nums">
-            +{p2Raw} %
+            +{fmtPct(p2Raw)}
           </span>
         </div>
       </div>
@@ -307,13 +327,19 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
           {/* Pourcentage & légende détaillée */}
           <div className="flex-1 space-y-2.5 text-center sm:text-left">
             <div>
-              <p className="text-xs text-[#a1a1aa]">Chance d&apos;obtenir la génération cible</p>
+              <p className="text-xs text-[#a1a1aa]">
+                {isEn
+                  ? 'Chance of getting the target generation'
+                  : "Chance d'obtenir la génération cible"}
+              </p>
               <div className="flex flex-wrap items-baseline justify-center gap-2.5 sm:justify-start">
                 <span className="font-mono text-3xl font-extrabold text-lime-300 tabular-nums">
-                  {totalRate} %
+                  {fmtPct(totalRate)}
                 </span>
                 <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                  (~{(100 / totalRate).toFixed(1)} essais en moyenne)
+                  {isEn
+                    ? `(~${formatDecimal(100 / totalRate, 1, locale)} tries on average)`
+                    : `(~${formatDecimal(100 / totalRate, 1, locale)} essais en moyenne)`}
                 </span>
               </div>
             </div>
@@ -321,24 +347,24 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[0.75rem] tabular-nums sm:justify-start">
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <span className="h-2 w-2 rounded-sm bg-lime-400" />
-                Base {basePct} %
+                Base {fmtPct(basePct)}
               </span>
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <span className="h-2 w-2 rounded-sm bg-sky-400" />
-                Ivoire {p1Raw} %
+                {ivoryLabel} {fmtPct(p1Raw)}
               </span>
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <span className="h-2 w-2 rounded-sm bg-fuchsia-400" />
-                Ébène {p2Raw} %
+                {ebonyLabel} {fmtPct(p2Raw)}
               </span>
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <span className="h-2 w-2 rounded-sm bg-[#f5b82e]" />
-                Optimakina {optiRaw} %
+                Optimakina {fmtPct(optiRaw)}
               </span>
               {almanax && (
                 <span className="inline-flex items-center gap-1.5 text-zinc-300">
                   <span className="h-2 w-2 rounded-sm bg-violet-400" />
-                  Almanax {almaRaw} %
+                  Almanax {fmtPct(almaRaw)}
                 </span>
               )}
             </div>
@@ -353,13 +379,15 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5b82e] px-3.5 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
           >
             <Dices className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Tester cet accouplement</span>
+            <span>{isEn ? 'Test this mating' : 'Tester cet accouplement'}</span>
           </button>
 
           {stats.attempts > 0 && (
             <div className="flex items-center gap-2 text-xs">
               <span className="font-mono text-zinc-400 tabular-nums">
-                {stats.successes} / {stats.attempts} réussite{stats.successes > 1 ? 's' : ''}
+                {isEn
+                  ? `${stats.successes} / ${stats.attempts} success${stats.successes > 1 ? 'es' : ''}`
+                  : `${stats.successes} / ${stats.attempts} réussite${stats.successes > 1 ? 's' : ''}`}
               </span>
               <button
                 type="button"
@@ -367,7 +395,7 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
                   setStats({ attempts: 0, successes: 0 });
                   setLastOutcome(null);
                 }}
-                aria-label="Réinitialiser les essais"
+                aria-label={isEn ? 'Reset attempts' : 'Réinitialiser les essais'}
                 className="rounded border border-white/10 bg-[#1a1d24] p-1 text-zinc-400 hover:text-[#f4f4f5]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -389,16 +417,34 @@ export const MatingChanceLab: React.FC<MatingChanceLabProps> = ({
               <>
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
                 <span>
-                  <strong>Réussi !</strong> Génération supérieure obtenue (jet {lastOutcome.roll} ≤{' '}
-                  {totalRate}).
+                  {isEn ? (
+                    <>
+                      <strong>Success!</strong> Higher generation obtained (roll {lastOutcome.roll} ≤{' '}
+                      {totalRate}).
+                    </>
+                  ) : (
+                    <>
+                      <strong>Réussi !</strong> Génération supérieure obtenue (jet {lastOutcome.roll}{' '}
+                      ≤ {totalRate}).
+                    </>
+                  )}
                 </span>
               </>
             ) : (
               <>
                 <Heart className="h-3.5 w-3.5 shrink-0 text-rose-300" />
                 <span>
-                  <strong>Raté</strong> (jet {lastOutcome.roll} &gt; {totalRate}) — tu récupères une
-                  couleur parente et tes parents partent au clonage.
+                  {isEn ? (
+                    <>
+                      <strong>Failed</strong> (roll {lastOutcome.roll} &gt; {totalRate}) — you get a
+                      parent color and both parents head to cloning.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Raté</strong> (jet {lastOutcome.roll} &gt; {totalRate}) — tu récupères
+                      une couleur parente et tes parents partent au clonage.
+                    </>
+                  )}
                 </span>
               </>
             )}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRight } from 'lucide-react';
 import { SPECIES_LIST, SPECIES_REGISTRY } from '../../../data';
 import { getExtractionYield } from '../../../engine/cloningOptimizer';
+import { useI18n } from '../../../i18n';
 import { SpeciesId } from '../../../types/breeding';
 import { DofusAssetIcon } from '../../common/DofusAssetIcon';
 
@@ -12,6 +13,8 @@ interface ExtractionSimulatorProps {
 const GENERATIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ species }) => {
+  const { locale, getSpeciesName, getResourceName } = useI18n();
+  const isEn = locale === 'en';
   const [selectedSpecies, setSelectedSpecies] = useState<SpeciesId>(species);
   const [generation, setGeneration] = useState<number>(6);
 
@@ -26,6 +29,8 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
   const resourcePartitive = /^[aeiouyh]/i.test(resourceShortName)
     ? `d'${resourceShortName.toLowerCase()}`
     : `de ${resourceShortName.toLowerCase()}`;
+  const resName = getResourceName(selectedSpecies);
+  const spLabel = getSpeciesName(selectedSpecies);
 
   return (
     <div className="grid grid-cols-1 gap-4 rounded-lg border border-white/10 bg-[#0c0d10] p-4 lg:grid-cols-[1.15fr_auto_1fr] lg:items-center">
@@ -33,11 +38,10 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
       <div className="space-y-4">
         <div className="space-y-2">
           <span className="block text-[0.6875rem] font-semibold text-[#a1a1aa]">
-            Type de monture
+            {isEn ? 'Mount species' : 'Type de monture'}
           </span>
-          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Type de monture">
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={isEn ? 'Mount species' : 'Type de monture'}>
             {SPECIES_LIST.map((spId) => {
-              const spMeta = SPECIES_REGISTRY[spId];
               const active = selectedSpecies === spId;
               return (
                 <button
@@ -57,7 +61,7 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
                     size={20}
                     className="h-5 w-5 shrink-0"
                   />
-                  <span className="leading-tight">{spMeta.label}</span>
+                  <span className="leading-tight">{getSpeciesName(spId)}</span>
                 </button>
               );
             })}
@@ -67,16 +71,22 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[0.6875rem] font-semibold text-[#a1a1aa]">
-              Génération
+              {isEn ? 'Generation' : 'Génération'}
             </span>
             <span className="font-mono text-[0.6875rem] text-zinc-400 tabular-nums">
-              {isG1 ? 'G1 : 0 ressource' : `G${generation} : ${unitYield} / monture`}
+              {isG1
+                ? isEn
+                  ? 'G1: 0 resources'
+                  : 'G1 : 0 ressource'
+                : isEn
+                ? `G${generation}: ${unitYield} / mount`
+                : `G${generation} : ${unitYield} / monture`}
             </span>
           </div>
           <div
             className="grid grid-cols-5 gap-1.5 sm:grid-cols-10"
             role="group"
-            aria-label="Génération de la monture"
+            aria-label={isEn ? 'Mount generation' : 'Génération de la monture'}
           >
             {GENERATIONS.map((gen) => {
               const active = generation === gen;
@@ -115,7 +125,9 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
         className="space-y-3 rounded-lg border border-white/10 bg-[#13151a] p-3.5"
         aria-live="polite"
       >
-        <span className="block text-xs font-semibold text-zinc-300">Ressource obtenue</span>
+        <span className="block text-xs font-semibold text-zinc-300">
+          {isEn ? 'Resource gained' : 'Ressource obtenue'}
+        </span>
 
         <div
           key={`${selectedSpecies}-${isG1 ? 'g1' : 'gn'}`}
@@ -130,7 +142,7 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
               >
                 <DofusAssetIcon
                   src={`/assets/dofus/ressource-${selectedSpecies}.png`}
-                  alt={meta.extractionResource}
+                  alt={resName}
                   size={32}
                   className="h-8 w-8"
                 />
@@ -141,10 +153,10 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
                     isG1 ? 'text-zinc-400' : 'text-[#f4f4f5]'
                   }`}
                 >
-                  {meta.extractionResource}
+                  {resName}
                 </div>
                 <div className="font-mono text-[0.6875rem] text-zinc-400 tabular-nums">
-                  {`1 ${meta.label} G${generation}`}
+                  {`1 ${spLabel} G${generation}`}
                 </div>
               </div>
             </div>
@@ -165,9 +177,19 @@ export const ExtractionSimulator: React.FC<ExtractionSimulatorProps> = ({ specie
                 aria-hidden="true"
               />
               <span>
-                <strong className="text-rose-100">G1 : aucune ressource.</strong> Les montures de
-                génération 1 ne donnent pas {resourcePartitive} à l&apos;extraction : garde-les pour
-                tes accouplements ou ton clonage, sinon libère-les ou vends-les en HDV.
+                {isEn ? (
+                  <>
+                    <strong className="text-rose-100">G1: no resources.</strong> Generation 1 mounts
+                    yield no {resName.toLowerCase()} when extracted: keep them for mating or cloning,
+                    otherwise release or sell them on the market.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-rose-100">G1 : aucune ressource.</strong> Les montures de
+                    génération 1 ne donnent pas {resourcePartitive} à l&apos;extraction : garde-les
+                    pour tes accouplements ou ton clonage, sinon libère-les ou vends-les en HDV.
+                  </>
+                )}
               </span>
             </div>
           )}

@@ -17,6 +17,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { GaugeKey } from '../../../engine/enclosTimers';
+import { formatNumber, useI18n } from '../../../i18n';
+import type { Locale } from '../../../i18n/types';
 import { DofusAssetIcon } from '../../common/DofusAssetIcon';
 import { SexIcon } from '../../common/SexIcon';
 import { GAUGE_UI_ASSET_BY_KEY } from '../../enclos/EnclosGaugeCard';
@@ -32,8 +34,10 @@ interface SimState {
 
 interface SandboxMission {
   id: string;
-  label: string;
-  goal: string;
+  labelFr: string;
+  labelEn: string;
+  goalFr: string;
+  goalEn: string;
   initial: SimState;
   suggestedGauges: GaugeKey[];
   isCompleted: (s: SimState) => boolean;
@@ -44,24 +48,36 @@ const MAX_STAT = 20_000;
 const MISSIONS: readonly SandboxMission[] = [
   {
     id: 'sweet-spot',
-    label: 'Mission 1 : Zone double',
-    goal: 'Ta monture est à −3 500 : active Gain de sérénité (+) et Endurance pour rejoindre −2 000 sans perdre de temps.',
+    labelFr: 'Mission 1 : Zone double',
+    labelEn: 'Mission 1: Double zone',
+    goalFr:
+      'Ta monture est à −3 500 : active Gain de sérénité (+) et Endurance pour rejoindre −2 000 sans perdre de temps.',
+    goalEn:
+      'Your mount is at −3,500: enable Serenity Gain (+) and Stamina to reach −2,000 without wasting time.',
     initial: { serenity: -3500, endu: 6000, matu: 4000, amour: 0, level: 1, xpPct: 0 },
     suggestedGauges: ['serPos', 'endu'],
     isCompleted: (s) => s.serenity >= -2000 && s.serenity <= 2000 && s.endu >= 8000,
   },
   {
     id: 'finish-matu',
-    label: 'Mission 2 : Débloquer la Maturité',
-    goal: 'Endu et Amour sont à 20 000, mais la sérénité (+3 500) bloque la Maturité. Fais-la redescendre pour passer Féconde !',
+    labelFr: 'Mission 2 : Débloquer la Maturité',
+    labelEn: 'Mission 2: Unlock Maturity',
+    goalFr:
+      'Endu et Amour sont à 20 000, mais la sérénité (+3 500) bloque la Maturité. Fais-la redescendre pour passer Féconde !',
+    goalEn:
+      'Stamina and Love are at 20,000, but Serenity (+3,500) blocks Maturity. Bring it down to become Breedable!',
     initial: { serenity: 3500, endu: 20_000, matu: 14_000, amour: 20_000, level: 20, xpPct: 40 },
     suggestedGauges: ['serNeg', 'matu'],
     isCompleted: (s) => s.endu >= MAX_STAT && s.matu >= MAX_STAT && s.amour >= MAX_STAT,
   },
   {
     id: 'free-xp',
-    label: 'Mission 3 : XP gratuite',
-    goal: 'Il ne manque que l’Amour : couple Amour + XP pour rendre la monture féconde tout en gagnant des niveaux.',
+    labelFr: 'Mission 3 : XP gratuite',
+    labelEn: 'Mission 3: Free XP',
+    goalFr:
+      'Il ne manque que l’Amour : couple Amour + XP pour rendre la monture féconde tout en gagnant des niveaux.',
+    goalEn:
+      'Only Love is left: pair Love + XP to make the mount Breedable while gaining levels.',
     initial: { serenity: 1500, endu: 20_000, matu: 20_000, amour: 12_000, level: 1, xpPct: 0 },
     suggestedGauges: ['amour', 'xp'],
     isCompleted: (s) => s.amour >= MAX_STAT && s.level >= 10,
@@ -70,9 +86,12 @@ const MISSIONS: readonly SandboxMission[] = [
 
 interface InGameGaugeMeta {
   key: GaugeKey;
-  label: string;
-  shortLabel: string;
-  description: string;
+  labelFr: string;
+  labelEn: string;
+  shortLabelFr: string;
+  shortLabelEn: string;
+  descriptionFr: string;
+  descriptionEn: string;
   color: string;
   fillPct: number;
   textClass: string;
@@ -81,54 +100,72 @@ interface InGameGaugeMeta {
 const INGAME_GAUGES: readonly InGameGaugeMeta[] = [
   {
     key: 'serNeg',
-    label: 'Perte de sérénité',
-    shortLabel: 'Sér. −',
-    description: 'Diminue la sérénité (−500 / cycle). Incompatible avec +.',
+    labelFr: 'Perte de sérénité',
+    labelEn: 'Serenity Loss',
+    shortLabelFr: 'Sér. −',
+    shortLabelEn: 'Ser. −',
+    descriptionFr: 'Diminue la sérénité (−500 / cycle). Incompatible avec +.',
+    descriptionEn: 'Lowers serenity (−500 / cycle). Cannot pair with +.',
     color: '#d946ef',
     fillPct: 78,
     textClass: 'text-fuchsia-300',
   },
   {
     key: 'serPos',
-    label: 'Gain de sérénité',
-    shortLabel: 'Sér. +',
-    description: 'Augmente la sérénité (+500 / cycle). Incompatible avec −.',
+    labelFr: 'Gain de sérénité',
+    labelEn: 'Serenity Gain',
+    shortLabelFr: 'Sér. +',
+    shortLabelEn: 'Ser. +',
+    descriptionFr: 'Augmente la sérénité (+500 / cycle). Incompatible avec −.',
+    descriptionEn: 'Raises serenity (+500 / cycle). Cannot pair with −.',
     color: '#e879f9',
     fillPct: 44,
     textClass: 'text-pink-300',
   },
   {
     key: 'endu',
-    label: 'Endurance',
-    shortLabel: 'Endu',
-    description: 'Monte tant que la sérénité est négative (−5 000 à −1).',
+    labelFr: 'Endurance',
+    labelEn: 'Stamina',
+    shortLabelFr: 'Endu',
+    shortLabelEn: 'Stam',
+    descriptionFr: 'Monte tant que la sérénité est négative (−5 000 à −1).',
+    descriptionEn: 'Rises while serenity is negative (−5,000 to −1).',
     color: '#facc15',
     fillPct: 54,
     textClass: 'text-yellow-300',
   },
   {
     key: 'matu',
-    label: 'Maturité',
-    shortLabel: 'Matu',
-    description: 'Monte tant que la sérénité est entre −2 000 et 2 000.',
+    labelFr: 'Maturité',
+    labelEn: 'Maturity',
+    shortLabelFr: 'Matu',
+    shortLabelEn: 'Matu',
+    descriptionFr: 'Monte tant que la sérénité est entre −2 000 et 2 000.',
+    descriptionEn: 'Rises while serenity is between −2,000 and 2,000.',
     color: '#38bdf8',
     fillPct: 76,
     textClass: 'text-sky-300',
   },
   {
     key: 'amour',
-    label: 'Amour',
-    shortLabel: 'Amour',
-    description: 'Monte tant que la sérénité est positive (0 à 5 000).',
+    labelFr: 'Amour',
+    labelEn: 'Love',
+    shortLabelFr: 'Amour',
+    shortLabelEn: 'Love',
+    descriptionFr: 'Monte tant que la sérénité est positive (0 à 5 000).',
+    descriptionEn: 'Rises while serenity is positive (0 to 5,000).',
     color: '#fb7185',
     fillPct: 70,
     textClass: 'text-rose-300',
   },
   {
     key: 'xp',
-    label: 'Expérience',
-    shortLabel: 'XP',
-    description: 'Fait monter le niveau de la monture en parallèle.',
+    labelFr: 'Expérience',
+    labelEn: 'Experience',
+    shortLabelFr: 'XP',
+    shortLabelEn: 'XP',
+    descriptionFr: 'Fait monter le niveau de la monture en parallèle.',
+    descriptionEn: 'Levels up the mount in parallel.',
     color: '#a3e635',
     fillPct: 82,
     textClass: 'text-lime-300',
@@ -136,20 +173,22 @@ const INGAME_GAUGES: readonly InGameGaugeMeta[] = [
 ];
 
 const AXIS_TICKS = [
-  { value: -5000, pct: 0, label: '−5 000' },
-  { value: -2000, pct: 30, label: '−2 000' },
-  { value: 0, pct: 50, label: '0' },
-  { value: 2000, pct: 70, label: '2 000' },
-  { value: 5000, pct: 100, label: '5 000' },
+  { value: -5000, pct: 0, labelFr: '−5 000', labelEn: '−5,000' },
+  { value: -2000, pct: 30, labelFr: '−2 000', labelEn: '−2,000' },
+  { value: 0, pct: 50, labelFr: '0', labelEn: '0' },
+  { value: 2000, pct: 70, labelFr: '2 000', labelEn: '2,000' },
+  { value: 5000, pct: 100, labelFr: '5 000', labelEn: '5,000' },
 ] as const;
 
-function formatNum(v: number): string {
-  return Math.round(v).toLocaleString('fr-FR');
+function formatNum(v: number, locale: Locale): string {
+  return formatNumber(v, locale);
 }
 
-function formatSerenity(v: number): string {
+function formatSerenity(v: number, locale: Locale): string {
   if (v === 0) return '0';
-  return v < 0 ? `−${Math.abs(v).toLocaleString('fr-FR')}` : v.toLocaleString('fr-FR');
+  return v < 0
+    ? `−${formatNumber(Math.abs(v), locale)}`
+    : formatNumber(v, locale);
 }
 
 function renderGaugeIcon(key: GaugeKey, className = 'h-4 w-4', size = 18) {
@@ -185,12 +224,22 @@ function renderGaugeIcon(key: GaugeKey, className = 'h-4 w-4', size = 18) {
   );
 }
 
-function getBlockedReason(key: GaugeKey, serenity: number): string | null {
-  if (key === 'endu' && serenity >= 0) return 'Bloquée : nécessite sérénité négative (< 0)';
-  if (key === 'matu' && (serenity < -2000 || serenity > 2000)) {
-    return 'Bloquée : hors plage −2 000 à 2 000';
+function getBlockedReason(key: GaugeKey, serenity: number, isEn: boolean): string | null {
+  if (key === 'endu' && serenity >= 0) {
+    return isEn
+      ? 'Blocked: requires negative serenity (< 0)'
+      : 'Bloquée : nécessite sérénité négative (< 0)';
   }
-  if (key === 'amour' && serenity < 0) return 'Bloquée : nécessite sérénité positive (≥ 0)';
+  if (key === 'matu' && (serenity < -2000 || serenity > 2000)) {
+    return isEn
+      ? 'Blocked: outside −2,000 to 2,000 range'
+      : 'Bloquée : hors plage −2 000 à 2 000';
+  }
+  if (key === 'amour' && serenity < 0) {
+    return isEn
+      ? 'Blocked: requires positive serenity (≥ 0)'
+      : 'Bloquée : nécessite sérénité positive (≥ 0)';
+  }
   return null;
 }
 
@@ -222,14 +271,20 @@ function computeNextTick(prev: SimState, active: GaugeKey[]): SimState {
   return { serenity, endu, matu, amour, level, xpPct };
 }
 
-function getSerenityTip(serenity: number): string {
+function getSerenityTip(serenity: number, isEn: boolean): string {
   if (serenity >= -2000 && serenity <= 2000) {
-    return 'Garde idéalement la sérénité entre −2 000 et 2 000 : la maturité monte en même temps que l’endurance (négatif) ou l’amour (positif) — deux valeurs progressent à la fois.';
+    return isEn
+      ? 'Ideally keep serenity between −2,000 and 2,000: Maturity rises alongside Stamina (negative) or Love (positive) — two stats progress at once.'
+      : 'Garde idéalement la sérénité entre −2 000 et 2 000 : la maturité monte en même temps que l’endurance (négatif) ou l’amour (positif) — deux valeurs progressent à la fois.';
   }
   if (serenity < -2000) {
-    return 'Sérénité trop basse : seule l’Endurance peut monter. Active Gain de sérénité (+) pour revenir entre −2 000 et 0 et monter la Maturité en parallèle.';
+    return isEn
+      ? 'Serenity too low: only Stamina can rise. Enable Serenity Gain (+) to return between −2,000 and 0 and raise Maturity in parallel.'
+      : 'Sérénité trop basse : seule l’Endurance peut monter. Active Gain de sérénité (+) pour revenir entre −2 000 et 0 et monter la Maturité en parallèle.';
   }
-  return 'Sérénité trop haute : seul l’Amour peut monter. Active Perte de sérénité (−) pour revenir entre 0 et 2 000 et monter la Maturité en parallèle.';
+  return isEn
+    ? 'Serenity too high: only Love can rise. Enable Serenity Loss (−) to return between 0 and 2,000 and raise Maturity in parallel.'
+    : 'Sérénité trop haute : seul l’Amour peut monter. Active Perte de sérénité (−) pour revenir entre 0 et 2 000 et monter la Maturité en parallèle.';
 }
 
 interface MiniRingProps {
@@ -302,6 +357,8 @@ const StatCircleRing: React.FC<MiniRingProps> = ({
 };
 
 export const EnclosSandbox: React.FC = () => {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
   const [missionId, setMissionId] = useState<string>(MISSIONS[0].id);
   const [sim, setSim] = useState<SimState>(MISSIONS[0].initial);
   const [activeGauges, setActiveGauges] = useState<GaugeKey[]>(MISSIONS[0].suggestedGauges);
@@ -387,11 +444,14 @@ export const EnclosSandbox: React.FC = () => {
   }, []);
 
   const blockedWarnings = activeGauges
-    .map((key) => ({
-      key,
-      label: INGAME_GAUGES.find((g) => g.key === key)?.label ?? key,
-      reason: getBlockedReason(key, sim.serenity),
-    }))
+    .map((key) => {
+      const meta = INGAME_GAUGES.find((g) => g.key === key);
+      return {
+        key,
+        label: meta ? (isEn ? meta.labelEn : meta.labelFr) : key,
+        reason: getBlockedReason(key, sim.serenity, isEn),
+      };
+    })
     .filter((w) => w.reason !== null);
 
   const inspectedMeta = hoveredGauge
@@ -407,20 +467,32 @@ export const EnclosSandbox: React.FC = () => {
       <div className="space-y-2 lg:flex lg:items-center lg:justify-between lg:gap-4 lg:space-y-0">
         <div className="space-y-0.5 lg:min-w-0">
           <h2 className="text-base font-bold text-[#f4f4f5]">
-            Rendre une monture féconde : teste ton enclos en direct
+            {isEn
+              ? 'Making a mount Breedable: test your paddock live'
+              : 'Rendre une monture féconde : teste ton enclos en direct'}
           </h2>
           <p className="text-xs leading-snug text-[#a1a1aa]">
-            Active jusqu&apos;à <strong className="text-[#f4f4f5]">2 jauges</strong> à gauche,
-            clique sur <strong className="text-[#f4f4f5]">Simuler</strong> et observe la sérénité
-            piloter les 3 stats à <strong className="text-[#f4f4f5]">20 000</strong> :
+            {isEn ? (
+              <>
+                Enable up to <strong className="text-[#f4f4f5]">2 gauges</strong> on the left,
+                click <strong className="text-[#f4f4f5]">Simulate</strong>, and watch serenity drive
+                all 3 stats to <strong className="text-[#f4f4f5]">20,000</strong>:
+              </>
+            ) : (
+              <>
+                Active jusqu&apos;à <strong className="text-[#f4f4f5]">2 jauges</strong> à gauche,
+                clique sur <strong className="text-[#f4f4f5]">Simuler</strong> et observe la
+                sérénité piloter les 3 stats à <strong className="text-[#f4f4f5]">20 000</strong> :
+              </>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0c0d10] px-3 py-2 sm:gap-3 lg:shrink-0">
           {[
-            { label: 'Endu', color: '#facc15', icon: renderGaugeIcon('endu', 'h-3.5 w-3.5', 16) },
+            { label: isEn ? 'Stam' : 'Endu', color: '#facc15', icon: renderGaugeIcon('endu', 'h-3.5 w-3.5', 16) },
             { label: 'Matu', color: '#38bdf8', icon: renderGaugeIcon('matu', 'h-3.5 w-3.5', 16) },
-            { label: 'Amour', color: '#fb7185', icon: renderGaugeIcon('amour', 'h-3.5 w-3.5', 16) },
+            { label: isEn ? 'Love' : 'Amour', color: '#fb7185', icon: renderGaugeIcon('amour', 'h-3.5 w-3.5', 16) },
           ].map((stat, idx) => (
             <React.Fragment key={stat.label}>
               <div className="flex items-center gap-1.5">
@@ -439,7 +511,7 @@ export const EnclosSandbox: React.FC = () => {
                     {stat.label}
                   </span>
                   <span className="font-mono text-[0.6875rem] font-bold text-[#f4f4f5] tabular-nums">
-                    20 000
+                    {formatNum(MAX_STAT, locale)}
                   </span>
                 </div>
               </div>
@@ -450,7 +522,7 @@ export const EnclosSandbox: React.FC = () => {
           <span className="font-mono text-sm text-zinc-500">=</span>
 
           <span className="rounded-full border border-lime-400/40 bg-lime-400/10 px-2.5 py-0.5 text-[0.6875rem] font-bold text-lime-300">
-            Féconde
+            {isEn ? 'Breedable' : 'Féconde'}
           </span>
         </div>
       </div>
@@ -472,7 +544,7 @@ export const EnclosSandbox: React.FC = () => {
                       : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/25 hover:text-[#f4f4f5]'
                   }`}
                 >
-                  {m.label}
+                  {isEn ? m.labelEn : m.labelFr}
                 </button>
               );
             })}
@@ -480,7 +552,7 @@ export const EnclosSandbox: React.FC = () => {
             {missionDone && (
               <span className="animate-guide-pop inline-flex items-center gap-1 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                Réussie !
+                {isEn ? 'Completed!' : 'Réussie !'}
               </span>
             )}
           </div>
@@ -492,7 +564,7 @@ export const EnclosSandbox: React.FC = () => {
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
             >
               {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              <span>{isPlaying ? 'Pause' : 'Simuler'}</span>
+              <span>{isPlaying ? 'Pause' : isEn ? 'Simulate' : 'Simuler'}</span>
             </button>
             <button
               type="button"
@@ -504,8 +576,8 @@ export const EnclosSandbox: React.FC = () => {
             <button
               type="button"
               onClick={() => loadMission(currentMission)}
-              aria-label="Réinitialiser la mission"
-              title="Réinitialiser"
+              aria-label={isEn ? 'Reset mission' : 'Réinitialiser la mission'}
+              title={isEn ? 'Reset' : 'Réinitialiser'}
               className="rounded-md border border-white/10 bg-[#1a1d24] p-1.5 text-zinc-300 transition hover:text-[#f4f4f5]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -518,7 +590,7 @@ export const EnclosSandbox: React.FC = () => {
           className="animate-panel-enter flex items-start gap-2 text-xs text-zinc-300"
         >
           <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f5b82e]" aria-hidden="true" />
-          <span>{currentMission.goal}</span>
+          <span>{isEn ? currentMission.goalEn : currentMission.goalFr}</span>
         </p>
       </div>
 
@@ -527,9 +599,13 @@ export const EnclosSandbox: React.FC = () => {
         {/* GAUCHE : Panneau Enclos fidèle au jeu */}
         <div className="flex flex-col justify-between overflow-hidden rounded-xl border border-white/15 bg-[#1b1e26] shadow-lg">
           <div className="flex items-center justify-between border-b border-white/10 bg-gradient-to-b from-[#2b303c] to-[#20242e] px-3.5 py-1.5">
-            <span className="text-xs font-bold tracking-wide text-[#f4f4f5]">Enclos</span>
+            <span className="text-xs font-bold tracking-wide text-[#f4f4f5]">
+              {isEn ? 'Paddock' : 'Enclos'}
+            </span>
             <span className="font-mono text-[0.6875rem] font-bold text-zinc-300 tabular-nums">
-              {activeGauges.length}/2 jauges activées
+              {isEn
+                ? `${activeGauges.length}/2 gauges active`
+                : `${activeGauges.length}/2 jauges activées`}
             </span>
           </div>
 
@@ -537,13 +613,19 @@ export const EnclosSandbox: React.FC = () => {
             <div className="grid grid-cols-6 gap-1.5 sm:gap-2">
               {INGAME_GAUGES.map((g) => {
                 const isActive = activeGauges.includes(g.key);
-                const isBlocked = isActive && getBlockedReason(g.key, sim.serenity) !== null;
+                const isBlocked = isActive && getBlockedReason(g.key, sim.serenity, isEn) !== null;
+                const gLabel = isEn ? g.labelEn : g.labelFr;
+                const gShort = isEn ? g.shortLabelEn : g.shortLabelFr;
                 return (
                   <button
                     key={g.key}
                     type="button"
                     aria-pressed={isActive}
-                    aria-label={`${g.label} (${isActive ? 'activée' : 'inactive'})`}
+                    aria-label={
+                      isEn
+                        ? `${gLabel} (${isActive ? 'active' : 'inactive'})`
+                        : `${gLabel} (${isActive ? 'activée' : 'inactive'})`
+                    }
                     onClick={() => toggleGauge(g.key)}
                     onMouseEnter={() => setHoveredGauge(g.key)}
                     onMouseLeave={() => setHoveredGauge(null)}
@@ -590,7 +672,7 @@ export const EnclosSandbox: React.FC = () => {
                     </span>
 
                     <span className="mt-1 text-[0.625rem] font-semibold text-zinc-300">
-                      {g.shortLabel}
+                      {gShort}
                     </span>
                   </button>
                 );
@@ -602,7 +684,7 @@ export const EnclosSandbox: React.FC = () => {
               <div className="col-span-2 flex flex-col items-center">
                 <div className="h-2 w-1/2 rounded-b-sm border-b border-l border-r border-white/30" />
                 <span className="-mt-2 bg-[#1b1e26] px-1.5 font-mono text-[0.625rem] font-semibold text-zinc-400">
-                  ou
+                  {isEn ? 'or' : 'ou'}
                 </span>
               </div>
             </div>
@@ -612,8 +694,10 @@ export const EnclosSandbox: React.FC = () => {
               <div className="flex min-h-[2.25rem] flex-col justify-center">
                 {inspectedMeta ? (
                   <p className="leading-4 text-zinc-300">
-                    <strong className={inspectedMeta.textClass}>{inspectedMeta.label} :</strong>{' '}
-                    {inspectedMeta.description}
+                    <strong className={inspectedMeta.textClass}>
+                      {isEn ? `${inspectedMeta.labelEn}:` : `${inspectedMeta.labelFr} :`}
+                    </strong>{' '}
+                    {isEn ? inspectedMeta.descriptionEn : inspectedMeta.descriptionFr}
                   </p>
                 ) : activeGauges.length > 0 ? (
                   <div className="space-y-1">
@@ -622,15 +706,19 @@ export const EnclosSandbox: React.FC = () => {
                       if (!meta) return null;
                       return (
                         <p key={key} className="leading-4 text-zinc-300">
-                          <strong className={meta.textClass}>{meta.label} :</strong>{' '}
-                          {meta.description}
+                          <strong className={meta.textClass}>
+                            {isEn ? `${meta.labelEn}:` : `${meta.labelFr} :`}
+                          </strong>{' '}
+                          {isEn ? meta.descriptionEn : meta.descriptionFr}
                         </p>
                       );
                     })}
                   </div>
                 ) : (
                   <p className="leading-4 text-[#a1a1aa]">
-                    Clique sur 1 ou 2 jauges ci-dessus pour les activer (survole pour voir le rôle).
+                    {isEn
+                      ? 'Click 1 or 2 gauges above to enable them (hover to see their role).'
+                      : 'Clique sur 1 ou 2 jauges ci-dessus pour les activer (survole pour voir le rôle).'}
                   </p>
                 )}
               </div>
@@ -671,15 +759,17 @@ export const EnclosSandbox: React.FC = () => {
         <div className="flex flex-col justify-between space-y-2.5 rounded-xl border border-white/15 bg-[#151820] p-3 shadow-lg">
           <div className="flex items-start justify-between gap-2.5">
             <div className="space-y-0.5">
-              <p className="text-sm font-bold text-[#f4f4f5]">Dragodinde Rousse</p>
-              <p className="text-xs text-[#a1a1aa]">Anonyme</p>
+              <p className="text-sm font-bold text-[#f4f4f5]">
+                {isEn ? 'Ginger Dragoturkey' : 'Dragodinde Rousse'}
+              </p>
+              <p className="text-xs text-[#a1a1aa]">{isEn ? 'Unnamed' : 'Anonyme'}</p>
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 <span className="rounded border border-white/15 bg-[#232733] px-1.5 py-0.5 font-mono text-[0.625rem] font-bold text-zinc-200">
                   GEN. 1
                 </span>
                 <span className="inline-flex items-center gap-1 text-xs text-sky-300">
                   <SexIcon sex="M" className="h-3 w-3" />
-                  <span>Mâle</span>
+                  <span>{isEn ? 'Male' : 'Mâle'}</span>
                 </span>
                 <span
                   className={`rounded border px-1.5 py-0.5 text-[0.625rem] font-bold ${
@@ -688,19 +778,25 @@ export const EnclosSandbox: React.FC = () => {
                       : 'border-white/10 bg-[#232733] text-zinc-400'
                   }`}
                 >
-                  {isFeconde ? '✓ Féconde' : 'Non féconde'}
+                  {isFeconde
+                    ? isEn
+                      ? '✓ Breedable'
+                      : '✓ Féconde'
+                    : isEn
+                    ? 'Fertile'
+                    : 'Non féconde'}
                 </span>
               </div>
             </div>
             <DofusAssetIcon
               src="/assets/dofus/mounts/dragodinde/rousse.png"
-              alt="Dragodinde Rousse"
+              alt={isEn ? 'Ginger Dragoturkey' : 'Dragodinde Rousse'}
               size={48}
               className="h-12 w-12 shrink-0"
               fallback={
                 <DofusAssetIcon
                   src="/assets/dofus/mount-dragodinde.png"
-                  alt="Dragodinde"
+                  alt={isEn ? 'Dragoturkey' : 'Dragodinde'}
                   size={44}
                   className="h-11 w-11"
                 />
@@ -710,15 +806,15 @@ export const EnclosSandbox: React.FC = () => {
 
           <div className="space-y-2 border-t border-white/10 pt-2">
             <span className="block font-mono text-[0.625rem] font-bold tracking-widest text-[#a1a1aa]">
-              STATUT EN DIRECT
+              {isEn ? 'LIVE STATUS' : 'STATUT EN DIRECT'}
             </span>
 
             {/* 3 anneaux + valeurs chiffrées */}
             <div className="grid grid-cols-3 gap-2 text-center">
               {[
-                { label: 'Endu', val: sim.endu, color: '#facc15', active: enduZone, icon: renderGaugeIcon('endu', 'h-4 w-4', 18) },
+                { label: isEn ? 'Stam' : 'Endu', val: sim.endu, color: '#facc15', active: enduZone, icon: renderGaugeIcon('endu', 'h-4 w-4', 18) },
                 { label: 'Matu', val: sim.matu, color: '#38bdf8', active: matuZone, icon: renderGaugeIcon('matu', 'h-4 w-4', 18) },
-                { label: 'Amour', val: sim.amour, color: '#fb7185', active: amourZone, icon: renderGaugeIcon('amour', 'h-4 w-4', 18) },
+                { label: isEn ? 'Love' : 'Amour', val: sim.amour, color: '#fb7185', active: amourZone, icon: renderGaugeIcon('amour', 'h-4 w-4', 18) },
               ].map((st) => (
                 <div key={st.label} className="flex flex-col items-center gap-1">
                   <StatCircleRing
@@ -728,7 +824,7 @@ export const EnclosSandbox: React.FC = () => {
                     icon={st.icon}
                   />
                   <span className="font-mono text-[0.6875rem] font-bold text-[#f4f4f5] tabular-nums">
-                    {formatNum(st.val)}
+                    {formatNum(st.val, locale)}
                   </span>
                 </div>
               ))}
@@ -737,7 +833,7 @@ export const EnclosSandbox: React.FC = () => {
             {/* Barre de sérénité rose/violette */}
             <div className="flex items-center gap-2.5 pt-1">
               <span className="w-12 shrink-0 font-mono text-xs font-bold text-[#f4f4f5] tabular-nums">
-                {formatSerenity(sim.serenity)}
+                {formatSerenity(sim.serenity, locale)}
               </span>
               <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-[#0c0d10]">
                 {bipolarWidth > 0 && (
@@ -765,7 +861,8 @@ export const EnclosSandbox: React.FC = () => {
           {/* Niveau & XP façon infobulle */}
           <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2.5 text-xs tabular-nums">
             <span className="text-[#a1a1aa]">
-              Niveau <strong className="font-semibold text-[#f4f4f5]">{sim.level}</strong>
+              {isEn ? 'Level ' : 'Niveau '}
+              <strong className="font-semibold text-[#f4f4f5]">{sim.level}</strong>
             </span>
             <span className="font-mono text-zinc-300">XP {sim.xpPct}%</span>
           </div>
@@ -789,7 +886,7 @@ export const EnclosSandbox: React.FC = () => {
               left: `clamp(2.25rem, ${serenityPct}%, calc(100% - 2.25rem))`,
             }}
           >
-            {formatSerenity(sim.serenity)}
+            {formatSerenity(sim.serenity, locale)}
           </div>
 
           <div className="relative space-y-1.5">
@@ -823,14 +920,14 @@ export const EnclosSandbox: React.FC = () => {
                 <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                   {renderGaugeIcon('endu', 'h-3.5 w-3.5 shrink-0', 14)}
                   <span className="truncate text-[0.625rem] font-bold leading-none sm:text-[0.6875rem]">
-                    ENDURANCE
+                    {isEn ? 'STAMINA' : 'ENDURANCE'}
                   </span>
                   <span className="hidden text-[0.6875rem] opacity-75 sm:inline">
-                    Sérénité négative
+                    {isEn ? 'Negative serenity' : 'Sérénité négative'}
                   </span>
                 </div>
                 <span className="font-mono text-[0.6875rem] font-bold leading-none tabular-nums sm:text-xs">
-                  {formatNum(sim.endu)}
+                  {formatNum(sim.endu, locale)}
                 </span>
               </div>
             </div>
@@ -848,14 +945,14 @@ export const EnclosSandbox: React.FC = () => {
                 <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                   {renderGaugeIcon('matu', 'h-3.5 w-3.5 shrink-0', 14)}
                   <span className="truncate text-[0.625rem] font-bold leading-none sm:text-[0.6875rem]">
-                    MATURITÉ
+                    {isEn ? 'MATURITY' : 'MATURITÉ'}
                   </span>
                   <span className="hidden font-mono text-[0.6875rem] opacity-75 md:inline">
-                    −2 000 à 2 000
+                    {isEn ? '−2,000 to 2,000' : '−2 000 à 2 000'}
                   </span>
                 </div>
                 <span className="font-mono text-[0.6875rem] font-bold leading-none tabular-nums sm:text-xs">
-                  {formatNum(sim.matu)}
+                  {formatNum(sim.matu, locale)}
                 </span>
               </div>
             </div>
@@ -872,14 +969,14 @@ export const EnclosSandbox: React.FC = () => {
                 <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                   {renderGaugeIcon('amour', 'h-3.5 w-3.5 shrink-0', 14)}
                   <span className="truncate text-[0.625rem] font-bold leading-none sm:text-[0.6875rem]">
-                    AMOUR
+                    {isEn ? 'LOVE' : 'AMOUR'}
                   </span>
                   <span className="hidden text-[0.6875rem] opacity-75 sm:inline">
-                    Sérénité positive
+                    {isEn ? 'Positive serenity' : 'Sérénité positive'}
                   </span>
                 </div>
                 <span className="font-mono text-[0.6875rem] font-bold leading-none tabular-nums sm:text-xs">
-                  {formatNum(sim.amour)}
+                  {formatNum(sim.amour, locale)}
                 </span>
               </div>
             </div>
@@ -901,7 +998,7 @@ export const EnclosSandbox: React.FC = () => {
                     : 'hover:text-[#f4f4f5]'
                 }`}
               >
-                {t.label}
+                {isEn ? t.labelEn : t.labelFr}
               </button>
             ))}
           </div>
@@ -931,7 +1028,9 @@ export const EnclosSandbox: React.FC = () => {
                     color,
                     boxShadow: active ? `0 0 14px ${color}45` : undefined,
                   }}
-                  aria-label={`Régler la sérénité à ${target}`}
+                  aria-label={
+                    isEn ? `Set serenity to ${target}` : `Régler la sérénité à ${target}`
+                  }
                 >
                   <DofusAssetIcon
                     src={src}
@@ -949,9 +1048,9 @@ export const EnclosSandbox: React.FC = () => {
         {/* Encart ASTUCE */}
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-lime-400/20 bg-lime-400/[0.05] px-3 py-1.5 text-xs leading-snug">
           <span className="shrink-0 rounded bg-lime-300 px-2 py-0.5 font-mono text-[0.625rem] font-black tracking-wider text-[#0c0d10]">
-            ASTUCE
+            {isEn ? 'TIP' : 'ASTUCE'}
           </span>
-          <p className="flex-1 text-zinc-200">{getSerenityTip(sim.serenity)}</p>
+          <p className="flex-1 text-zinc-200">{getSerenityTip(sim.serenity, isEn)}</p>
         </div>
       </div>
     </section>
