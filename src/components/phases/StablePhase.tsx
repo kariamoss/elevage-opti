@@ -6,9 +6,11 @@ import {
   Trash2,
   ArrowRight,
   AlertTriangle,
+  Info,
   X,
 } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
+import { useI18n } from '../../i18n';
 import {
   MaleFallbackMode,
   UnifiedImportResult,
@@ -22,6 +24,7 @@ import {
 } from '../../store/useBreedingStore';
 import { CaptureUrgency, FertilityStatus, SpeciesId } from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
+import { CarrierMountBadge } from '../common/CarrierMountBadge';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { CaptureTravelCommand } from '../common/CaptureTravelCommand';
@@ -77,11 +80,14 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
   const {
     state,
     computedPlan,
+    genetonPlan,
     stableSubTab,
     setStableSubTab,
     updateStockCount,
     adjustStockDelta,
     clearNodeStock,
+    updateGenetonCarrierCount,
+    adjustGenetonCarrierDelta,
     applyUnifiedImport,
     addCapturedG1,
     resetCaptureSession,
@@ -95,16 +101,24 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
   const sp = state.activeSpecies;
   const meta = SPECIES_REGISTRY[sp];
   const stock = state.stocks[sp];
+  const carriers = state.genetonCarriers[sp];
   const ach = state.achievements[sp];
   const speciesSettings = state.settings[sp];
-  const captureSession = state.captureSessions[sp];
-  const scopeKey = `${sp}|${speciesSettings.targetNodeId ?? ''}|${speciesSettings.targetGeneration ?? ''}`;
+  const { locale, t, getMountName, getSpeciesName, formatStats } = useI18n();
+  const isEn = locale === 'en';
+  const spSingle = getSpeciesName(sp, false);
+  const spPlural = getSpeciesName(sp, true);
+  const captureZoneLabel = t(`zone.${sp}`);
+  const isGenetonMode = (speciesSettings.plannerMode ?? 'achievements') === 'geneton';
+  const captureSession = isGenetonMode ? null : state.captureSessions[sp];
+  const scopeKey = `${sp}|${speciesSettings.targetNodeId ?? ''}|${speciesSettings.targetGeneration ?? ''}|${isGenetonMode ? 'gen' : 'ach'}`;
 
   const statusView: FertilityStatus =
     stableSubTab === 'captures' ? 'fecond' : stableSubTab;
   const [search, setSearch] = useState('');
   const [genFilter, setGenFilter] = useState<number | 'all'>('all');
   const [showEmpty, setShowEmpty] = useState(false);
+  const [expandedCarriers, setExpandedCarriers] = useState<Record<string, boolean>>({});
 
   const anchoredCaptureKeysRef = useRef<string[] | undefined>(undefined);
   const lastScopeKeyRef = useRef(scopeKey);
@@ -134,6 +148,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
   const [jsonInput, setJsonInput] = useState('');
   const [replaceExisting, setReplaceExisting] = useState(true);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [importHelpOpen, setImportHelpOpen] = useState(false);
+  const importHelpRef = useRef<HTMLDivElement | null>(null);
+  const importHelpBtnRef = useRef<HTMLButtonElement | null>(null);
   const [pendingOverwrite, setPendingOverwrite] = useState<{
     result: UnifiedImportResult;
     existingCount: number;
@@ -184,13 +201,17 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
     });
   }, [meta.nodes, genFilter, search, stock, statusView, showEmpty, totalsByStatus]);
 
+  const activeCaptureSuggestions = isGenetonMode
+    ? genetonPlan.captureSuggestions
+    : computedPlan.captureSuggestions;
+
   const effectiveCaptureSuggestions = useMemo(
     () =>
       mergeCaptureSessionSuggestions(
-        computedPlan.captureSuggestions,
+        activeCaptureSuggestions,
         captureSession
       ),
-    [captureSession, computedPlan.captureSuggestions]
+    [captureSession, activeCaptureSuggestions]
   );
 
   const stabilizedCaptures = useMemo(
@@ -208,14 +229,51 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
 
   const orderedCaptureSuggestions = stabilizedCaptures.orderedSuggestions;
 
-  const totalImmediateCaptures = computedPlan.captureSuggestions.reduce(
+  const totalImmediateCaptures = activeCaptureSuggestions.reduce(
     (s, c) => s + c.immediateCount,
     0
   );
-  const totalTheoreticalCaptures = computedPlan.captureSuggestions.reduce(
+  const totalTheoreticalCaptures = activeCaptureSuggestions.reduce(
     (s, c) => s + c.recommendedCount,
     0
   );
+
+  const hasAnyCarrierStock = useMemo(() => {
+    if (!isGenetonMode) return false;
+    return Object.values(carriers).some(
+      (sc) =>
+        sc.fecond.M +
+          sc.fecond.F +
+          sc.fertile.M +
+          sc.fertile.F +
+          sc.sterile.M +
+          sc.sterile.F >
+        0
+    );
+  }, [isGenetonMode, carriers]);
+
+  const carrierG9Ids = useMemo(() => {
+    if (!isGenetonMode) return [];
+    const ids = new Set<string>(genetonPlan.parentG9Pair ?? []);
+    for (const [g9Id, sc] of Object.entries(carriers)) {
+      const node = meta.byId[g9Id];
+      if (!node || node.generation !== 9) continue;
+      const tot =
+        sc.fecond.M +
+        sc.fecond.F +
+        sc.fertile.M +
+        sc.fertile.F +
+        sc.sterile.M +
+        sc.sterile.F;
+      if (tot > 0) ids.add(g9Id);
+    }
+    return Array.from(ids);
+  }, [isGenetonMode, genetonPlan.parentG9Pair, carriers, meta.byId]);
+
+  const showCarrierCard =
+    isGenetonMode &&
+    carrierG9Ids.length > 0 &&
+    ((speciesSettings.genetonEnableDuplication ?? true) || hasAnyCarrierStock);
 
   const sessionStats = useMemo(() => {
     if (!captureSession) return null;
@@ -262,19 +320,45 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
       malesOnlyPass: false,
       maleFallbackMode,
       existingStocks: state.stocks,
+      locale,
     });
-  }, [jsonInput, sp, legacyDefaultStatus, maleFallbackMode, state.stocks]);
+  }, [jsonInput, sp, legacyDefaultStatus, maleFallbackMode, state.stocks, locale]);
+
+  useEffect(() => {
+    if (!importOpen) {
+      setImportHelpOpen(false);
+    }
+  }, [importOpen]);
+
+  useEffect(() => {
+    if (!importHelpOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (importHelpRef.current && !importHelpRef.current.contains(e.target as Node)) {
+        setImportHelpOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setImportHelpOpen(false);
+        importHelpBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [importHelpOpen]);
 
   const handleCopyUniversalPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(buildUniversalOcrPrompt());
+      await navigator.clipboard.writeText(buildUniversalOcrPrompt(locale));
       setCopiedPrompt(true);
       setTimeout(() => setCopiedPrompt(false), 2000);
     } catch {
-      notifyToast(
-        'Accès au presse-papiers refusé : copie impossible automatiquement.',
-        'error'
-      );
+      notifyToast(t('common.clipboardDenied'), 'error');
     }
   };
 
@@ -283,10 +367,16 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
     setPendingOverwrite(null);
     const spCount = res.touchedSpecies.length;
     const warnSuffix =
-      res.warnings.length > 0 ? ` (${res.warnings.length} avertissement(s))` : '';
+      res.warnings.length > 0
+        ? isEn
+          ? ` (${res.warnings.length} warning(s))`
+          : ` (${res.warnings.length} avertissement(s))`
+        : '';
     setImportFeedback({
       type: 'success',
-      msg: `${res.entries.length} entrée(s) appliquée(s) sur ${spCount} espèce(s)${warnSuffix}.`,
+      msg: isEn
+        ? `${res.entries.length} entr${res.entries.length > 1 ? 'ies' : 'y'} applied across ${spCount} species${warnSuffix}.`
+        : `${res.entries.length} entrée(s) appliquée(s) sur ${spCount} espèce(s)${warnSuffix}.`,
       warnings: res.warnings,
     });
   };
@@ -299,12 +389,17 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
       malesOnlyPass: forceMalesOnly,
       maleFallbackMode,
       existingStocks: state.stocks,
+      locale,
     });
 
     if (res.entries.length === 0) {
       setImportFeedback({
         type: 'error',
-        msg: res.warnings[0] ?? 'Aucune monture reconnue dans le JSON.',
+        msg:
+          res.warnings[0] ??
+          (isEn
+            ? 'No recognized mounts in JSON.'
+            : 'Aucune monture reconnue dans le JSON.'),
         warnings: res.warnings.slice(1),
       });
       return;
@@ -351,10 +446,16 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
 
   const formatMountUnit = (count: number): string => {
     if (livePreview && livePreview.touchedSpecies.length === 1) {
-      const spMeta = SPECIES_REGISTRY[livePreview.touchedSpecies[0]];
-      return (count > 1 ? spMeta.labelPlural : spMeta.label).toLowerCase();
+      const targetSp = livePreview.touchedSpecies[0];
+      return getSpeciesName(targetSp, count > 1).toLowerCase();
     }
-    return count > 1 ? 'montures' : 'monture';
+    return isEn
+      ? count > 1
+        ? 'mounts'
+        : 'mount'
+      : count > 1
+      ? 'montures'
+      : 'monture';
   };
 
   const isStableEmpty = useMemo(() => {
@@ -405,12 +506,22 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
           className={`rounded-xl border border-white/10 bg-[#13151a] flex flex-wrap items-center justify-between ${
             isGuideBreadcrumbActive ? 'gap-2 px-3.5 py-2' : 'gap-3 px-4 py-3.5'
           }`}
-          aria-label={isGuideBreadcrumbActive ? 'Reprendre le guide' : 'Démarrage rapide'}
+          aria-label={
+            isGuideBreadcrumbActive
+              ? isEn
+                ? 'Resume guide'
+                : 'Reprendre le guide'
+              : isEn
+              ? 'Quick start'
+              : 'Démarrage rapide'
+          }
         >
           {isGuideBreadcrumbActive ? (
             <>
               <p className="text-xs sm:text-sm font-semibold text-zinc-200 truncate">
-                Guide en cours — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                {isEn
+                  ? `Guide in progress — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`
+                  : `Guide en cours — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`}
               </p>
               <div className="flex flex-wrap items-center gap-3 shrink-0">
                 <button
@@ -419,7 +530,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3 py-1 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                 >
                   <span>
-                    Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                    {isEn
+                      ? `Resume Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`
+                      : `Reprendre le Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -428,7 +541,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   onClick={dismissGuideProgress}
                   className="text-xs font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
                 >
-                  Ignorer le guide
+                  {isEn ? 'Dismiss guide' : 'Ignorer le guide'}
                 </button>
               </div>
             </>
@@ -436,10 +549,19 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
             <>
               <div className="space-y-1 min-w-0 w-full sm:w-auto sm:flex-1">
                 <p className="text-sm font-bold text-zinc-100">
-                  Démarrage rapide — {meta.labelPlural}
+                  {isEn ? `Quick start — ${spPlural}` : `Démarrage rapide — ${spPlural}`}
                 </p>
                 <p className="text-sm text-zinc-300">
-                  Importe ton étable à partir de screenshots, ou déclare tes captures sauvages dans <strong>Captures G1</strong> ci-dessous pour lancer ton cycle.
+                  {isEn ? (
+                    <>
+                      Import your stable from screenshots, or log your wild captures under{' '}
+                      <strong>G1 Captures</strong> below to start your cycle.
+                    </>
+                  ) : (
+                    <>
+                      Importe ton étable à partir de screenshots, ou déclare tes captures sauvages dans <strong>Captures G1</strong> ci-dessous pour lancer ton cycle.
+                    </>
+                  )}
                 </p>
               </div>
               <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
@@ -448,7 +570,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   onClick={() => setImportOpen(true)}
                   className="inline-flex items-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
                 >
-                  Importer via screenshot
+                  {isEn ? 'Import via screenshot' : 'Importer via screenshot'}
                 </button>
                 {onReplayTutorial && (
                   <button
@@ -456,13 +578,13 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     onClick={onReplayTutorial}
                     className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
                   >
-                    Tutoriel guidé
+                    {isEn ? 'Guided tutorial' : 'Tutoriel guidé'}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={dismissOnboarding}
-                  aria-label="Masquer l'aide de démarrage"
+                  aria-label={isEn ? 'Dismiss quick start help' : "Masquer l'aide de démarrage"}
                   className="ml-auto sm:ml-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
                 >
                   <X className="h-4 w-4" />
@@ -473,55 +595,245 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
         </section>
       )}
 
-      {/* Collapsible Import Drawer (opened from "Importer" in the stable header) */}
+      {/* Collapsible Import Drawer */}
       {importOpen && (
         <section className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-3.5 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <h2 className="text-sm font-bold text-zinc-100">
-              Import de l’étable (Multi-espèces &amp; Multi-statuts)
+              {isEn
+                ? 'Stable Import (Multi-species & Multi-status)'
+                : 'Import de l’étable (Multi-espèces & Multi-statuts)'}
             </h2>
             <button
               type="button"
               onClick={() => setImportOpen(false)}
-              aria-label="Fermer le panneau d’import"
+              aria-label={isEn ? 'Close import panel' : 'Fermer le panneau d’import'}
               className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100"
             >
               <X className="h-3.5 w-3.5" />
-              <span>Fermer</span>
+              <span>{t('common.close')}</span>
             </button>
           </div>
 
-          {/* Single Universal Prompt Button + Male fallback selector */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <button
-              type="button"
-              onClick={handleCopyUniversalPrompt}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100"
-            >
-              {copiedPrompt ? (
+            <div ref={importHelpRef} className="relative inline-flex items-stretch gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopyUniversalPrompt}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100"
+              >
+                {copiedPrompt ? (
+                  <>
+                    <Check className="h-4 w-4 text-emerald-400" />
+                    {isEn ? 'Prompt copied!' : 'Prompt copié !'}
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4 text-zinc-400" />
+                    {isEn ? 'Copy AI prompt (screenshots)' : 'Copier le prompt IA (screenshots)'}
+                  </>
+                )}
+              </button>
+
+              <button
+                ref={importHelpBtnRef}
+                type="button"
+                onClick={() => setImportHelpOpen((prev) => !prev)}
+                aria-expanded={importHelpOpen}
+                aria-controls="stable-import-help-popover"
+                aria-label={
+                  isEn
+                    ? 'How to capture screenshots in Dofus'
+                    : 'Comment faire les captures dans Dofus'
+                }
+                title={
+                  isEn
+                    ? 'Screenshot method and example'
+                    : 'Méthode et exemple de capture'
+                }
+                className={`inline-flex shrink-0 items-center justify-center rounded-md border px-2.5 py-1.5 transition ${
+                  importHelpOpen
+                    ? 'border-white/[0.28] bg-[#27272a] text-zinc-100'
+                    : 'border-white/10 bg-[#1a1d24] text-zinc-400 hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100'
+                }`}
+              >
+                <Info className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              {importHelpOpen && (
                 <>
-                  <Check className="h-4 w-4 text-emerald-400" />
-                  Prompt copié !
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4 text-zinc-400" />
-                  Copier le prompt IA (screenshots)
+                  <div
+                    className="fixed inset-0 z-40 bg-black/60 sm:hidden"
+                    aria-hidden="true"
+                    onClick={() => setImportHelpOpen(false)}
+                  />
+                  <div
+                    id="stable-import-help-popover"
+                    role="region"
+                    aria-label={
+                      isEn
+                        ? 'Screenshot capture guide'
+                        : 'Guide des captures d’écran'
+                    }
+                    className="animate-panel-enter fixed inset-x-3 top-1/2 z-50 max-h-[88vh] -translate-y-1/2 overflow-y-auto rounded-xl border border-white/15 bg-[#161920] p-3.5 shadow-2xl shadow-black/80 sm:absolute sm:inset-auto sm:left-0 sm:top-full sm:mt-2 sm:w-[520px] sm:max-w-[calc(100vw-2.5rem)] sm:translate-y-0"
+                  >
+                    <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                      <h3 className="text-sm font-bold text-zinc-100">
+                        {isEn
+                          ? 'How to capture your stable'
+                          : 'Comment faire les captures ?'}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImportHelpOpen(false);
+                          importHelpBtnRef.current?.focus();
+                        }}
+                        aria-label={t('common.close')}
+                        className="rounded-md p-1 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-start gap-3 sm:gap-3.5">
+                      <figure className="w-[108px] shrink-0 sm:w-[120px]">
+                        <div className="overflow-hidden rounded-lg border border-white/10 bg-[#0c0d10] p-1">
+                          <img
+                            src="/assets/dofus/ui-import-filter-example.png"
+                            width={275}
+                            height={864}
+                            alt={
+                              isEn
+                                ? 'Example of the Dofus stable filter panel with species, fertility, and expanded COLORS list'
+                                : 'Exemple du panneau de filtres Dofus avec espèce, fertilité et la liste COULEURS dépliée'
+                            }
+                            className="block h-auto w-full rounded"
+                          />
+                        </div>
+                        <figcaption className="mt-1 text-center text-[11px] leading-tight text-zinc-400">
+                          {isEn
+                            ? 'Dofus panel example'
+                            : 'Exemple dans Dofus'}
+                        </figcaption>
+                      </figure>
+
+                      <div className="min-w-0 flex-1 space-y-2.5 text-xs leading-relaxed text-zinc-300">
+                        <p>
+                          {isEn ? (
+                            <>
+                              In the Dofus interface, select your filters, expand{' '}
+                              <strong className="text-zinc-100">COLORS</strong>, and take{' '}
+                              <strong className="text-zinc-100">
+                                multiple screenshots while scrolling
+                              </strong>{' '}
+                              to the bottom (the AI deduplicates overlapping rows automatically).
+                            </>
+                          ) : (
+                            <>
+                              Dans l’interface Dofus, coche tes filtres, déplie{' '}
+                              <strong className="text-zinc-100">COULEURS</strong> et fais{' '}
+                              <strong className="text-zinc-100">
+                                plusieurs captures en scrollant
+                              </strong>{' '}
+                              jusqu’en bas (l’IA dédoublonne les lignes qui se chevauchent).
+                            </>
+                          )}
+                        </p>
+
+                        <p>
+                          {isEn ? (
+                            <>
+                              Try to do this when all your mounts are{' '}
+                              <strong className="text-zinc-100">breedable</strong> so you don’t
+                              have to check multiple filters.
+                            </>
+                          ) : (
+                            <>
+                              Essaie de le faire quand toutes tes montures sont{' '}
+                              <strong className="text-zinc-100">fécondes</strong> pour ne pas
+                              avoir à cocher plusieurs filtres.
+                            </>
+                          )}
+                        </p>
+
+                        <p>
+                          {isEn ? (
+                            <>
+                              Take one pass{' '}
+                              <strong className="text-zinc-100">without a sex filter</strong>, then
+                              a second one with{' '}
+                              <strong className="text-zinc-100">males only</strong>.
+                            </>
+                          ) : (
+                            <>
+                              Fais-le un coup{' '}
+                              <strong className="text-zinc-100">sans filtre de sexe</strong>, puis
+                              un coup avec juste les{' '}
+                              <strong className="text-zinc-100">mâles</strong>.
+                            </>
+                          )}
+                        </p>
+
+                        <p>
+                          {isEn ? (
+                            <>
+                              Send the screenshots with the copied prompt to an AI, then paste the
+                              JSON below.
+                            </>
+                          ) : (
+                            <>
+                              Envoie les captures avec le prompt copié à une IA, puis colle le
+                              JSON ci-dessous.
+                            </>
+                          )}
+                        </p>
+
+                        <div className="rounded-lg border border-emerald-400/25 bg-[#0c0d10] px-2.5 py-2 text-emerald-200">
+                          {isEn ? (
+                            <>
+                              Thankfully, you’ll only have to do this{' '}
+                              <strong className="font-semibold text-emerald-100">once</strong> to
+                              set up your stable. After that, everything stays updated right here
+                              as you play.
+                            </>
+                          ) : (
+                            <>
+                              Heureusement, tu n’auras à le faire qu’
+                              <strong className="font-semibold text-emerald-100">
+                                une seule fois
+                              </strong>{' '}
+                              pour initialiser ton étable. Ensuite, tout se met à jour directement
+                              ici au fil de l’eau.
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </>
               )}
-            </button>
+            </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
-              <label htmlFor="stable-male-fallback">Si un lot mâle manque :</label>
+              <label htmlFor="stable-male-fallback">
+                {isEn ? 'If a male batch is missing:' : 'Si un lot mâle manque :'}
+              </label>
               <select
                 id="stable-male-fallback"
                 value={maleFallbackMode}
                 onChange={(e) => setMaleFallbackMode(e.target.value as MaleFallbackMode)}
                 className="rounded border border-white/10 bg-[#0c0d10] px-2.5 py-1 text-xs text-zinc-200"
               >
-                <option value="smart">Basé sur le stock précédent</option>
-                <option value="estimate">Estimer 50/50 (count / 2)</option>
-                <option value="keep">Conserver le ratio de mâles existant</option>
+                <option value="smart">
+                  {isEn ? 'Based on previous stock' : 'Basé sur le stock précédent'}
+                </option>
+                <option value="estimate">
+                  {isEn ? 'Estimate 50/50 (count / 2)' : 'Estimer 50/50 (count / 2)'}
+                </option>
+                <option value="keep">
+                  {isEn ? 'Keep existing male ratio' : 'Conserver le ratio de mâles existant'}
+                </option>
               </select>
             </div>
           </div>
@@ -533,32 +845,38 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               setJsonInput(e.target.value);
               setPendingOverwrite(null);
             }}
-            placeholder={`{\n  "batches": {\n    "feconde": [{ "label": "Dragodinde Amande", "count": 18 }, { "label": "Muldo Doré", "count": 10 }],\n    "sterile": [{ "label": "Volkorne Pourpre", "count": 13 }]\n  }\n}`}
+            placeholder={
+              isEn
+                ? `{\n  "batches": {\n    "feconde": [{ "label": "Almond Dragoturkey", "count": 18 }, { "label": "Golden Seemyool", "count": 10 }],\n    "sterile": [{ "label": "Crimson Rhineetle", "count": 13 }]\n  }\n}`
+                : `{\n  "batches": {\n    "feconde": [{ "label": "Dragodinde Amande", "count": 18 }, { "label": "Muldo Doré", "count": 10 }],\n    "sterile": [{ "label": "Volkorne Pourpre", "count": 13 }]\n  }\n}`
+            }
             className="w-full rounded-md border border-white/10 bg-[#0c0d10] p-3 font-mono text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
           />
 
-          {/* Live Preview before applying */}
           {livePreview && (
             <div className="rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-zinc-200">
-                  Aperçu détecté (
+                  {isEn ? 'Detected preview (' : 'Aperçu détecté ('}
                   {livePreview.mode === 'unified_batches'
-                    ? 'Format unifié multi-lots'
+                    ? isEn
+                      ? 'Unified multi-batch format'
+                      : 'Format unifié multi-lots'
+                    : isEn
+                    ? 'Legacy format'
                     : 'Format legacy'}
                   )
                 </span>
                 {totalMountsInPreview > 0 && (
                   <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
                     <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-emerald-300 tabular-nums">
-                      Sexe exact : {totalExactMountsInPreview}{' '}
-                      {formatMountUnit(totalExactMountsInPreview)} ({exactMountsPctInPreview} %)
+                      {isEn ? 'Exact sex:' : 'Sexe exact :'} {totalExactMountsInPreview}{' '}
+                      {formatMountUnit(totalExactMountsInPreview)} ({exactMountsPctInPreview}%)
                     </span>
                     {totalEstimatedMountsInPreview > 0 && (
                       <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-zinc-300 tabular-nums">
-                        Sexe estimé : {totalEstimatedMountsInPreview}{' '}
-                        {formatMountUnit(totalEstimatedMountsInPreview)} ({estimatedMountsPctInPreview}{' '}
-                        %)
+                        {isEn ? 'Estimated sex:' : 'Sexe estimé :'} {totalEstimatedMountsInPreview}{' '}
+                        {formatMountUnit(totalEstimatedMountsInPreview)} ({estimatedMountsPctInPreview}%)
                       </span>
                     )}
                   </div>
@@ -577,17 +895,23 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                         className="rounded-md border border-white/10 bg-[#13151a] px-3 py-2.5 space-y-1"
                       >
                         <div className="flex items-center justify-between font-bold text-zinc-100">
-                          <span>{SPECIES_REGISTRY[spKey].labelPlural}</span>
+                          <span>{getSpeciesName(spKey, true)}</span>
                           <span className="font-mono text-zinc-200 tabular-nums">{spTotal}</span>
                         </div>
                         <div className="flex flex-wrap gap-1.5 font-mono text-xs tabular-nums">
-                          <span className="text-emerald-300">Féc: {sum.fecond}</span>
-                          <span className="text-sky-300">· Enclos: {sum.fertile}</span>
-                          <span className="text-rose-300">· Sté: {sum.sterile}</span>
+                          <span className="text-emerald-300">
+                            {isEn ? `Fert: ${sum.fecond}` : `Féc: ${sum.fecond}`}
+                          </span>
+                          <span className="text-sky-300">
+                            {isEn ? `· Pad: ${sum.fertile}` : `· Enclos: ${sum.fertile}`}
+                          </span>
+                          <span className="text-rose-300">
+                            {isEn ? `· Ster: ${sum.sterile}` : `· Sté: ${sum.sterile}`}
+                          </span>
                         </div>
                         {sum.estimatedMaleMounts > 0 && (
                           <div className="font-mono text-xs text-zinc-400 tabular-nums">
-                            Sexe estimé : {sum.estimatedMaleMounts} / {spTotal}
+                            {isEn ? 'Estimated sex:' : 'Sexe estimé :'} {sum.estimatedMaleMounts} / {spTotal}
                           </div>
                         )}
                       </div>
@@ -598,7 +922,11 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
 
               {livePreview.mode === 'legacy_entries' && (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                  <span>Statut par défaut (si absent du JSON legacy) :</span>
+                  <span>
+                    {isEn
+                      ? 'Default status (if omitted in legacy JSON):'
+                      : 'Statut par défaut (si absent du JSON legacy) :'}
+                  </span>
                   {(['fecond', 'fertile', 'sterile'] as FertilityStatus[]).map((st) => (
                     <button
                       key={st}
@@ -612,10 +940,12 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       }`}
                     >
                       {st === 'fecond'
-                        ? 'Fécondes'
+                        ? t('status.fecond.plural')
                         : st === 'fertile'
-                        ? 'Non fécondes (Enclos)'
-                        : 'Stériles'}
+                        ? isEn
+                          ? 'Fertile (Paddock)'
+                          : 'Non fécondes (Enclos)'
+                        : t('status.sterile.plural')}
                     </button>
                   ))}
                 </div>
@@ -626,7 +956,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   <div className="flex items-center gap-1.5 font-bold">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                     <span>
-                      {livePreview.warnings.length} libellé(s) ou entrée(s) non reconnue(s) :
+                      {isEn
+                        ? `${livePreview.warnings.length} unrecognized label(s) or entry(ies):`
+                        : `${livePreview.warnings.length} libellé(s) ou entrée(s) non reconnue(s) :`}
                     </span>
                   </div>
                   <ul className="list-disc pl-5 space-y-0.5">
@@ -650,7 +982,11 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                 }}
                 className="rounded accent-amber-400"
               />
-              <span>Remplacer entièrement les catégories importées</span>
+              <span>
+                {isEn
+                  ? 'Completely replace imported categories'
+                  : 'Remplacer entièrement les catégories importées'}
+              </span>
             </label>
 
             <div className="flex items-center gap-2">
@@ -664,20 +1000,24 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     : 'cursor-not-allowed bg-zinc-800 text-zinc-500'
                 }`}
               >
-                Appliquer l’import global
+                {isEn ? 'Apply global import' : 'Appliquer l’import global'}
               </button>
               <button
                 type="button"
                 disabled={!jsonInput.trim()}
                 onClick={() => handleApplyImport(true)}
-                title="Met uniquement à jour la répartition mâles/femelles sur les totaux déjà en étable"
+                title={
+                  isEn
+                    ? 'Updates only the male/female split on existing stable totals'
+                    : 'Met uniquement à jour la répartition mâles/femelles sur les totaux déjà en étable'
+                }
                 className={`rounded-md border px-3.5 py-1.5 text-sm font-semibold transition ${
                   jsonInput.trim()
                     ? 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800'
                     : 'cursor-not-allowed border-white/5 bg-[#13151a] text-zinc-600'
                 }`}
               >
-                Mettre à jour les mâles seuls
+                {isEn ? 'Update males only' : 'Mettre à jour les mâles seuls'}
               </button>
             </div>
           </div>
@@ -687,10 +1027,20 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
                 <span>
-                  Cet import va remplacer{' '}
-                  <strong>{pendingOverwrite.existingCount} monture(s)</strong> actuelles par{' '}
-                  <strong>{pendingOverwrite.incomingCount} monture(s)</strong> dans les catégories
-                  importées.
+                  {isEn ? (
+                    <>
+                      This import will replace <strong>{pendingOverwrite.existingCount} mount(s)</strong>{' '}
+                      with <strong>{pendingOverwrite.incomingCount} mount(s)</strong> in the imported
+                      categories.
+                    </>
+                  ) : (
+                    <>
+                      Cet import va remplacer{' '}
+                      <strong>{pendingOverwrite.existingCount} monture(s)</strong> actuelles par{' '}
+                      <strong>{pendingOverwrite.incomingCount} monture(s)</strong> dans les catégories
+                      importées.
+                    </>
+                  )}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -699,14 +1049,14 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   onClick={() => commitImport(pendingOverwrite.result, true)}
                   className="rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] hover:bg-[#f7c54d]"
                 >
-                  Confirmer le remplacement
+                  {isEn ? 'Confirm replace' : 'Confirmer le remplacement'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPendingOverwrite(null)}
                   className="rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:text-white"
                 >
-                  Annuler
+                  {t('common.cancel')}
                 </button>
               </div>
             </div>
@@ -724,7 +1074,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               {importFeedback.warnings && importFeedback.warnings.length > 0 && (
                 <details className="text-xs text-amber-200/90">
                   <summary className="cursor-pointer font-semibold">
-                    Voir les {importFeedback.warnings.length} avertissement(s) détaillé(s)
+                    {isEn
+                      ? `View ${importFeedback.warnings.length} detailed warning(s)`
+                      : `Voir les ${importFeedback.warnings.length} avertissement(s) détaillé(s)`}
                   </summary>
                   <ul className="mt-1 list-disc pl-4 space-y-0.5">
                     {importFeedback.warnings.map((w, idx) => (
@@ -738,6 +1090,163 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
         </section>
       )}
 
+      {/* Dedicated G1 Carriers bucket */}
+      {showCarrierCard && (
+        <section
+          aria-label={isEn ? 'G1 carriers of G9' : 'G1 porteuses de G9'}
+          className="rounded-xl border border-amber-400/25 bg-[#13151a] p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-zinc-100">
+              {isEn ? 'G1 carriers of G9' : 'G1 porteuses de G9'}
+            </h2>
+            <p className="text-xs text-zinc-400">
+              {isEn
+                ? 'Separated from the main stable: keep them strictly apart from pure G1s in-game (do not import via OCR here).'
+                : "Séparées de l'étable principale : en jeu, garde-les bien à part des G1 pures (ne pas importer par OCR ici)."}
+            </p>
+          </div>
+
+          <div className="grid gap-2.5 lg:grid-cols-2">
+            {carrierG9Ids.map((g9Id) => {
+              const g9Node = meta.byId[g9Id];
+              if (!g9Node) return null;
+              const neutralG1Node = genetonPlan.neutralG1Id
+                ? meta.byId[genetonPlan.neutralG1Id]
+                : null;
+              const cCounts = carriers[g9Id] ?? {
+                fecond: { M: 0, F: 0 },
+                fertile: { M: 0, F: 0 },
+                sterile: { M: 0, F: 0 },
+              };
+              const isActivePair = genetonPlan.parentG9Pair?.includes(g9Id) ?? false;
+              const isExpanded = Boolean(expandedCarriers[g9Id]);
+
+              return (
+                <div
+                  key={g9Id}
+                  className="rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2.5 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <CarrierMountBadge g1Node={neutralG1Node} g9Node={g9Node} compact />
+                      {isActivePair && (
+                        <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-emerald-200">
+                          {t('common.active')}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 ml-auto">
+                      <span className="font-mono text-xs text-zinc-300 tabular-nums whitespace-nowrap">
+                        <span className="text-emerald-300">
+                          {isEn ? 'Fert.' : 'Féc.'} {cCounts.fecond.M}♂·{cCounts.fecond.F}♀
+                        </span>
+                        <span className="mx-1.5 text-zinc-600">·</span>
+                        <span className="text-sky-300">
+                          {isEn ? 'Pad.' : 'Encl.'} {cCounts.fertile.M}♂·{cCounts.fertile.F}♀
+                        </span>
+                        <span className="mx-1.5 text-zinc-600">·</span>
+                        <span className="text-rose-300">
+                          {isEn ? 'Ster.' : 'Sté.'} {cCounts.sterile.M}♂·{cCounts.sterile.F}♀
+                        </span>
+                      </span>
+
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedCarriers((prev) => ({
+                            ...prev,
+                            [g9Id]: !prev[g9Id],
+                          }))
+                        }
+                        className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
+                          isExpanded
+                            ? 'border-amber-400/40 bg-amber-400/15 text-amber-200'
+                            : 'border-white/15 bg-[#1a1d24] text-zinc-200 hover:border-white/30 hover:bg-zinc-800'
+                        }`}
+                      >
+                        {isExpanded ? t('common.close') : isEn ? 'Edit' : 'Modifier'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="grid gap-2 sm:grid-cols-3 border-t border-white/10 pt-2.5">
+                      {(
+                        [
+                          { id: 'fecond', label: t('status.fecond.plural'), color: 'text-emerald-300' },
+                          { id: 'fertile', label: t('status.fertile.plural'), color: 'text-sky-300' },
+                          { id: 'sterile', label: t('status.sterile.plural'), color: 'text-rose-300' },
+                        ] as const
+                      ).map((bucket) => (
+                        <div
+                          key={bucket.id}
+                          className="rounded-md border border-white/10 bg-[#13151a] p-2 space-y-1.5"
+                        >
+                          <div className={`text-[0.6875rem] font-semibold ${bucket.color}`}>
+                            {bucket.label}
+                          </div>
+                          {(['M', 'F'] as const).map((sex) => (
+                            <div
+                              key={sex}
+                              className="flex items-center justify-between gap-1"
+                            >
+                              <SexIcon
+                                sex={sex}
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  sex === 'M' ? 'text-sky-400' : 'text-pink-400'
+                                }`}
+                              />
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  aria-label={`Retirer 1 porteuse ${g9Node.name} ${bucket.label} ${sex === 'M' ? 'mâle' : 'femelle'}`}
+                                  onClick={() =>
+                                    adjustGenetonCarrierDelta(g9Id, bucket.id, sex, -1)
+                                  }
+                                  className="flex h-6 w-6 items-center justify-center rounded border border-white/10 bg-[#1a1d24] text-xs font-bold text-zinc-200 hover:bg-zinc-800"
+                                >
+                                  -
+                                </button>
+                                <NumericDraftInput
+                                  min={0}
+                                  ariaLabel={`Nombre de porteuses ${g9Node.name} ${bucket.label} ${sex === 'M' ? 'mâles' : 'femelles'}`}
+                                  value={cCounts[bucket.id][sex]}
+                                  onCommit={(val) =>
+                                    updateGenetonCarrierCount(g9Id, bucket.id, sex, val)
+                                  }
+                                  className={`no-spinners h-6 w-9 rounded border border-white/10 bg-[#0c0d10] text-center font-mono text-xs font-semibold tabular-nums focus:outline-none ${
+                                    sex === 'M'
+                                      ? 'text-sky-200 focus:border-sky-400'
+                                      : 'text-pink-200 focus:border-pink-400'
+                                  }`}
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`Ajouter 1 porteuse ${g9Node.name} ${bucket.label} ${sex === 'M' ? 'mâle' : 'femelle'}`}
+                                  onClick={() =>
+                                    adjustGenetonCarrierDelta(g9Id, bucket.id, sex, 1)
+                                  }
+                                  className="flex h-6 w-6 items-center justify-center rounded border border-white/10 bg-[#1a1d24] text-xs font-bold text-zinc-200 hover:bg-zinc-800"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Main Stable Inventory */}
       <section
         data-tutorial="stable-inventory-section"
@@ -748,7 +1257,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
           className="flex flex-wrap items-center justify-between gap-3"
         >
           <h1 className="text-base font-bold text-zinc-100">
-            Étable — {meta.labelPlural}
+            {isEn ? `Stable — ${spPlural}` : `Étable — ${spPlural}`}
           </h1>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -765,7 +1274,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   : 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:bg-zinc-800 hover:text-[#f4f4f5]'
               }`}
             >
-              <span>Importer</span>
+              <span>{isEn ? 'Import' : 'Importer'}</span>
             </button>
 
             {!(isStableEmpty && stableSubTab === 'captures') && (
@@ -789,11 +1298,11 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                 }`}
               >
                 {isStableEmpty ? (
-                  <span>Captures G1</span>
+                  <span>{isEn ? 'G1 Captures' : 'Captures G1'}</span>
                 ) : shouldGoEnclosure ? (
-                  <span>Passer aux enclos</span>
+                  <span>{isEn ? 'Go to paddocks' : 'Passer aux enclos'}</span>
                 ) : (
-                  <span>Passer aux accouplements</span>
+                  <span>{isEn ? 'Go to matings' : 'Passer aux accouplements'}</span>
                 )}
                 <ArrowRight className="h-4 w-4" />
               </button>
@@ -801,7 +1310,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
           </div>
         </div>
 
-        {/* 4 Sub-tabs row: never wraps at >= 1280px */}
+        {/* 4 Sub-tabs row */}
         <div
           data-tutorial="stable-status-tabs"
           className="flex flex-wrap xl:flex-nowrap items-center gap-2 border-t border-white/10 pt-3"
@@ -819,7 +1328,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                 : 'border-white/5 bg-[#0c0d10] text-zinc-400 hover:border-white/15 hover:text-[#f4f4f5]'
             } ${!glowCapturesInTour && isBeginnerStep0 && stableSubTab !== 'captures' ? 'animate-beginner-cue' : ''}`}
           >
-            <span>Captures G1</span>
+            <span>{isEn ? 'G1 Captures' : 'Captures G1'}</span>
             <span
               className={`rounded border px-1.5 py-0.5 font-mono text-xs tabular-nums ${
                 glowCapturesInTour
@@ -839,17 +1348,17 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
             [
               {
                 id: 'fecond',
-                label: 'Fécondes (Prêtes)',
+                label: isEn ? 'Breedable (Ready)' : 'Fécondes (Prêtes)',
                 tot: totalsByStatus.fecond,
               },
               {
                 id: 'fertile',
-                label: 'Non fécondes (Enclos)',
+                label: isEn ? 'Fertile (Paddock)' : 'Non fécondes (Enclos)',
                 tot: totalsByStatus.fertile,
               },
               {
                 id: 'sterile',
-                label: 'Stériles (À trier)',
+                label: isEn ? 'Sterile (Sort)' : 'Stériles (À trier)',
                 tot: totalsByStatus.sterile,
               },
             ] as const
@@ -907,7 +1416,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   className="h-5 w-5"
                 />
                 <h2 className="text-sm sm:text-base font-bold text-zinc-100">
-                  Captures G1 conseillées — {meta.captureZone}
+                  {isEn
+                    ? `Recommended G1 captures — ${captureZoneLabel}`
+                    : `Captures G1 conseillées — ${captureZoneLabel}`}
                 </h2>
                 <CaptureTravelCommand travel={meta.captureTravel} />
               </div>
@@ -915,18 +1426,18 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               {sessionStats ? (
                 <div className="flex flex-wrap items-center gap-2.5">
                   <p className="text-sm text-zinc-400 tabular-nums">
-                    Session :{' '}
+                    Session:{' '}
                     <strong className="font-mono font-semibold text-zinc-100">
                       {sessionStats.done}/{sessionStats.totalTarget}
                     </strong>{' '}
-                    · Reste{' '}
+                    · {isEn ? 'Left' : 'Reste'}{' '}
                     <strong className="font-mono font-semibold text-zinc-100">
                       {sessionStats.remaining}
                     </strong>
                     {totalTheoreticalCaptures > 0 && (
                       <>
                         {' '}
-                        · Total théorique :{' '}
+                        · {isEn ? 'Theoretical total:' : 'Total théorique :'}{' '}
                         <strong className="font-mono font-semibold text-zinc-100">
                           {totalTheoreticalCaptures}
                         </strong>
@@ -939,33 +1450,53 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       anchoredCaptureKeysRef.current = undefined;
                       resetCaptureSession();
                     }}
-                    title="Réinitialiser la session de capture et recalculer les besoins selon le stock actuel"
+                    title={
+                      isEn
+                        ? 'Reset capture session and recalculate needs from current stock'
+                        : 'Réinitialiser la session de capture et recalculer les besoins selon le stock actuel'
+                    }
                     className="inline-flex items-center rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-300 transition hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100"
                   >
-                    <span>Réinitialiser / Recalculer</span>
+                    <span>{isEn ? 'Reset / Recalculate' : 'Réinitialiser / Recalculer'}</span>
                   </button>
                 </div>
               ) : (
-                computedPlan.captureSuggestions.length > 0 && (
+                activeCaptureSuggestions.length > 0 && (
                   <p className="text-sm text-zinc-400 tabular-nums">
-                    À capturer maintenant :{' '}
+                    {isEn ? 'Capture now:' : 'À capturer maintenant :'}{' '}
                     <strong className="font-mono font-semibold text-zinc-100">
                       {totalImmediateCaptures}
                     </strong>{' '}
-                    · Total théorique :{' '}
+                    · {isEn ? 'Theoretical total:' : 'Total théorique :'}{' '}
                     <strong className="font-mono font-semibold text-zinc-100">
                       {totalTheoreticalCaptures}
                     </strong>{' '}
-                    (enclos partagés 3 espèces)
+                    {isGenetonMode
+                      ? isEn
+                        ? '(pure G1 for duplication)'
+                        : '(G1 pures pour duplication)'
+                      : isEn
+                      ? '(paddocks shared across 3 species)'
+                      : '(enclos partagés 3 espèces)'}
                   </p>
                 )
               )}
             </div>
 
             {orderedCaptureSuggestions.length === 0 ? (
-              <p className="rounded-lg border border-white/10 bg-[#0c0d10] px-4 py-3 text-sm text-emerald-300">
-                Ton stock de G1 couvre déjà tous les besoins actuels.
-              </p>
+              isGenetonMode && genetonPlan.loopStatus === 'no_g9' && !hasAnyCarrierStock ? (
+                <p className="rounded-lg border border-white/10 bg-[#0c0d10] px-4 py-3 text-sm text-zinc-400">
+                  {isEn
+                    ? 'No G1 captures needed until a G9 or carrier is in stock.'
+                    : "Aucune capture G1 requise tant qu'aucune G9 ou porteuse n'est en stock."}
+                </p>
+              ) : (
+                <p className="rounded-lg border border-white/10 bg-[#0c0d10] px-4 py-3 text-sm text-emerald-300">
+                  {isEn
+                    ? 'Your G1 stock already covers all current needs.'
+                    : 'Ton stock de G1 couvre déjà tous les besoins actuels.'}
+                </p>
+              )
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {orderedCaptureSuggestions.map((cap, capIdx) => {
@@ -1001,7 +1532,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                               >
                                 <Check className="h-3.5 w-3.5 text-emerald-400" />
                                 <span>
-                                  Fait ({sessionEntry.done}/{sessionEntry.target})
+                                  {isEn ? 'Done' : 'Fait'} ({sessionEntry.done}/{sessionEntry.target})
                                 </span>
                               </span>
                             ) : (
@@ -1010,8 +1541,12 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                                   <span className={badge.dotClassName} aria-hidden="true" />
                                 )}
                                 <span>
-                                  {sessionEntry.urgency === 'immediate' ? 'Urgent' : 'Relais G2+'} ·{' '}
-                                  {sessionEntry.done}/{sessionEntry.target}
+                                  {sessionEntry.urgency === 'immediate'
+                                    ? 'Urgent'
+                                    : isEn
+                                    ? 'G2+ Relay'
+                                    : 'Relais G2+'}{' '}
+                                  · {sessionEntry.done}/{sessionEntry.target}
                                 </span>
                               </span>
                             )
@@ -1020,14 +1555,32 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                               {badge.dotClassName && (
                                 <span className={badge.dotClassName} aria-hidden="true" />
                               )}
-                              <span>{badge.formatLabel(cap.immediateCount)}</span>
+                              <span>
+                                {isEn
+                                  ? cap.urgency === 'immediate'
+                                    ? `Urgent · +${cap.immediateCount}`
+                                    : cap.urgency === 'pipeline'
+                                    ? `G2+ Relay · +${cap.immediateCount}`
+                                    : 'Long-term'
+                                  : badge.formatLabel(cap.immediateCount)}
+                              </span>
                             </span>
                           )}
                           <MountBadge node={node} sex={cap.sex} showGen={false} compact />
                         </div>
-                        <p className="font-mono text-xs text-zinc-400 tabular-nums">
-                          ~{cap.recommendedCount} à terme · {cap.proportionPercent}%
-                        </p>
+                        {(!isGenetonMode ||
+                          (cap.immediateCount > 0 &&
+                            cap.recommendedCount !== cap.immediateCount)) && (
+                          <p className="font-mono text-xs text-zinc-400 tabular-nums">
+                            {isGenetonMode
+                              ? isEn
+                                ? `${cap.immediateCount} immediate · ${cap.recommendedCount} total`
+                                : `${cap.immediateCount} immédiate(s) · ${cap.recommendedCount} au total`
+                              : isEn
+                              ? `~${cap.recommendedCount} long-term · ${cap.proportionPercent}%`
+                              : `~${cap.recommendedCount} à terme · ${cap.proportionPercent}%`}
+                          </p>
+                        )}
                         <p
                           className={`text-xs leading-snug tabular-nums ${
                             cap.urgency === 'immediate' || cap.urgency === 'pipeline'
@@ -1043,12 +1596,16 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                         <button
                           type="button"
                           onClick={() => addCapturedG1(cap.nodeId, cap.sex, 1, false)}
-                          title="Ajoute +1 en Non féconde (à monter en enclos)"
+                          title={
+                            isEn
+                              ? 'Adds +1 as Fertile (to train in paddock)'
+                              : 'Ajoute +1 en Non féconde (à monter en enclos)'
+                          }
                           className={`inline-flex min-h-8 items-center whitespace-nowrap rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-200 tabular-nums transition hover:border-white/25 hover:bg-zinc-800 hover:text-zinc-100 ${
                             isBeginnerStep0 && capIdx === 0 ? 'animate-beginner-cue' : ''
                           }`}
                         >
-                          +1 Enclos
+                          {isEn ? '+1 Paddock' : '+1 Enclos'}
                         </button>
                       </div>
                     </div>
@@ -1065,17 +1622,17 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
             <input
               type="text"
-              aria-label={`Filtrer les montures (${meta.label})`}
+              aria-label={isEn ? `Filter mounts (${spSingle})` : `Filtrer les montures (${spSingle})`}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Filtrer (${meta.label})...`}
+              placeholder={isEn ? `Filter (${spSingle})...` : `Filtrer (${spSingle})...`}
               className="w-full rounded-md border border-white/10 bg-[#0c0d10] py-2 pl-9 pr-8 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                aria-label="Effacer la recherche"
+                aria-label={isEn ? 'Clear search' : 'Effacer la recherche'}
                 className="absolute right-2 top-2 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
               >
                 <X className="h-4 w-4" />
@@ -1094,7 +1651,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   : 'border-white/10 bg-[#1a1d24] text-zinc-300 hover:border-white/20 hover:bg-zinc-800 hover:text-[#f4f4f5]'
               }`}
             >
-              Toutes
+              {t('common.all')}
             </button>
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((g) => (
               <button
@@ -1120,17 +1677,19 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
               onChange={(e) => setShowEmpty(e.target.checked)}
               className="rounded accent-amber-400"
             />
-            <span>Toutes les couleurs</span>
+            <span>{isEn ? 'All colors' : 'Toutes les couleurs'}</span>
           </label>
         </div>
 
-        {/* Empty stable inline guide when quick-start banner is dismissed */}
+        {/* Empty stable inline guide */}
         {isStableEmpty && onboardingDismissed && !suppressQuickStart && !importOpen && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0c0d10] px-3.5 py-2 text-xs text-zinc-300">
             {isGuideBreadcrumbActive ? (
               <>
                 <span>
-                  Lecture du guide en cours — Ch. {activeGuideMeta.step} ({activeGuideMeta.name}).
+                  {isEn
+                    ? `Reading guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name}).`
+                    : `Lecture du guide en cours — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name}).`}
                 </span>
                 <div className="flex flex-wrap items-center gap-3">
                   <button
@@ -1139,7 +1698,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     className="inline-flex items-center gap-1 rounded bg-[#f5b82e] px-2.5 py-1 font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                   >
                     <span>
-                      Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                      {isEn
+                        ? `Resume Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`
+                        : `Reprendre le Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -1148,15 +1709,24 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     onClick={dismissGuideProgress}
                     className="font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
                   >
-                    Ignorer le guide
+                    {isEn ? 'Dismiss guide' : 'Ignorer le guide'}
                   </button>
                 </div>
               </>
             ) : (
               <>
                 <span>
-                  Étable vide : saisis tes G1 ci-dessous, importe via screenshot ou consulte{' '}
-                  <strong className="text-zinc-100">Captures G1</strong>.
+                  {isEn ? (
+                    <>
+                      Empty stable: enter your G1s below, import via screenshot, or check{' '}
+                      <strong className="text-zinc-100">G1 Captures</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Étable vide : saisis tes G1 ci-dessous, importe via screenshot ou consulte{' '}
+                      <strong className="text-zinc-100">Captures G1</strong>.
+                    </>
+                  )}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -1164,14 +1734,14 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     onClick={() => setImportOpen(true)}
                     className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
                   >
-                    Importer
+                    {isEn ? 'Import' : 'Importer'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setStableSubTab('captures')}
                     className="rounded border border-white/15 bg-[#1a1d24] px-2.5 py-1 font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
                   >
-                    Captures G1
+                    {isEn ? 'G1 Captures' : 'Captures G1'}
                   </button>
                 </div>
               </>
@@ -1184,11 +1754,15 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
           <div className="rounded-lg border border-dashed border-white/10 bg-[#0c0d10] p-8 text-center text-sm text-zinc-400 space-y-3">
             <div>
               <p className="font-medium text-zinc-300">
-                Aucune monture dans cette catégorie.
+                {isEn ? 'No mounts in this category.' : 'Aucune monture dans cette catégorie.'}
               </p>
               <p className="mt-1">
                 {!showEmpty
-                  ? 'Affiche les montures G1 pour saisir tes captures de départ ou utilise l’import via screenshot.'
+                  ? isEn
+                    ? 'Show G1 mounts to enter your starting captures or use screenshot import.'
+                    : 'Affiche les montures G1 pour saisir tes captures de départ ou utilise l’import via screenshot.'
+                  : isEn
+                  ? 'No mounts match the current filters.'
                   : 'Aucune monture ne correspond aux filtres actuels.'}
               </p>
             </div>
@@ -1201,7 +1775,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                   >
                     <span>
-                      Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                      {isEn
+                        ? `Resume Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`
+                        : `Reprendre le Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -1210,7 +1786,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     onClick={dismissGuideProgress}
                     className="text-xs font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
                   >
-                    Ignorer le guide
+                    {isEn ? 'Dismiss guide' : 'Ignorer le guide'}
                   </button>
                 </>
               ) : !showEmpty ? (
@@ -1224,14 +1800,14 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     }}
                     className="inline-flex items-center rounded-md bg-[#f5b82e] px-3 py-1.5 text-xs font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                   >
-                    <span>Afficher les G1 sauvages</span>
+                    <span>{isEn ? 'Show wild G1s' : 'Afficher les G1 sauvages'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowEmpty(true)}
                     className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-zinc-800"
                   >
-                    <span>Toutes les couleurs</span>
+                    <span>{isEn ? 'All colors' : 'Toutes les couleurs'}</span>
                   </button>
                 </>
               ) : (
@@ -1243,7 +1819,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   }}
                   className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-zinc-800"
                 >
-                  <span>Réinitialiser les filtres</span>
+                  <span>{isEn ? 'Reset filters' : 'Réinitialiser les filtres'}</span>
                 </button>
               )}
             </div>
@@ -1276,7 +1852,7 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                         starred={isMissingAch && node.generation >= 2}
                       />
                       <p className="mt-1 text-xs text-zinc-400">
-                        {node.stats.join(' · ')}
+                        {node.stats.map((s) => formatStats(s)).join(' · ')}
                       </p>
                     </div>
 
@@ -1284,9 +1860,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       <div className="flex h-8 min-w-8 shrink-0 items-center justify-end sm:hidden">
                         <ConfirmActionButton
                           label={<Trash2 className="h-4 w-4" />}
-                          confirmLabel="Vider"
-                          title="Mettre cette ligne à 0"
-                          ariaLabel={`Mettre ${node.name} à 0`}
+                          confirmLabel={isEn ? 'Clear' : 'Vider'}
+                          title={isEn ? 'Set this row to 0' : 'Mettre cette ligne à 0'}
+                          ariaLabel={isEn ? `Clear ${getMountName(node)}` : `Mettre ${node.name} à 0`}
                           onConfirm={() => clearNodeStock(node.id, statusView)}
                           className="flex h-8 w-8 items-center justify-center rounded text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                         />
@@ -1297,10 +1873,10 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                   {/* Male & Female Counters + Fixed Trash Slot */}
                   <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:flex-nowrap sm:justify-start sm:gap-2.5">
                     <div className="flex items-center gap-1">
-                      <SexIcon sex="M" className="h-4 w-4 text-sky-400" title="Mâles" />
+                      <SexIcon sex="M" className="h-4 w-4 text-sky-400" title={t('sex.male.plural')} />
                       <button
                         type="button"
-                        aria-label={`Retirer 1 ${node.name} mâle`}
+                        aria-label={isEn ? `Remove 1 ${getMountName(node)} male` : `Retirer 1 ${node.name} mâle`}
                         onClick={() => adjustStockDelta(node.id, statusView, 'M', -1)}
                         className="flex h-8 w-8 items-center justify-center rounded border border-white/10 bg-[#1a1d24] text-base font-bold text-zinc-200 hover:bg-zinc-800"
                       >
@@ -1308,14 +1884,14 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       </button>
                       <NumericDraftInput
                         min={0}
-                        ariaLabel={`Nombre de ${node.name} mâles`}
+                        ariaLabel={isEn ? `Number of ${getMountName(node)} males` : `Nombre de ${node.name} mâles`}
                         value={counts.M}
                         onCommit={(val) => updateStockCount(node.id, statusView, 'M', val)}
                         className="no-spinners h-8 w-12 rounded border border-white/10 bg-[#13151a] text-center font-mono text-sm font-semibold text-sky-200 tabular-nums focus:border-sky-400 focus:outline-none"
                       />
                       <button
                         type="button"
-                        aria-label={`Ajouter 1 ${node.name} mâle`}
+                        aria-label={isEn ? `Add 1 ${getMountName(node)} male` : `Ajouter 1 ${node.name} mâle`}
                         onClick={() => adjustStockDelta(node.id, statusView, 'M', 1)}
                         className="flex h-8 w-8 items-center justify-center rounded border border-white/10 bg-[#1a1d24] text-base font-bold text-zinc-200 hover:bg-zinc-800"
                       >
@@ -1324,10 +1900,10 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1">
-                      <SexIcon sex="F" className="h-4 w-4 text-pink-400" title="Femelles" />
+                      <SexIcon sex="F" className="h-4 w-4 text-pink-400" title={t('sex.female.plural')} />
                       <button
                         type="button"
-                        aria-label={`Retirer 1 ${node.name} femelle`}
+                        aria-label={isEn ? `Remove 1 ${getMountName(node)} female` : `Retirer 1 ${node.name} femelle`}
                         onClick={() => adjustStockDelta(node.id, statusView, 'F', -1)}
                         className="flex h-8 w-8 items-center justify-center rounded border border-white/10 bg-[#1a1d24] text-base font-bold text-zinc-200 hover:bg-zinc-800"
                       >
@@ -1335,14 +1911,14 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       </button>
                       <NumericDraftInput
                         min={0}
-                        ariaLabel={`Nombre de ${node.name} femelles`}
+                        ariaLabel={isEn ? `Number of ${getMountName(node)} females` : `Nombre de ${node.name} femelles`}
                         value={counts.F}
                         onCommit={(val) => updateStockCount(node.id, statusView, 'F', val)}
                         className="no-spinners h-8 w-12 rounded border border-white/10 bg-[#13151a] text-center font-mono text-sm font-semibold text-pink-200 tabular-nums focus:border-pink-400 focus:outline-none"
                       />
                       <button
                         type="button"
-                        aria-label={`Ajouter 1 ${node.name} femelle`}
+                        aria-label={isEn ? `Add 1 ${getMountName(node)} female` : `Ajouter 1 ${node.name} femelle`}
                         onClick={() => adjustStockDelta(node.id, statusView, 'F', 1)}
                         className="flex h-8 w-8 items-center justify-center rounded border border-white/10 bg-[#1a1d24] text-base font-bold text-zinc-200 hover:bg-zinc-800"
                       >
@@ -1354,9 +1930,9 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                       {total > 0 && (
                         <ConfirmActionButton
                           label={<Trash2 className="h-4 w-4" />}
-                          confirmLabel="Vider"
-                          title="Mettre cette ligne à 0"
-                          ariaLabel={`Mettre ${node.name} à 0`}
+                          confirmLabel={isEn ? 'Clear' : 'Vider'}
+                          title={isEn ? 'Set this row to 0' : 'Mettre cette ligne à 0'}
+                          ariaLabel={isEn ? `Clear ${getMountName(node)}` : `Mettre ${node.name} à 0`}
                           onConfirm={() => clearNodeStock(node.id, statusView)}
                           className="flex h-8 w-8 items-center justify-center rounded text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                         />

@@ -4,6 +4,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
+import { useI18n } from '../../i18n';
 import {
   GUIDE_CHAPTER_META,
   useBreedingStore,
@@ -57,6 +58,7 @@ const MountChoiceButton: React.FC<MountChoiceButtonProps> = ({
   title,
   disabled = false,
 }) => {
+  const { getMountName } = useI18n();
   return (
     <button
       type="button"
@@ -67,7 +69,7 @@ const MountChoiceButton: React.FC<MountChoiceButtonProps> = ({
     >
       <Check className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
       <MountIcon node={node} sizeClass="h-7 w-7" px={28} />
-      <span className="truncate">{node.name}</span>
+      <span className="truncate">{getMountName(node)}</span>
       <span
         className={`inline-flex shrink-0 items-center justify-center rounded p-1 ${
           sex === 'M'
@@ -87,9 +89,13 @@ interface HeldMountChipProps {
 }
 
 const HeldMountChip: React.FC<HeldMountChipProps> = ({ item, node }) => {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
   const count = item.count ?? 1;
   const fullTitle = item.reason
-    ? `${item.reason} — ${count > 1 ? 'conservées' : 'conservée'} pour le prochain cycle`
+    ? isEn
+      ? `${item.reason} — held for the next cycle`
+      : `${item.reason} — ${count > 1 ? 'conservées' : 'conservée'} pour le prochain cycle`
     : undefined;
   return (
     <span
@@ -158,6 +164,8 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
   highlightBeginnerCue = false,
   disabled = false,
 }) => {
+  const { locale, getMountName } = useI18n();
+  const isEn = locale === 'en';
   const leftNode = byId[pair.left.nodeId];
   const rightNode = byId[pair.right.nodeId];
   const rowTitle = pair.decisionHint
@@ -179,7 +187,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           />
           {pair.repeatCount > 1 && (
             <span className="shrink-0 font-mono text-xs text-zinc-400 tabular-nums">
-              {pair.repeatCount} paires
+              {pair.repeatCount} {isEn ? 'pairs' : 'paires'}
             </span>
           )}
         </div>
@@ -194,7 +202,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           }`}
         >
           <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-          <span>Valider +1</span>
+          <span>{isEn ? 'Confirm +1' : 'Valider +1'}</span>
         </button>
       </div>
     );
@@ -213,7 +221,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           <MountBadge node={leftNode} showGen={false} compact />
           <span
             className="inline-flex shrink-0 items-center gap-1 font-mono text-sm font-bold"
-            aria-label="Mâle plus Femelle"
+            aria-label={isEn ? 'Male plus Female' : 'Mâle plus Femelle'}
           >
             <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
             <span className="text-zinc-500">+</span>
@@ -224,7 +232,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           </span>
           {pair.repeatCount > 1 && (
             <span className="shrink-0 font-mono text-xs text-zinc-400 tabular-nums">
-              {pair.repeatCount} paires
+              {pair.repeatCount} {isEn ? 'pairs' : 'paires'}
             </span>
           )}
         </div>
@@ -234,13 +242,23 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
             highlightBeginnerCue ? 'rounded-md animate-beginner-cue' : ''
           }`}
         >
-          <span className="text-sm text-zinc-400">Obtenue :</span>
+          <span className="text-sm text-zinc-400">
+            {isEn ? 'Obtained:' : 'Obtenue :'}
+          </span>
           <button
             type="button"
             disabled={disabled}
             onClick={() => onResolve(pair, maleSide)}
-            title={`${leftNode.name} ♂ obtenue (consomme ♂ + ♀ stériles)`}
-            aria-label={`${leftNode.name} mâle obtenue`}
+            title={
+              isEn
+                ? `${getMountName(leftNode)} ♂ obtained (consumes sterile ♂ + ♀)`
+                : `${leftNode.name} ♂ obtenue (consomme ♂ + ♀ stériles)`
+            }
+            aria-label={
+              isEn
+                ? `${getMountName(leftNode)} male obtained`
+                : `${leftNode.name} mâle obtenue`
+            }
             className={`${EMERALD_ACTION_BTN} font-mono disabled:pointer-events-none disabled:opacity-60`}
           >
             <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
@@ -250,8 +268,16 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
             type="button"
             disabled={disabled}
             onClick={() => onResolve(pair, femaleSide)}
-            title={`${leftNode.name} ♀ obtenue (consomme ♂ + ♀ stériles)`}
-            aria-label={`${leftNode.name} femelle obtenue`}
+            title={
+              isEn
+                ? `${getMountName(leftNode)} ♀ obtained (consumes sterile ♂ + ♀)`
+                : `${leftNode.name} ♀ obtenue (consomme ♂ + ♀ stériles)`
+            }
+            aria-label={
+              isEn
+                ? `${getMountName(leftNode)} female obtained`
+                : `${leftNode.name} femelle obtenue`
+            }
             className={`${EMERALD_ACTION_BTN} font-mono disabled:pointer-events-none disabled:opacity-60`}
           >
             <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
@@ -262,7 +288,12 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
     );
   }
 
-  const badgeLabel = pair.kind === 'salvage_50_50' ? 'Sauvetage 50/50' : '50/50';
+  const badgeLabel =
+    pair.kind === 'salvage_50_50'
+      ? isEn
+        ? '50/50 Salvage'
+        : 'Sauvetage 50/50'
+      : '50/50';
 
   return (
     <div
@@ -276,7 +307,7 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           {badgeLabel}
         </span>
         <span className="text-sm text-zinc-400">
-          Cloner les 2 · Cliquer l’obtenue
+          {isEn ? 'Clone both · Click obtained' : 'Cloner les 2 · Cliquer l’obtenue'}
         </span>
       </div>
 
@@ -286,7 +317,11 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           sex={pair.left.sex}
           disabled={disabled}
           onClick={() => onResolve(pair, 'left')}
-          title={`Cloner ${leftNode.name} + ${rightNode.name} — obtenue : ${leftNode.name}`}
+          title={
+            isEn
+              ? `Clone ${getMountName(leftNode)} + ${getMountName(rightNode)} — obtained: ${getMountName(leftNode)}`
+              : `Cloner ${leftNode.name} + ${rightNode.name} — obtenue : ${leftNode.name}`
+          }
         />
         <span className="shrink-0 font-mono text-sm font-bold text-zinc-500" aria-hidden="true">
           +
@@ -296,7 +331,11 @@ const CloningPairRow: React.FC<CloningPairRowProps> = ({
           sex={pair.right.sex}
           disabled={disabled}
           onClick={() => onResolve(pair, 'right')}
-          title={`Cloner ${leftNode.name} + ${rightNode.name} — obtenue : ${rightNode.name}`}
+          title={
+            isEn
+              ? `Clone ${getMountName(leftNode)} + ${getMountName(rightNode)} — obtained: ${getMountName(rightNode)}`
+              : `Cloner ${leftNode.name} + ${rightNode.name} — obtenue : ${rightNode.name}`
+          }
         />
       </div>
     </div>
@@ -316,6 +355,8 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
   onConfirmSplit,
   onCloneSameColor,
 }) => {
+  const { locale, getMountName } = useI18n();
+  const isEn = locale === 'en';
   const [draftMales, setDraftMales] = useState<number>(() =>
     Math.max(0, Math.min(item.total, item.estM))
   );
@@ -330,7 +371,7 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <MountBadge node={node} showGen={false} compact />
           <span className="text-sm text-zinc-400">
-            1 stérile en attente (sexe inconnu)
+            {isEn ? '1 sterile pending (unknown sex)' : '1 stérile en attente (sexe inconnu)'}
           </span>
         </div>
 
@@ -340,7 +381,7 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
             onClick={() => onConfirmSplit(1)}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
           >
-            <span>C’est un</span>
+            <span>{isEn ? 'It is' : 'C’est un'}</span>
             <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
           </button>
           <button
@@ -348,7 +389,7 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
             onClick={() => onConfirmSplit(0)}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-zinc-800"
           >
-            <span>C’est une</span>
+            <span>{isEn ? 'It is' : 'C’est une'}</span>
             <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
           </button>
         </div>
@@ -363,7 +404,7 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <MountBadge node={node} showGen={false} compact />
         <span className="font-mono text-sm text-zinc-300 tabular-nums">
-          {item.total} stériles
+          {item.total} {isEn ? 'sterile' : 'stériles'}
         </span>
 
         <div className="inline-flex items-center gap-1 rounded border border-white/10 bg-[#13151a] px-1.5 py-1 font-mono text-xs tabular-nums">
@@ -371,7 +412,11 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
             type="button"
             disabled={draftMales <= 0}
             onClick={() => setDraftMales((m) => Math.max(0, m - 1))}
-            aria-label={`Diminuer le nombre de mâles estimés pour ${node.name}`}
+            aria-label={
+              isEn
+                ? `Decrease estimated males for ${getMountName(node)}`
+                : `Diminuer le nombre de mâles estimés pour ${node.name}`
+            }
             className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"
           >
             −
@@ -391,7 +436,11 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
             type="button"
             disabled={draftMales >= item.total}
             onClick={() => setDraftMales((m) => Math.min(item.total, m + 1))}
-            aria-label={`Augmenter le nombre de mâles estimés pour ${node.name}`}
+            aria-label={
+              isEn
+                ? `Increase estimated males for ${getMountName(node)}`
+                : `Augmenter le nombre de mâles estimés pour ${node.name}`
+            }
             className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"
           >
             +
@@ -399,8 +448,16 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
           <button
             type="button"
             onClick={() => onConfirmSplit(draftMales)}
-            title={`Confirmer la répartition ${draftMales}♂ / ${draftFemales}♀`}
-            aria-label={`Confirmer la répartition ${draftMales} mâles et ${draftFemales} femelles pour ${node.name}`}
+            title={
+              isEn
+                ? `Confirm ${draftMales}♂ / ${draftFemales}♀ split`
+                : `Confirmer la répartition ${draftMales}♂ / ${draftFemales}♀`
+            }
+            aria-label={
+              isEn
+                ? `Confirm split ${draftMales} males and ${draftFemales} females for ${getMountName(node)}`
+                : `Confirmer la répartition ${draftMales} mâles et ${draftFemales} femelles pour ${node.name}`
+            }
             className="flex h-6 w-6 items-center justify-center rounded border border-white/10 bg-[#1a1d24] text-emerald-400 transition hover:border-emerald-400/50 hover:bg-emerald-500/15"
           >
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
@@ -409,12 +466,22 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        <span className="text-xs text-zinc-400">Cloner 2 → Obtenue :</span>
+        <span className="text-xs text-zinc-400">
+          {isEn ? 'Clone 2 → Obtained:' : 'Cloner 2 → Obtenue :'}
+        </span>
         <button
           type="button"
           onClick={() => onCloneSameColor('M')}
-          title={`Cloner 2 ${node.name} stériles → +1 ${node.name} ♂ non féconde`}
-          aria-label={`Cloner 2 ${node.name} mâle obtenue`}
+          title={
+            isEn
+              ? `Clone 2 sterile ${getMountName(node)} → +1 fertile ${getMountName(node)} ♂`
+              : `Cloner 2 ${node.name} stériles → +1 ${node.name} ♂ non féconde`
+          }
+          aria-label={
+            isEn
+              ? `Clone 2 ${getMountName(node)} male obtained`
+              : `Cloner 2 ${node.name} mâle obtenue`
+          }
           className={`${EMERALD_ACTION_BTN} font-mono`}
         >
           <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
@@ -423,8 +490,16 @@ const EstimatedSterileRow: React.FC<EstimatedSterileRowProps> = ({
         <button
           type="button"
           onClick={() => onCloneSameColor('F')}
-          title={`Cloner 2 ${node.name} stériles → +1 ${node.name} ♀ non féconde`}
-          aria-label={`Cloner 2 ${node.name} femelle obtenue`}
+          title={
+            isEn
+              ? `Clone 2 sterile ${getMountName(node)} → +1 fertile ${getMountName(node)} ♀`
+              : `Cloner 2 ${node.name} stériles → +1 ${node.name} ♀ non féconde`
+          }
+          aria-label={
+            isEn
+              ? `Clone 2 ${getMountName(node)} female obtained`
+              : `Cloner 2 ${node.name} femelle obtenue`
+          }
           className={`${EMERALD_ACTION_BTN} font-mono`}
         >
           <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
@@ -450,6 +525,8 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
   onExtract,
   highlightBeginnerCue = false,
 }) => {
+  const { locale, getMountName } = useI18n();
+  const isEn = locale === 'en';
   const isFertile = ext.status === 'fertile';
   const countClass = isFertile ? 'text-sky-300' : 'text-rose-300';
   const btnClass = isFertile
@@ -480,7 +557,7 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
             </span>
           ) : (
             <span className="font-mono text-xs text-zinc-500 tabular-nums">
-              0 ressource (libérer / vendre)
+              {isEn ? '0 resources (release / sell)' : '0 ressource (libérer / vendre)'}
             </span>
           )}
         </div>
@@ -489,10 +566,20 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
 
       {ext.count > 1 ? (
         <ConfirmActionButton
-          label="Extraire"
-          confirmLabel={`Extraire ×${ext.count}`}
+          label={isEn ? 'Extract' : 'Extraire'}
+          icon={
+            <Check
+              className={`h-4 w-4 ${isFertile ? 'text-zinc-300' : 'text-rose-400'}`}
+              aria-hidden="true"
+            />
+          }
+          confirmLabel={isEn ? `Extract ×${ext.count}` : `Extraire ×${ext.count}`}
           tone={isFertile ? 'neutral' : 'danger'}
-          title={`Décrémenter ${ext.count} ${isFertile ? 'non fécondes' : 'stériles'} (${node.name})`}
+          title={
+            isEn
+              ? `Remove ${ext.count} ${isFertile ? 'fertile' : 'sterile'} (${getMountName(node)})`
+              : `Décrémenter ${ext.count} ${isFertile ? 'non fécondes' : 'stériles'} (${node.name})`
+          }
           onConfirm={() => onExtract(ext)}
           className={`${btnClass} ${highlightBeginnerCue ? 'animate-beginner-cue' : ''}`}
         />
@@ -500,14 +587,18 @@ const ExtractionItemRow: React.FC<ExtractionItemRowProps> = ({
         <button
           type="button"
           onClick={() => onExtract(ext)}
-          title={`Décrémenter 1 ${isFertile ? 'non féconde' : 'stérile'} (${node.name})`}
+          title={
+            isEn
+              ? `Remove 1 ${isFertile ? 'fertile' : 'sterile'} (${getMountName(node)})`
+              : `Décrémenter 1 ${isFertile ? 'non féconde' : 'stérile'} (${node.name})`
+          }
           className={`${btnClass} ${highlightBeginnerCue ? 'animate-beginner-cue' : ''}`}
         >
           <Check
             className={`h-4 w-4 ${isFertile ? 'text-zinc-300' : 'text-rose-400'}`}
             aria-hidden="true"
           />
-          <span>Extraire</span>
+          <span>{isEn ? 'Extract' : 'Extraire'}</span>
         </button>
       )}
     </div>
@@ -533,6 +624,8 @@ export const CloningPhase: React.FC = () => {
 
   const sp = state.activeSpecies;
   const meta = SPECIES_REGISTRY[sp];
+  const { locale, getSpeciesName, getResourceName, getMountName } = useI18n();
+  const isEn = locale === 'en';
   const guideProgress = state.onboarding.guideProgress;
   const isGuideBreadcrumbActive = Boolean(guideProgress?.active);
   const activeGuideMeta = guideProgress
@@ -684,7 +777,7 @@ export const CloningPhase: React.FC = () => {
 
   const histClones = state.stats[sp].totalClones;
   const histResources = state.stats[sp].totalExtractedResources;
-  const resourceName = meta.extractionResource.split(' ')[0];
+  const resourceName = getResourceName(sp);
 
   return (
     <div className="space-y-4">
@@ -696,7 +789,9 @@ export const CloningPhase: React.FC = () => {
         >
           <div className="flex flex-wrap items-center gap-2.5 text-sm">
             <h1 className="text-base font-bold text-zinc-100 mr-1">
-              Clonage &amp; Extraction — {meta.labelPlural}
+              {isEn
+                ? `Cloning & Extraction — ${getSpeciesName(sp, true)}`
+                : `Clonage & Extraction — ${meta.labelPlural}`}
             </h1>
 
             <div className="flex items-center gap-1.5 rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 text-xs">
@@ -706,7 +801,7 @@ export const CloningPhase: React.FC = () => {
                 }`}
                 aria-hidden="true"
               />
-              <span className="text-zinc-400">À extraire</span>
+              <span className="text-zinc-400">{isEn ? 'To extract' : 'À extraire'}</span>
               <span
                 className={`font-mono font-bold tabular-nums ${
                   totalToDestroy > 0 ? 'text-rose-300' : 'text-zinc-100'
@@ -728,7 +823,7 @@ export const CloningPhase: React.FC = () => {
                 }`}
                 aria-hidden="true"
               />
-              <span className="text-zinc-400">À cloner</span>
+              <span className="text-zinc-400">{isEn ? 'To clone' : 'À cloner'}</span>
               <span
                 className={`font-mono font-bold tabular-nums ${
                   totalCloneOperations > 0 ? 'text-emerald-300' : 'text-zinc-100'
@@ -743,14 +838,14 @@ export const CloningPhase: React.FC = () => {
 
             {(histClones > 0 || histResources > 0) && (
               <div
-                title="Historique cumulé pour cette espèce"
+                title={isEn ? 'Cumulative history for this species' : 'Historique cumulé pour cette espèce'}
                 className="hidden sm:flex items-center gap-1.5 rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 font-mono text-xs text-zinc-400 tabular-nums"
               >
-                <span className="text-zinc-500">Cumul :</span>
+                <span className="text-zinc-500">{isEn ? 'Total:' : 'Cumul :'}</span>
                 {histClones > 0 && (
                   <span>
                     <strong className="font-bold text-zinc-200">{histClones}</strong>{' '}
-                    {histClones > 1 ? 'clonages faits' : 'clonage fait'}
+                    {isEn ? (histClones > 1 ? 'clones done' : 'clone done') : histClones > 1 ? 'clonages faits' : 'clonage fait'}
                   </span>
                 )}
                 {histClones > 0 && histResources > 0 && (
@@ -778,7 +873,7 @@ export const CloningPhase: React.FC = () => {
             onClick={() => setActiveTab('enclosure')}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
           >
-            <span>Passer aux enclos</span>
+            <span>{isEn ? 'Go to paddocks' : 'Passer aux enclos'}</span>
             <ArrowRight className="h-4 w-4 text-zinc-400" aria-hidden="true" />
           </button>
         </div>
@@ -788,13 +883,27 @@ export const CloningPhase: React.FC = () => {
       {cloningPlans.length === 0 ? (
         <section className="rounded-xl border border-dashed border-white/10 bg-[#13151a] p-10 text-center space-y-3">
           <p className="text-base font-semibold text-zinc-200">
-            Aucune monture stérile ou terminée en attente pour les {meta.labelPlural}.
+            {isEn
+              ? `No sterile or finished mounts pending for ${getSpeciesName(sp, true)}.`
+              : `Aucune monture stérile ou terminée en attente pour les ${meta.labelPlural}.`}
           </p>
           <p className="text-sm leading-relaxed text-zinc-400">
             {hasAnyStock ? (
+              isEn ? (
+                <>
+                  Once you confirm matings in <PhaseTag phase="mating" />, extractions and cloning
+                  pairs will appear here.
+                </>
+              ) : (
+                <>
+                  Dès que tu valides des accouplements en <PhaseTag phase="mating" />, la liste des
+                  extractions et paires à cloner apparaît ici.
+                </>
+              )
+            ) : isEn ? (
               <>
-                Dès que tu valides des accouplements en <PhaseTag phase="mating" />, la liste des
-                extractions et paires à cloner apparaît ici.
+                Start by capturing or importing your mounts in <PhaseTag phase="stable" /> before
+                running your first matings.
               </>
             ) : (
               <>
@@ -812,7 +921,9 @@ export const CloningPhase: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-2 text-sm font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                 >
                   <span>
-                    Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                    {isEn
+                      ? `Resume Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`
+                      : `Reprendre le Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`}
                   </span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -821,7 +932,7 @@ export const CloningPhase: React.FC = () => {
                   onClick={dismissGuideProgress}
                   className="text-xs font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
                 >
-                  Ignorer le guide
+                  {isEn ? 'Dismiss guide' : 'Ignorer le guide'}
                 </button>
               </>
             ) : (
@@ -834,7 +945,7 @@ export const CloningPhase: React.FC = () => {
                   >
                     <PhaseTag phase="enclosure" variant="onAccent" />
                     <span>
-                      ({totalFertileCount} monture{totalFertileCount > 1 ? 's' : ''})
+                      ({totalFertileCount} {isEn ? (totalFertileCount > 1 ? 'mounts' : 'mount') : `monture${totalFertileCount > 1 ? 's' : ''}`})
                     </span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -846,7 +957,7 @@ export const CloningPhase: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
                   >
                     <PhaseTag phase="stable" variant="bare" />
-                    <span>→ Captures G1</span>
+                    <span>{isEn ? '→ G1 Captures' : '→ Captures G1'}</span>
                     <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
                   </button>
                 )}
@@ -890,7 +1001,7 @@ export const CloningPhase: React.FC = () => {
                     />
                   </span>
                   <h2 className="text-sm font-bold uppercase tracking-wide text-zinc-100 tabular-nums">
-                    1. À extraire ({totalToDestroy})
+                    {isEn ? `1. To extract (${totalToDestroy})` : `1. À extraire (${totalToDestroy})`}
                   </h2>
                   {totalExpectedRes > 0 && (
                     <span className="inline-flex items-center gap-1 rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-semibold text-zinc-200 tabular-nums">
@@ -907,16 +1018,21 @@ export const CloningPhase: React.FC = () => {
                   )}
                   {totalSterileToDestroy > 0 && totalFertileToDestroy > 0 && (
                     <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                      {totalSterileToDestroy} stérile{totalSterileToDestroy > 1 ? 's' : ''} ·{' '}
-                      {totalFertileToDestroy} non féconde{totalFertileToDestroy > 1 ? 's' : ''}
+                      {isEn
+                        ? `${totalSterileToDestroy} sterile · ${totalFertileToDestroy} fertile`
+                        : `${totalSterileToDestroy} stérile${totalSterileToDestroy > 1 ? 's' : ''} · ${totalFertileToDestroy} non féconde${totalFertileToDestroy > 1 ? 's' : ''}`}
                     </span>
                   )}
                 </div>
 
                 <ConfirmActionButton
-                  label={`Tout extraire (${totalToDestroy})`}
-                  confirmLabel={`Extraire ${totalToDestroy}`}
-                  title="Extraire toutes les montures à retirer de toutes les générations (annulable avec Ctrl+Z)"
+                  label={isEn ? `Extract all (${totalToDestroy})` : `Tout extraire (${totalToDestroy})`}
+                  confirmLabel={isEn ? `Extract ${totalToDestroy}` : `Extraire ${totalToDestroy}`}
+                  title={
+                    isEn
+                      ? 'Extract all flagged mounts across all generations (undoable with Ctrl+Z)'
+                      : 'Extraire toutes les montures à retirer de toutes les générations (annulable avec Ctrl+Z)'
+                  }
                   onConfirm={confirmAllExtractions}
                   className="rounded-md border border-rose-400/35 bg-[#1a1d24] px-3 py-1 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/15"
                 />
@@ -928,7 +1044,27 @@ export const CloningPhase: React.FC = () => {
               >
                 <div className="p-4 sm:p-5 space-y-4">
                   <p className="text-xs text-zinc-400">
-                    {totalSterileToDestroy > 0 && totalFertileToDestroy > 0 ? (
+                    {isEn ? (
+                      totalSterileToDestroy > 0 && totalFertileToDestroy > 0 ? (
+                        <>
+                          In-game: filter <strong className="text-rose-200">&ldquo;Sterile&rdquo;</strong>{' '}
+                          to extract before cloning, and{' '}
+                          <strong className="text-sky-200">&ldquo;Fertile&rdquo;</strong> to sell or
+                          extract without paddock training.
+                        </>
+                      ) : totalFertileToDestroy > 0 ? (
+                        <>
+                          In-game: filter <strong className="text-sky-200">&ldquo;Fertile&rdquo;</strong>{' '}
+                          — these mounts are no longer needed for any achievement, sell or extract them
+                          directly.
+                        </>
+                      ) : (
+                        <>
+                          In-game: filter <strong className="text-rose-200">&ldquo;Sterile&rdquo;</strong>{' '}
+                          — extract this list first to avoid cloning useless mounts.
+                        </>
+                      )
+                    ) : totalSterileToDestroy > 0 && totalFertileToDestroy > 0 ? (
                       <>
                         En jeu : filtre <strong className="text-rose-200">« Stérile »</strong> pour
                         extraire avant de cloner, et{' '}
@@ -953,14 +1089,28 @@ export const CloningPhase: React.FC = () => {
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-rose-300/90 tabular-nums">
-                          Filtre « Stérile » ({totalSterileToDestroy})
+                          {isEn
+                            ? `"Sterile" filter (${totalSterileToDestroy})`
+                            : `Filtre « Stérile » (${totalSterileToDestroy})`}
                         </p>
                         {allFertileExtractions.length > 0 && (
                           <ConfirmActionButton
-                            label={`Extraire stériles (${totalSterileToDestroy})`}
-                            confirmLabel={`Extraire ${totalSterileToDestroy}`}
+                            label={
+                              isEn
+                                ? `Extract sterile (${totalSterileToDestroy})`
+                                : `Extraire stériles (${totalSterileToDestroy})`
+                            }
+                            confirmLabel={
+                              isEn
+                                ? `Extract ${totalSterileToDestroy}`
+                                : `Extraire ${totalSterileToDestroy}`
+                            }
                             tone="danger"
-                            title="Extraire toutes les montures stériles (annulable avec Ctrl+Z)"
+                            title={
+                              isEn
+                                ? 'Extract all sterile mounts (undoable with Ctrl+Z)'
+                                : 'Extraire toutes les montures stériles (annulable avec Ctrl+Z)'
+                            }
                             onConfirm={confirmAllSterileExtractions}
                             className="rounded-md border border-rose-400/35 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/15"
                           />
@@ -989,15 +1139,28 @@ export const CloningPhase: React.FC = () => {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-sky-300/90 tabular-nums">
-                          Filtre « Non féconde » — à vendre / extraire, hors enclos (
-                          {totalFertileToDestroy})
+                          {isEn
+                            ? `"Fertile" filter — sell / extract, skip paddock (${totalFertileToDestroy})`
+                            : `Filtre « Non féconde » — à vendre / extraire, hors enclos (${totalFertileToDestroy})`}
                         </p>
                         {allSterileExtractions.length > 0 && (
                           <ConfirmActionButton
-                            label={`Extraire non fécondes (${totalFertileToDestroy})`}
-                            confirmLabel={`Extraire ${totalFertileToDestroy}`}
+                            label={
+                              isEn
+                                ? `Extract fertile (${totalFertileToDestroy})`
+                                : `Extraire non fécondes (${totalFertileToDestroy})`
+                            }
+                            confirmLabel={
+                              isEn
+                                ? `Extract ${totalFertileToDestroy}`
+                                : `Extraire ${totalFertileToDestroy}`
+                            }
                             tone="neutral"
-                            title="Extraire toutes les montures non fécondes terminées (annulable avec Ctrl+Z)"
+                            title={
+                              isEn
+                                ? 'Extract all unneeded fertile mounts (undoable with Ctrl+Z)'
+                                : 'Extraire toutes les montures non fécondes terminées (annulable avec Ctrl+Z)'
+                            }
                             onConfirm={confirmAllFertileExtractions}
                             className="rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-white/30 hover:bg-zinc-800"
                           />
@@ -1041,12 +1204,15 @@ export const CloningPhase: React.FC = () => {
                     />
                   </span>
                   <h2 className="text-sm font-bold uppercase tracking-wide text-zinc-100 tabular-nums">
-                    {totalToDestroy > 0 ? '2. ' : ''}Paires à cloner
+                    {totalToDestroy > 0 ? '2. ' : ''}
+                    {isEn ? 'Pairs to clone' : 'Paires à cloner'}
                     {totalCloneOperations > 0 ? ` (${totalCloneOperations})` : ''}
                   </h2>
                 </div>
                 <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                  2 stériles de même génération → 1 non féconde
+                  {isEn
+                    ? '2 sterile of the same generation → 1 fertile'
+                    : '2 stériles de même génération → 1 non féconde'}
                 </span>
               </div>
 
@@ -1069,16 +1235,18 @@ export const CloningPhase: React.FC = () => {
                 >
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
-                      Génération {gen}
+                      {isEn ? `Generation ${gen}` : `Génération ${gen}`}
                     </span>
                     <span className="font-mono text-xs text-zinc-400 tabular-nums">
-                      · Aucun clonage
+                      {isEn ? '· No cloning' : '· Aucun clonage'}
                     </span>
                   </div>
 
                   {(genPlan.heldForNextCycle.length > 0 || genPlan.estimatedSteriles.length > 0) && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-                      <span className="text-xs text-zinc-400">En attente (ne pas cloner) :</span>
+                      <span className="text-xs text-zinc-400">
+                        {isEn ? 'On hold (do not clone):' : 'En attente (ne pas cloner) :'}
+                      </span>
                       {genPlan.heldForNextCycle.map((held, idx) => (
                         <HeldMountChip
                           key={`${held.nodeId}_${held.sex}_${idx}`}
@@ -1097,8 +1265,16 @@ export const CloningPhase: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => confirmSterileSexSplit(sp, est.nodeId, 1)}
-                              title={`Confirmer ${estNode.name} comme mâle (♂)`}
-                              aria-label={`Confirmer ${estNode.name} mâle`}
+                              title={
+                                isEn
+                                  ? `Confirm ${getMountName(estNode)} as male (♂)`
+                                  : `Confirmer ${estNode.name} comme mâle (♂)`
+                              }
+                              aria-label={
+                                isEn
+                                  ? `Confirm ${getMountName(estNode)} male`
+                                  : `Confirmer ${estNode.name} mâle`
+                              }
                               className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-sky-300 transition hover:border-sky-400/50 hover:bg-sky-500/15"
                             >
                               <SexIcon sex="M" className="h-3.5 w-3.5" />
@@ -1106,8 +1282,16 @@ export const CloningPhase: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => confirmSterileSexSplit(sp, est.nodeId, 0)}
-                              title={`Confirmer ${estNode.name} comme femelle (♀)`}
-                              aria-label={`Confirmer ${estNode.name} femelle`}
+                              title={
+                                isEn
+                                  ? `Confirm ${getMountName(estNode)} as female (♀)`
+                                  : `Confirmer ${estNode.name} comme femelle (♀)`
+                              }
+                              aria-label={
+                                isEn
+                                  ? `Confirm ${getMountName(estNode)} female`
+                                  : `Confirmer ${estNode.name} femelle`
+                              }
                               className="inline-flex items-center justify-center rounded border border-white/10 bg-[#1a1d24] px-2 py-1 text-pink-300 transition hover:border-pink-400/50 hover:bg-pink-500/15"
                             >
                               <SexIcon sex="F" className="h-3.5 w-3.5" />
@@ -1130,24 +1314,26 @@ export const CloningPhase: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0c0d10] px-4 py-2.5">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
-                      Génération {gen}
+                      {isEn ? `Generation ${gen}` : `Génération ${gen}`}
                     </span>
                     {totalGenPairs > 0 && (
                       <span className="font-mono text-sm text-zinc-300 tabular-nums">
-                        {totalGenPairs} paire{totalGenPairs > 1 ? 's' : ''} à cloner
+                        {isEn
+                          ? `${totalGenPairs} pair${totalGenPairs > 1 ? 's' : ''} to clone`
+                          : `${totalGenPairs} paire${totalGenPairs > 1 ? 's' : ''} à cloner`}
                       </span>
                     )}
                     {totalGenEstClones > 0 && (
                       <span className="font-mono text-xs text-zinc-400 tabular-nums">
                         {totalGenPairs > 0 ? '· ' : ''}
-                        +{totalGenEstClones} à confirmer
+                        {isEn ? `+${totalGenEstClones} to confirm` : `+${totalGenEstClones} à confirmer`}
                       </span>
                     )}
                   </div>
 
                   {totalToDestroy === 0 && gen === firstPairsGen && (
                     <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                      2 stériles → 1 non féconde
+                      {isEn ? '2 sterile → 1 fertile' : '2 stériles → 1 non féconde'}
                     </span>
                   )}
                 </div>
@@ -1186,13 +1372,15 @@ export const CloningPhase: React.FC = () => {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-bold text-zinc-200">
-                          Sexes estimés (import sans filtre ♂)
+                          {isEn
+                            ? 'Estimated sexes (import without ♂ filter)'
+                            : 'Sexes estimés (import sans filtre ♂)'}
                         </h3>
                         <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                          {genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0)} stérile
-                          {genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0) > 1
-                            ? 's'
-                            : ''}
+                          {genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0)}{' '}
+                          {isEn
+                            ? 'sterile'
+                            : `stérile${genPlan.estimatedSteriles.reduce((s, e) => s + e.total, 0) > 1 ? 's' : ''}`}
                         </span>
                       </div>
 
@@ -1217,7 +1405,11 @@ export const CloningPhase: React.FC = () => {
                   <HeldMountsLine
                     held={genPlan.heldForNextCycle}
                     byId={meta.byId}
-                    label="En attente (prochain cycle, ne pas cloner) :"
+                    label={
+                      isEn
+                        ? 'On hold (next cycle, do not clone):'
+                        : 'En attente (prochain cycle, ne pas cloner) :'
+                    }
                   />
                 </div>
               </section>

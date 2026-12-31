@@ -10,8 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
+import { useI18n } from '../../i18n';
+import { getExtractionYield } from '../../engine/cloningOptimizer';
 import { getDirectDependentChildren } from '../../engine/demandSolver';
-import { computeRestingMountsForLines } from '../../engine/matingPlanner';
+import {
+  computeG10BonusLinesForLines,
+  computeRestingMountsForLines,
+} from '../../engine/matingPlanner';
 import { getPossibleFailureOutcomes } from '../../engine/matingOutcomes';
 import {
   GUIDE_CHAPTER_META,
@@ -84,6 +89,7 @@ export const MatingPhase: React.FC = () => {
     recalculateMatingWave,
     setAutoReoptimizeMating,
     recordMatingAttempt,
+    recordG10BonusMating,
     setActiveTab,
     openStableCaptures,
     notifyToast,
@@ -96,6 +102,8 @@ export const MatingPhase: React.FC = () => {
   const stock = state.stocks[sp];
   const ach = state.achievements[sp];
   const autoReoptimize = state.autoReoptimizeMating;
+  const { locale, getMountName, getSpeciesName, getResourceName } = useI18n();
+  const isEn = locale === 'en';
 
   const [panelUi, setPanelUi] = useState<MatingFailurePanelState>(
     createInitialMatingFailurePanelState
@@ -268,6 +276,27 @@ export const MatingPhase: React.FC = () => {
     }
   }, [activeMatingLines.length]);
 
+  const effectiveG10BonusLines = useMemo(() => {
+    if (!state.sessionLines[sp] || state.sessionLines[sp]!.length === 0) {
+      return computedPlan.g10BonusLines;
+    }
+    return computeG10BonusLinesForLines({
+      species: sp,
+      stock,
+      achievements: ach,
+      lines: activeMatingLines,
+      locale,
+    });
+  }, [
+    state.sessionLines,
+    sp,
+    stock,
+    ach,
+    activeMatingLines,
+    computedPlan.g10BonusLines,
+    locale,
+  ]);
+
   const effectiveRestingMounts = useMemo(() => {
     if (!state.sessionLines[sp] || state.sessionLines[sp]!.length === 0) {
       return computedPlan.restingMounts;
@@ -277,17 +306,28 @@ export const MatingPhase: React.FC = () => {
       stock,
       demand: computedPlan.demand,
       lines: activeMatingLines,
+      g10BonusLines: effectiveG10BonusLines,
       captureSuggestions: computedPlan.captureSuggestions,
+      locale,
     });
   }, [
     state.sessionLines,
     sp,
     stock,
     activeMatingLines,
+    effectiveG10BonusLines,
     computedPlan.demand,
     computedPlan.restingMounts,
     computedPlan.captureSuggestions,
+    locale,
   ]);
+
+  const g10ResourceLabel = getResourceName(sp);
+  const g10BabyYield = getExtractionYield(10, 1);
+  const g10BonusTotalPairs = useMemo(
+    () => effectiveG10BonusLines.reduce((sum, l) => sum + l.plannedCount, 0),
+    [effectiveG10BonusLines]
+  );
 
   const restingSummary = useMemo(() => {
     const order: RestingUnblockAction[] = ['enclosure', 'cloning', 'captures', 'none'];
@@ -398,7 +438,11 @@ export const MatingPhase: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         setPanelUi((prev) => popPendingFailBaby(prev));
-        notifyToast('Dernier bébé en attente retiré.', 'info', false);
+        notifyToast(
+          isEn ? 'Last pending baby removed.' : 'Dernier bébé en attente retiré.',
+          'info',
+          false
+        );
       }
     };
     window.addEventListener('keydown', onCaptureUndo, { capture: true });
@@ -584,15 +628,27 @@ export const MatingPhase: React.FC = () => {
   const hasBetterPlan = matingDiffSummary.hasBetterPlan;
   const reoptActionLabel =
     autoReoptimize && !hasBetterPlan
-      ? 'Optimal'
+      ? isEn
+        ? 'Optimal'
+        : 'Optimal'
       : hasBetterPlan
       ? matingDiffSummary.newGoalLines > 0
-        ? `Réoptimiser · +${matingDiffSummary.newGoalLines} ${
-            matingDiffSummary.newGoalLines > 1 ? 'cibles' : 'cible'
+        ? isEn
+          ? `Reoptimize · +${matingDiffSummary.newGoalLines} ${
+              matingDiffSummary.newGoalLines > 1 ? 'targets' : 'target'
+            }`
+          : `Réoptimiser · +${matingDiffSummary.newGoalLines} ${
+              matingDiffSummary.newGoalLines > 1 ? 'cibles' : 'cible'
+            }`
+        : isEn
+        ? `Reoptimize · ${matingDiffSummary.freedAttempts} ${
+            matingDiffSummary.freedAttempts > 1 ? 'attempts' : 'attempt'
           }`
         : `Réoptimiser · ${matingDiffSummary.freedAttempts} ${
             matingDiffSummary.freedAttempts > 1 ? 'essais' : 'essai'
           }`
+      : isEn
+      ? 'Reoptimize'
       : 'Réoptimiser';
 
   const renderMatingLineRow = (line: MatingLine, isTutorialFirstRow = false) => {
@@ -617,17 +673,34 @@ export const MatingPhase: React.FC = () => {
         : [];
     const parentReqLabel =
       directChildren.length === 0
-        ? 'Parent requis'
+        ? isEn
+          ? 'Required parent'
+          : 'Parent requis'
         : directChildren.length === 1
-        ? `Pour G${directChildren[0].generation} ${directChildren[0].name}`
+        ? isEn
+          ? `For G${directChildren[0].generation} ${getMountName(directChildren[0])}`
+          : `Pour G${directChildren[0].generation} ${directChildren[0].name}`
+        : isEn
+        ? `For G${directChildren[0].generation} ${getMountName(directChildren[0])} +${
+            directChildren.length - 1
+          }`
         : `Pour G${directChildren[0].generation} ${directChildren[0].name} +${
             directChildren.length - 1
           }`;
     const parentReqTooltip =
       directChildren.length === 0
-        ? 'Succès déjà validé ; ce croisement produit un parent requis pour la génération suivante'
+        ? isEn
+          ? 'Achievement already completed; this cross produces a required parent for the next generation'
+          : 'Succès déjà validé ; ce croisement produit un parent requis pour la génération suivante'
         : directChildren.length === 1
-        ? `Parent requis pour G${directChildren[0].generation} ${directChildren[0].name}`
+        ? isEn
+          ? `Required parent for G${directChildren[0].generation} ${getMountName(directChildren[0])}`
+          : `Parent requis pour G${directChildren[0].generation} ${directChildren[0].name}`
+        : isEn
+        ? `Also required for (+${directChildren.length - 1}): ${directChildren
+            .slice(1)
+            .map((c) => `G${c.generation} ${getMountName(c)}`)
+            .join(', ')}`
         : `Aussi requis pour (+${directChildren.length - 1}) : ${directChildren
             .slice(1)
             .map((c) => `G${c.generation} ${c.name}`)
@@ -637,7 +710,9 @@ export const MatingPhase: React.FC = () => {
       : state.settings[sp].targetGeneration ?? 10;
     const globalUnlockTooltip =
       line.unlockedTargets.length > 0
-        ? `Débloque ${line.unlockedTargets.length} succès jusqu'en G${maxTargetGen}`
+        ? isEn
+          ? `Unlocks ${line.unlockedTargets.length} achievement${line.unlockedTargets.length > 1 ? 's' : ''} up to G${maxTargetGen}`
+          : `Débloque ${line.unlockedTargets.length} succès jusqu'en G${maxTargetGen}`
         : undefined;
     const isCompletedByCount = line.completedCount >= line.plannedCount;
     const lineDone = isCompletedByCount || !canMateNow;
@@ -706,8 +781,16 @@ export const MatingPhase: React.FC = () => {
           <button
             type="button"
             onClick={(e) => handlePickBaby(node.id, 'M', e.currentTarget)}
-            aria-label={`Échec avec naissance ${node.name} mâle`}
-            title={`Ajouter ${node.name} ♂ en enclos`}
+            aria-label={
+              isEn
+                ? `Failure with ${getMountName(node)} male birth`
+                : `Échec avec naissance ${node.name} mâle`
+            }
+            title={
+              isEn
+                ? `Add ${getMountName(node)} ♂ to paddock`
+                : `Ajouter ${node.name} ♂ en enclos`
+            }
             className="inline-flex items-center justify-center rounded border border-sky-400/35 bg-[#1a1d24] px-2 py-1 text-sky-200 transition hover:border-sky-400/60 hover:bg-sky-500/15"
           >
             <SexIcon sex="M" className="h-3.5 w-3.5" />
@@ -715,8 +798,16 @@ export const MatingPhase: React.FC = () => {
           <button
             type="button"
             onClick={(e) => handlePickBaby(node.id, 'F', e.currentTarget)}
-            aria-label={`Échec avec naissance ${node.name} femelle`}
-            title={`Ajouter ${node.name} ♀ en enclos`}
+            aria-label={
+              isEn
+                ? `Failure with ${getMountName(node)} female birth`
+                : `Échec avec naissance ${node.name} femelle`
+            }
+            title={
+              isEn
+                ? `Add ${getMountName(node)} ♀ to paddock`
+                : `Ajouter ${node.name} ♀ en enclos`
+            }
             className="inline-flex items-center justify-center rounded border border-pink-400/35 bg-[#1a1d24] px-2 py-1 text-pink-200 transition hover:border-pink-400/60 hover:bg-pink-500/15"
           >
             <SexIcon sex="F" className="h-3.5 w-3.5" />
@@ -762,7 +853,7 @@ export const MatingPhase: React.FC = () => {
               <span className="inline-flex max-w-full items-center gap-1.5">
                 <MountBadge node={maleNode} sex="M" />
                 <span
-                  title="Stock total fécond disponible en étable"
+                  title={isEn ? 'Total breedable stock available in stable' : 'Stock total fécond disponible en étable'}
                   className="font-mono text-xs text-zinc-400 tabular-nums cursor-help"
                 >
                   ({availMale})
@@ -772,7 +863,7 @@ export const MatingPhase: React.FC = () => {
               <span className="inline-flex max-w-full items-center gap-1.5">
                 <MountBadge node={femaleNode} sex="F" />
                 <span
-                  title="Stock total fécond disponible en étable"
+                  title={isEn ? 'Total breedable stock available in stable' : 'Stock total fécond disponible en étable'}
                   className="font-mono text-xs text-zinc-400 tabular-nums cursor-help"
                 >
                   ({availFemale})
@@ -788,19 +879,19 @@ export const MatingPhase: React.FC = () => {
                     className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                    Succès obtenu !
+                    {isEn ? 'Achievement unlocked!' : 'Succès obtenu !'}
                   </span>
                 ) : isCompletedByCount ? (
                   <span className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                    Terminée
+                    {isEn ? 'Done' : 'Terminée'}
                   </span>
                 ) : !isNowObtained ? (
                   <span
-                    title={globalUnlockTooltip ?? 'Succès de naissance manquant'}
+                    title={globalUnlockTooltip ?? (isEn ? 'Missing birth achievement' : 'Succès de naissance manquant')}
                     className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 text-xs font-medium text-zinc-300"
                   >
-                    Succès
+                    {isEn ? 'Achievement' : 'Succès'}
                   </span>
                 ) : (
                   <span
@@ -833,7 +924,7 @@ export const MatingPhase: React.FC = () => {
                 >
                   {line.completedCount}
                 </span>{' '}
-                / {line.plannedCount} essais
+                / {line.plannedCount} {isEn ? 'attempts' : 'essais'}
               </div>
               <div className="inline-flex items-center gap-1 font-mono text-xs text-zinc-400 tabular-nums whitespace-nowrap">
                 <span>{totalTargetBorn} ok (</span>
@@ -846,7 +937,7 @@ export const MatingPhase: React.FC = () => {
                   {line.targetSuccessesF}
                   <SexIcon sex="F" className="h-3 w-3 text-pink-300" />
                 </span>
-                <span>){line.failuresCount > 0 && ` · ${line.failuresCount} éch.`}</span>
+                <span>){line.failuresCount > 0 && ` · ${line.failuresCount} ${isEn ? 'fail' : 'éch.'}`}</span>
               </div>
             </div>
 
@@ -859,8 +950,8 @@ export const MatingPhase: React.FC = () => {
                 type="button"
                 data-mating-action={`${line.id}-M`}
                 disabled={!canMateNow}
-                aria-label="Enregistrer +1 cible mâle"
-                title="Enregistrer +1 cible mâle (touche 1)"
+                aria-label={isEn ? 'Log +1 male target' : 'Enregistrer +1 cible mâle'}
+                title={isEn ? 'Log +1 male target (key 1)' : 'Enregistrer +1 cible mâle (touche 1)'}
                 onClick={(e) => handlePickBaby(line.targetId, 'M', e.currentTarget)}
                 className={`inline-flex min-h-9 sm:min-h-8 flex-1 sm:flex-none sm:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 sm:px-3 py-1.5 text-sm font-semibold transition ${
                   canMateNow
@@ -885,8 +976,8 @@ export const MatingPhase: React.FC = () => {
                 type="button"
                 data-mating-action={`${line.id}-F`}
                 disabled={!canMateNow}
-                aria-label="Enregistrer +1 cible femelle"
-                title="Enregistrer +1 cible femelle (touche 2)"
+                aria-label={isEn ? 'Log +1 female target' : 'Enregistrer +1 cible femelle'}
+                title={isEn ? 'Log +1 female target (key 2)' : 'Enregistrer +1 cible femelle (touche 2)'}
                 onClick={(e) => handlePickBaby(line.targetId, 'F', e.currentTarget)}
                 className={`inline-flex min-h-9 sm:min-h-8 flex-1 sm:flex-none sm:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2 sm:px-3 py-1.5 text-sm font-semibold transition ${
                   canMateNow
@@ -911,7 +1002,11 @@ export const MatingPhase: React.FC = () => {
                   type="button"
                   disabled={!canMateNow}
                   onClick={() => toggleFailDrawer(line.id, canTargetKeyboard)}
-                  title="Ouvrir le tiroir Échec (ne consomme pas de parents tant qu’un choix n’est pas cliqué)"
+                  title={
+                    isEn
+                      ? 'Open Failure drawer (no parents consumed until you pick an outcome)'
+                      : 'Ouvrir le tiroir Échec (ne consomme pas de parents tant qu’un choix n’est pas cliqué)'
+                  }
                   className={`inline-flex min-h-9 sm:min-h-8 sm:min-w-[6.75rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-l-md border px-2.5 sm:px-3 py-1.5 text-sm font-semibold transition ${
                     canMateNow
                       ? isFailOpen
@@ -925,14 +1020,22 @@ export const MatingPhase: React.FC = () => {
                       3
                     </kbd>
                   )}
-                  <span className="whitespace-nowrap">+1 Échec</span>
+                  <span className="whitespace-nowrap">{isEn ? '+1 Fail' : '+1 Échec'}</span>
                 </button>
                 <button
                   type="button"
                   disabled={!canMateNow}
                   aria-expanded={isFailOpen}
-                  aria-label="Options avancées : jumeaux Repro ou bébé né lors de l'échec"
-                  title="Options avancées : enregistrer 2 bébés (Repro) ou préciser le bébé né lors de l'échec"
+                  aria-label={
+                    isEn
+                      ? 'Advanced options: Repro twins or baby born on failure'
+                      : "Options avancées : jumeaux Repro ou bébé né lors de l'échec"
+                  }
+                  title={
+                    isEn
+                      ? 'Advanced options: log 2 babies (Repro) or specify the baby born on failure'
+                      : "Options avancées : enregistrer 2 bébés (Repro) ou préciser le bébé né lors de l'échec"
+                  }
                   onClick={() => toggleFailDrawer(line.id, canTargetKeyboard)}
                   className={`inline-flex min-h-9 sm:min-h-8 items-center gap-1 rounded-r-md border-y border-r px-2 sm:px-2.5 py-1.5 text-sm font-semibold transition ${
                     !canMateNow
@@ -959,11 +1062,11 @@ export const MatingPhase: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-bold text-zinc-100">
-                  Bébé(s) gardé(s) en Enclos :
+                  {isEn ? 'Baby/babies kept in Paddock:' : 'Bébé(s) gardé(s) en Enclos :'}
                 </span>
                 <div
                   role="group"
-                  aria-label="Nombre de bébés à enregistrer"
+                  aria-label={isEn ? 'Number of babies to log' : 'Nombre de bébés à enregistrer'}
                   className="inline-flex items-center rounded-md border border-white/10 bg-[#13151a] p-0.5"
                 >
                   <button
@@ -982,7 +1085,7 @@ export const MatingPhase: React.FC = () => {
                         : 'border-transparent bg-transparent text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    1 bébé
+                    {isEn ? '1 baby' : '1 bébé'}
                   </button>
                   <button
                     type="button"
@@ -1000,13 +1103,19 @@ export const MatingPhase: React.FC = () => {
                         : 'border-transparent bg-transparent text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    2 bébés (Repro)
+                    {isEn ? '2 babies (Repro)' : '2 bébés (Repro)'}
                   </button>
                 </div>
                 {failReproMode && (
                   <span className="text-xs text-zinc-300 tabular-nums">
                     {pendingFailBabies.length === 0
-                      ? 'Clique le 1er bébé (0/2)'
+                      ? isEn
+                        ? 'Click 1st baby (0/2)'
+                        : 'Clique le 1er bébé (0/2)'
+                      : isEn
+                      ? `1/2: ${getMountName(meta.byId[pendingFailBabies[0].nodeId])} ${
+                          pendingFailBabies[0].sex === 'M' ? '♂' : '♀'
+                        } — click 2nd baby`
                       : `1/2 : ${meta.byId[pendingFailBabies[0].nodeId]?.name} ${
                           pendingFailBabies[0].sex === 'M' ? '♂' : '♀'
                         } — clique le 2e bébé`}
@@ -1026,15 +1135,19 @@ export const MatingPhase: React.FC = () => {
                         : clearFailSearchAfterBaby(prev, true)
                     );
                   }}
-                  title="Enregistrer un échec sans garder de bébé (les 2 parents passent en Stériles)"
+                  title={
+                    isEn
+                      ? 'Log a failure without keeping a baby (both parents become Sterile)'
+                      : 'Enregistrer un échec sans garder de bébé (les 2 parents passent en Stériles)'
+                  }
                   className="rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-300 transition hover:border-white/30 hover:bg-zinc-800 hover:text-zinc-100"
                 >
-                  Échec sans bébé
+                  {isEn ? 'Fail without baby' : 'Échec sans bébé'}
                 </button>
                 <button
                   type="button"
                   onClick={closeFailDrawer}
-                  aria-label="Fermer les options de croisement"
+                  aria-label={isEn ? 'Close cross options' : 'Fermer les options de croisement'}
                   className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
                 >
                   <X className="h-4 w-4" />
@@ -1046,7 +1159,7 @@ export const MatingPhase: React.FC = () => {
               {failureOutcomes.parents.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                    Parents directs
+                    {isEn ? 'Direct parents' : 'Parents directs'}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {failureOutcomes.parents.map(renderFailOutcomeRow)}
@@ -1057,7 +1170,7 @@ export const MatingPhase: React.FC = () => {
               {failureOutcomes.crossAndDirect.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-                    Croisements possibles (autres)
+                    {isEn ? 'Possible crosses (other)' : 'Croisements possibles (autres)'}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {failureOutcomes.crossAndDirect.map(renderFailOutcomeRow)}
@@ -1069,7 +1182,7 @@ export const MatingPhase: React.FC = () => {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                      Ancêtres (grands-parents)
+                      {isEn ? 'Ancestors (grandparents)' : 'Ancêtres (grands-parents)'}
                     </span>
                     {failureOutcomes.ancestors.length > 6 && (
                       <button
@@ -1083,7 +1196,11 @@ export const MatingPhase: React.FC = () => {
                         className="text-xs font-semibold text-zinc-300 hover:text-zinc-100 hover:underline"
                       >
                         {failShowAllAncestors
-                          ? 'Réduire'
+                          ? isEn
+                            ? 'Collapse'
+                            : 'Réduire'
+                          : isEn
+                          ? `Show all (${failureOutcomes.ancestors.length})`
                           : `Tout afficher (${failureOutcomes.ancestors.length})`}
                       </button>
                     )}
@@ -1107,14 +1224,18 @@ export const MatingPhase: React.FC = () => {
                   const val = e.target.value;
                   setPanelUi((prev) => ({ ...prev, failSearch: val }));
                 }}
-                placeholder={`Autre ${meta.label.toLowerCase()} (généalogie élargie : ex. Amande, G1, Doré...)`}
+                placeholder={
+                  isEn
+                    ? `Other ${getSpeciesName(sp).toLowerCase()} (extended lineage: e.g. Almond, G1, Golden...)`
+                    : `Autre ${meta.label.toLowerCase()} (généalogie élargie : ex. Amande, G1, Doré...)`
+                }
                 className="w-full rounded-md border border-white/10 bg-[#13151a] py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
               />
               {failSearch && (
                 <button
                   type="button"
                   onClick={() => setPanelUi((prev) => ({ ...prev, failSearch: '' }))}
-                  aria-label="Effacer la recherche"
+                  aria-label={isEn ? 'Clear search' : 'Effacer la recherche'}
                   className="absolute right-2.5 top-2.5 rounded p-0.5 text-zinc-400 hover:text-zinc-200"
                 >
                   <X className="h-4 w-4" />
@@ -1125,11 +1246,15 @@ export const MatingPhase: React.FC = () => {
             {qFail && (
               <div className="space-y-2 border-t border-white/10 pt-2.5">
                 <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Résultats dans {meta.labelPlural} ({searchMatches.length})
+                  {isEn
+                    ? `Results in ${getSpeciesName(sp, true)} (${searchMatches.length})`
+                    : `Résultats dans ${meta.labelPlural} (${searchMatches.length})`}
                 </div>
                 {searchMatches.length === 0 ? (
                   <p className="text-sm text-zinc-400">
-                    Aucune monture trouvée pour « {failSearch} ».
+                    {isEn
+                      ? `No mounts found for "${failSearch}".`
+                      : `Aucune monture trouvée pour « ${failSearch} ».`}
                   </p>
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -1162,10 +1287,12 @@ export const MatingPhase: React.FC = () => {
                   className="w-9 h-9 object-contain"
                 />
               </span>
-              <span>Accouplements — {meta.labelPlural}</span>
+              <span>
+                {isEn ? `Matings — ${getSpeciesName(sp, true)}` : `Accouplements — ${meta.labelPlural}`}
+              </span>
             </h1>
             <div className="flex items-center gap-1.5 rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 text-xs">
-              <span className="text-zinc-400">Essais</span>
+              <span className="text-zinc-400">{isEn ? 'Attempts' : 'Essais'}</span>
               <span className="font-mono font-bold text-zinc-100 tabular-nums">
                 {summary.completed}/{summary.planned}
               </span>
@@ -1177,7 +1304,7 @@ export const MatingPhase: React.FC = () => {
                 }`}
                 aria-hidden="true"
               />
-              <span className="text-zinc-400">Réussis</span>
+              <span className="text-zinc-400">{isEn ? 'Successes' : 'Réussis'}</span>
               <span className="font-mono font-bold text-zinc-100 tabular-nums">
                 {summary.succTotal}
               </span>
@@ -1206,7 +1333,11 @@ export const MatingPhase: React.FC = () => {
                 onClick={() => setAutoReoptimizeMating(!autoReoptimize)}
                 title={
                   autoReoptimize
-                    ? 'Réoptimisation automatique active : met à jour les lignes restantes dès qu’une ligne se termine ou débloque son succès'
+                    ? isEn
+                      ? 'Auto-reoptimize active: updates remaining lines as soon as a line finishes or unlocks its achievement'
+                      : 'Réoptimisation automatique active : met à jour les lignes restantes dès qu’une ligne se termine ou débloque son succès'
+                    : isEn
+                    ? 'Manual reoptimize: plan stays frozen until you click Reoptimize (R)'
                     : 'Réoptimisation manuelle : le plan reste figé jusqu’à ce que vous cliquiez sur Réoptimiser (R)'
                 }
                 className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1.5 text-xs font-semibold transition ${
@@ -1229,9 +1360,15 @@ export const MatingPhase: React.FC = () => {
                 onClick={recalculateMatingWave}
                 title={
                   hasBetterPlan
-                    ? 'Appliquer la réoptimisation des lignes restantes (R)'
+                    ? isEn
+                      ? 'Apply reoptimization to remaining lines (R)'
+                      : 'Appliquer la réoptimisation des lignes restantes (R)'
                     : autoReoptimize
-                    ? 'Le plan d’accouplement est à jour'
+                    ? isEn
+                      ? 'Mating plan is up to date'
+                      : 'Le plan d’accouplement est à jour'
+                    : isEn
+                    ? 'Recalculate remaining lines (R)'
                     : 'Recalculer les lignes restantes (R)'
                 }
                 className={`inline-flex items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-semibold tabular-nums transition ${
@@ -1270,7 +1407,11 @@ export const MatingPhase: React.FC = () => {
                   : 'border border-white/15 bg-[#1a1d24] font-semibold text-zinc-200 hover:border-white/[0.28] hover:bg-[#27272a]'
               }`}
             >
-              <span>Trier &amp; Cloner ({summary.totalSterile})</span>
+              <span>
+                {isEn
+                  ? `Sort & Clone (${summary.totalSterile})`
+                  : `Trier & Cloner (${summary.totalSterile})`}
+              </span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
@@ -1281,11 +1422,23 @@ export const MatingPhase: React.FC = () => {
             <div className="flex items-center gap-2">
               <Info className="h-4 w-4 shrink-0 text-amber-400/90" aria-hidden="true" />
               <span>
-                Des montures fécondes ont un sexe estimé : importe{' '}
-                <code className="rounded bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs text-zinc-100">
-                  feconde_male
-                </code>{' '}
-                en <PhaseTag phase="stable" /> pour un planning fiable.
+                {isEn ? (
+                  <>
+                    Some fertile mounts have an estimated sex: import{' '}
+                    <code className="rounded bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs text-zinc-100">
+                      feconde_male
+                    </code>{' '}
+                    in <PhaseTag phase="stable" /> for an accurate plan.
+                  </>
+                ) : (
+                  <>
+                    Des montures fécondes ont un sexe estimé : importe{' '}
+                    <code className="rounded bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs text-zinc-100">
+                      feconde_male
+                    </code>{' '}
+                    en <PhaseTag phase="stable" /> pour un planning fiable.
+                  </>
+                )}
               </span>
             </div>
             <button
@@ -1293,7 +1446,7 @@ export const MatingPhase: React.FC = () => {
               onClick={() => setActiveTab('stable')}
               className="shrink-0 font-semibold text-zinc-200 underline decoration-white/25 underline-offset-2 hover:text-white"
             >
-              Étable
+              {isEn ? 'Stable' : 'Étable'}
             </button>
           </div>
         )}
@@ -1303,18 +1456,37 @@ export const MatingPhase: React.FC = () => {
       {activeMatingLines.length === 0 ? (
         <section className="rounded-xl border border-dashed border-white/10 bg-[#13151a] p-10 text-center space-y-3">
           <p className="text-base font-semibold text-zinc-200">
-            Aucun couple fécond compatible n’est prêt pour tes succès restants.
+            {isEn
+              ? 'No compatible breedable pairs are ready for your remaining achievements.'
+              : 'Aucun couple fécond compatible n’est prêt pour tes succès restants.'}
           </p>
           <p className="text-sm leading-relaxed text-zinc-400">
             {summary.totalFecond === 0 && summary.totalFertile === 0 ? (
-              <>
-                Commence par capturer ou importer tes premières montures en{' '}
-                <PhaseTag phase="stable" />.
-              </>
+              isEn ? (
+                <>
+                  Start by capturing or importing your first mounts in <PhaseTag phase="stable" />.
+                </>
+              ) : (
+                <>
+                  Commence par capturer ou importer tes premières montures en{' '}
+                  <PhaseTag phase="stable" />.
+                </>
+              )
             ) : summary.totalFertile > 0 ? (
+              isEn ? (
+                <>
+                  Mark your fertile mounts as breedable in <PhaseTag phase="enclosure" /> or adjust
+                  your stock in <PhaseTag phase="stable" />.
+                </>
+              ) : (
+                <>
+                  Passe tes montures non fécondes en fécondes dans <PhaseTag phase="enclosure" /> ou
+                  ajuste ton stock en <PhaseTag phase="stable" />.
+                </>
+              )
+            ) : isEn ? (
               <>
-                Passe tes montures non fécondes en fécondes dans <PhaseTag phase="enclosure" /> ou
-                ajuste ton stock en <PhaseTag phase="stable" />.
+                Add or complete pairs in <PhaseTag phase="stable" /> to unlock the mating plan.
               </>
             ) : (
               <>
@@ -1332,7 +1504,9 @@ export const MatingPhase: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-2 text-sm font-bold text-[#0c0d10] transition hover:bg-[#f7c54d]"
                 >
                   <span>
-                    Reprendre le Guide — Ch. {activeGuideMeta.step} ({activeGuideMeta.name})
+                    {isEn
+                      ? `Resume Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`
+                      : `Reprendre le Guide — Ch. ${activeGuideMeta.step} (${activeGuideMeta.name})`}
                   </span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -1341,7 +1515,7 @@ export const MatingPhase: React.FC = () => {
                   onClick={dismissGuideProgress}
                   className="text-xs font-medium text-zinc-400 underline decoration-white/20 underline-offset-4 transition hover:text-zinc-200"
                 >
-                  Ignorer le guide
+                  {isEn ? 'Dismiss guide' : 'Ignorer le guide'}
                 </button>
               </>
             ) : (
@@ -1353,7 +1527,7 @@ export const MatingPhase: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition hover:border-white/[0.28] hover:bg-zinc-800"
                   >
                     <PhaseTag phase="stable" variant="bare" />
-                    <span>→ Captures G1</span>
+                    <span>{isEn ? '→ G1 Captures' : '→ Captures G1'}</span>
                     <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
                   </button>
                 )}
@@ -1380,11 +1554,13 @@ export const MatingPhase: React.FC = () => {
           <div className="flex items-center gap-2.5 text-sm">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
             <span className="font-semibold text-zinc-100">
-              Toutes les lignes planifiées de cette vague sont terminées ({completedLines.length}).
+              {isEn
+                ? `All planned lines for this wave are done (${completedLines.length}).`
+                : `Toutes les lignes planifiées de cette vague sont terminées (${completedLines.length}).`}
             </span>
             {hasBetterPlan && (
               <span className="text-zinc-400">
-                Des parents libérés peuvent encore être réoptimisés (
+                {isEn ? 'Freed parents can still be reoptimized (' : 'Des parents libérés peuvent encore être réoptimisés ('}
                 <kbd className="rounded border border-white/10 bg-[#0c0d10] px-1.5 font-mono text-xs text-zinc-200">
                   R
                 </kbd>
@@ -1412,19 +1588,27 @@ export const MatingPhase: React.FC = () => {
               >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="rounded border border-white/10 bg-[#1a1d24] px-2.5 py-0.5 font-mono text-xs font-bold text-zinc-100 tabular-nums">
-                    Cible G{gen}
+                    {isEn ? `Target G${gen}` : `Cible G${gen}`}
                   </span>
                   {noneMakinaLine ? (
                     <span
                       title={noneMakinaLine.makina.reason}
                       className="inline-flex cursor-help items-center gap-1 rounded border border-white/10 bg-[#13151a] px-2 py-0.5 font-mono text-xs text-zinc-400 tabular-nums"
                     >
-                      <span>Sans Makina ({noneMakinaLine.makina.effectiveRate}%)</span>
+                      <span>
+                        {isEn
+                          ? `No Makina (${noneMakinaLine.makina.effectiveRate}%)`
+                          : `Sans Makina (${noneMakinaLine.makina.effectiveRate}%)`}
+                      </span>
                       <Info className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
                     </span>
                   ) : baseRate !== undefined ? (
                     <span
-                      title={`Taux de base sans Makina : ${baseRate}%`}
+                      title={
+                        isEn
+                          ? `Base rate without Makina: ${baseRate}%`
+                          : `Taux de base sans Makina : ${baseRate}%`
+                      }
                       className="inline-flex items-center gap-1 rounded border border-white/10 bg-[#13151a] px-2 py-0.5 font-mono text-xs text-zinc-400 tabular-nums"
                     >
                       <span>Base {baseRate}%</span>
@@ -1432,7 +1616,7 @@ export const MatingPhase: React.FC = () => {
                   ) : null}
                 </div>
                 <span className="font-mono text-sm text-zinc-400 tabular-nums">
-                  {groupCompleted} / {groupPlanned} réalisés
+                  {groupCompleted} / {groupPlanned} {isEn ? 'done' : 'réalisés'}
                 </span>
               </div>
 
@@ -1446,7 +1630,156 @@ export const MatingPhase: React.FC = () => {
         })
       )}
 
-      {/* Completed Lines (Collapsible to keep active rows stable above) */}
+      {/* G10 Extraction Bonus Lines */}
+      {effectiveG10BonusLines.length > 0 && (
+        <section
+          aria-label={isEn ? 'G10 extraction bonus' : 'Bonus extraction G10'}
+          className="rounded-xl border border-amber-400/20 bg-[#13151a]"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2 rounded-t-xl border-b border-white/10 bg-[#0c0d10] px-4 py-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-zinc-100">
+                  {isEn
+                    ? 'G10 extraction bonus (+50% resources)'
+                    : 'Bonus extraction G10 (+50 % ressources)'}
+                </span>
+                <span className="rounded border border-amber-400/25 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs text-amber-200 tabular-nums">
+                  {isEn
+                    ? `100% G10 baby · +${g10BabyYield} ${g10ResourceLabel}`
+                    : `100 % bébé G10 · +${g10BabyYield} ${g10ResourceLabel}`}
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                {isEn
+                  ? `Mate your already fertile G10s one last time before extracting them into ${g10ResourceLabel}: both parents become sterile (value kept) and the G10 baby goes straight to extraction.`
+                  : `Accouple tes G10 déjà fécondes une dernière fois avant de les extraire en ${g10ResourceLabel} : les 2 parents passent stériles (valeur conservée) et le bébé G10 part directement à l'extraction.`}
+              </p>
+            </div>
+            <span className="shrink-0 font-mono text-xs text-zinc-400 tabular-nums">
+              {g10BonusTotalPairs} {isEn ? (g10BonusTotalPairs > 1 ? 'pairs' : 'pair') : g10BonusTotalPairs > 1 ? 'paires' : 'paire'} · +
+              {g10BonusTotalPairs * g10BabyYield} {g10ResourceLabel}
+            </span>
+          </div>
+
+          <div className="divide-y divide-white/5">
+            {effectiveG10BonusLines.map((line) => {
+              const maleNode = meta.byId[line.maleId];
+              const femaleNode = meta.byId[line.femaleId];
+              if (!maleNode || !femaleNode) return null;
+              const isSameColor = line.maleId === line.femaleId;
+              const availMale = stock[line.maleId]?.fecond.M ?? 0;
+              const availFemale = stock[line.femaleId]?.fecond.F ?? 0;
+              const canMateNow = availMale >= 1 && availFemale >= 1;
+
+              return (
+                <div
+                  key={line.id}
+                  className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4"
+                >
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                    <span className="inline-flex max-w-full items-center gap-1.5">
+                      <MountBadge node={maleNode} sex="M" compact />
+                      <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                        ({availMale})
+                      </span>
+                    </span>
+                    <span className="text-sm font-bold text-zinc-400">×</span>
+                    <span className="inline-flex max-w-full items-center gap-1.5">
+                      <MountBadge node={femaleNode} sex="F" compact />
+                      <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                        ({availFemale})
+                      </span>
+                    </span>
+                    <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs text-zinc-300 tabular-nums">
+                      ×{line.plannedCount}
+                    </span>
+                    <span className="text-xs text-zinc-400 tabular-nums">
+                      {isEn
+                        ? `100% G10 baby · +${g10BabyYield} ${g10ResourceLabel}`
+                        : `100 % bébé G10 · +${g10BabyYield} ${g10ResourceLabel}`}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                    {isSameColor ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!canMateNow}
+                          onClick={() =>
+                            recordG10BonusMating(line.maleId, line.femaleId, line.maleId, 'M')
+                          }
+                          aria-label={isEn ? `Log G10 bonus ${getMountName(maleNode)} male` : `Enregistrer bonus G10 ${maleNode.name} mâle`}
+                          className={`inline-flex min-h-8 items-center justify-center gap-1 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                            canMateNow
+                              ? 'border-sky-400/35 bg-[#1a1d24] text-sky-100 hover:border-sky-400/60 hover:bg-sky-500/15 active:scale-[0.98]'
+                              : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                          }`}
+                        >
+                          <span>+1</span>
+                          <SexIcon sex="M" className="h-3.5 w-3.5 text-sky-300" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMateNow}
+                          onClick={() =>
+                            recordG10BonusMating(line.maleId, line.femaleId, line.maleId, 'F')
+                          }
+                          aria-label={isEn ? `Log G10 bonus ${getMountName(maleNode)} female` : `Enregistrer bonus G10 ${maleNode.name} femelle`}
+                          className={`inline-flex min-h-8 items-center justify-center gap-1 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                            canMateNow
+                              ? 'border-pink-400/35 bg-[#1a1d24] text-pink-100 hover:border-pink-400/60 hover:bg-pink-500/15 active:scale-[0.98]'
+                              : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                          }`}
+                        >
+                          <span>+1</span>
+                          <SexIcon sex="F" className="h-3.5 w-3.5 text-pink-300" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!canMateNow}
+                          onClick={() =>
+                            recordG10BonusMating(line.maleId, line.femaleId, line.maleId)
+                          }
+                          aria-label={isEn ? `Log G10 bonus baby ${getMountName(maleNode)}` : `Enregistrer bonus G10 bébé ${maleNode.name}`}
+                          className={`inline-flex min-h-8 items-center justify-center gap-1 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                            canMateNow
+                              ? 'border-white/15 bg-[#1a1d24] text-zinc-100 hover:border-amber-400/40 hover:bg-zinc-800 active:scale-[0.98]'
+                              : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                          }`}
+                        >
+                          <span>+1 {getMountName(maleNode)}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMateNow}
+                          onClick={() =>
+                            recordG10BonusMating(line.maleId, line.femaleId, line.femaleId)
+                          }
+                          aria-label={isEn ? `Log G10 bonus baby ${getMountName(femaleNode)}` : `Enregistrer bonus G10 bébé ${femaleNode.name}`}
+                          className={`inline-flex min-h-8 items-center justify-center gap-1 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                            canMateNow
+                              ? 'border-white/15 bg-[#1a1d24] text-zinc-100 hover:border-amber-400/40 hover:bg-zinc-800 active:scale-[0.98]'
+                              : 'cursor-not-allowed border-white/10 bg-[#0c0d10] text-zinc-500'
+                          }`}
+                        >
+                          <span>+1 {getMountName(femaleNode)}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Completed Lines */}
       {completedLines.length > 0 && (
         <details
           open={completedOpen}
@@ -1456,10 +1789,15 @@ export const MatingPhase: React.FC = () => {
           <summary className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-zinc-300 select-none hover:text-zinc-100">
             <span className="inline-flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-              <span>Terminées ({completedLines.length})</span>
+              <span>
+                {isEn
+                  ? `Completed (${completedLines.length})`
+                  : `Terminées (${completedLines.length})`}
+              </span>
             </span>
             <span className="font-mono text-xs text-zinc-400 tabular-nums">
-              {completedLines.reduce((a, l) => a + l.completedCount, 0)} essais réalisés
+              {completedLines.reduce((a, l) => a + l.completedCount, 0)}{' '}
+              {isEn ? 'attempts done' : 'essais réalisés'}
             </span>
           </summary>
           <div className="divide-y divide-white/5 border-t border-white/10">
@@ -1477,7 +1815,9 @@ export const MatingPhase: React.FC = () => {
         >
           <summary className="cursor-pointer text-sm font-semibold text-zinc-300 tabular-nums select-none hover:text-zinc-100">
             <span>
-              Montures fécondes au repos ce tour ({restingSummary.total} sans partenaire immédiat)
+              {isEn
+                ? `Fertile mounts resting this cycle (${restingSummary.total} with no immediate partner)`
+                : `Montures fécondes au repos ce tour (${restingSummary.total} sans partenaire immédiat)`}
             </span>
             {restingSummary.groups.some((g) => g.action !== 'none') && (
               <span className="ml-2 inline-flex flex-wrap items-center gap-1.5 font-mono text-xs font-normal text-zinc-400 align-middle">
@@ -1491,7 +1831,7 @@ export const MatingPhase: React.FC = () => {
                       ) : g.action === 'cloning' ? (
                         <PhaseTag phase="cloning" />
                       ) : (
-                        <span>Captures G1</span>
+                        <span>{isEn ? 'G1 Captures' : 'Captures G1'}</span>
                       )}
                     </span>
                   ))}
@@ -1504,24 +1844,26 @@ export const MatingPhase: React.FC = () => {
               const groupMeta =
                 group.action === 'enclosure'
                   ? {
-                      title: 'Débloquer via 2 Enclos',
-                      actionLabel: '2 Enclos',
+                      title: isEn ? 'Unblock via 2 Paddock' : 'Débloquer via 2 Enclos',
+                      actionLabel: isEn ? '2 Paddock' : '2 Enclos',
                       onAction: () => setActiveTab('enclosure'),
                     }
                   : group.action === 'cloning'
                   ? {
-                      title: 'Débloquer via 4 Cloner',
-                      actionLabel: '4 Cloner',
+                      title: isEn ? 'Unblock via 4 Clone' : 'Débloquer via 4 Cloner',
+                      actionLabel: isEn ? '4 Clone' : '4 Cloner',
                       onAction: () => setActiveTab('cloning'),
                     }
                   : group.action === 'captures'
                   ? {
-                      title: 'Débloquer via Captures G1',
-                      actionLabel: 'Captures G1',
+                      title: isEn ? 'Unblock via G1 Captures' : 'Débloquer via Captures G1',
+                      actionLabel: isEn ? 'G1 Captures' : 'Captures G1',
                       onAction: () => openStableCaptures(),
                     }
                   : {
-                      title: 'Branches terminées / quota atteint',
+                      title: isEn
+                        ? 'Branches completed / quota reached'
+                        : 'Branches terminées / quota atteint',
                       actionLabel: null,
                       onAction: null,
                     };
