@@ -22,31 +22,36 @@ import {
   fmtDurationCompact,
   fmtDurationExact,
   formatTimerLiveStatus,
+  getGaugeLabel,
+  getGaugeShort,
+  getLocalizedEnclosName,
   getTierForFuel,
+  getTierName,
   simulatePoints,
   sortGaugeKeys,
 } from '../../engine/enclosTimers';
 import { useEnclosTimers } from '../../store/useEnclosTimersStore';
+import { useI18n } from '../../i18n';
 import { ConfirmActionButton } from '../common/ConfirmActionButton';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { EnclosGaugeCard, GaugeIcon, SERENITY_MOOD_ASSETS } from './EnclosGaugeCard';
 import { EnclosRenameModal } from './EnclosModals';
 
 const MASS_PRESETS = [
-  { id: 'set_80000', mode: 'set' as const, value: 80000, label: 'Extrait (80k)' },
-  { id: 'set_140000', mode: 'set' as const, value: 140000, label: 'Philtre (140k)' },
-  { id: 'set_180000', mode: 'set' as const, value: 180000, label: 'Potion (180k)' },
-  { id: 'set_200000', mode: 'set' as const, value: 200000, label: 'Élixir (200k)' },
-  { id: 'add_10000', mode: 'add' as const, value: 10000, label: '+10k Gigantesque' },
+  { id: 'set_80000', mode: 'set' as const, value: 80000, labelFr: 'Extrait (80k)', labelEn: 'Extract (80k)' },
+  { id: 'set_140000', mode: 'set' as const, value: 140000, labelFr: 'Philtre (140k)', labelEn: 'Philter (140k)' },
+  { id: 'set_180000', mode: 'set' as const, value: 180000, labelFr: 'Potion (180k)', labelEn: 'Potion (180k)' },
+  { id: 'set_200000', mode: 'set' as const, value: 200000, labelFr: 'Élixir (200k)', labelEn: 'Elixir (200k)' },
+  { id: 'add_10000', mode: 'add' as const, value: 10000, labelFr: '+10k Gigantesque', labelEn: '+10k Gigantic' },
 ];
 
-const COMBOS: [GaugeKey, GaugeKey, string][] = [
-  ['endu', 'matu', 'Endu + Matu'],
-  ['amour', 'matu', 'Amour + Matu'],
-  ['endu', 'xp', 'Endu + XP'],
-  ['amour', 'xp', 'Amour + XP'],
-  ['serNeg', 'xp', 'Sér− + XP'],
-  ['serPos', 'xp', 'Sér+ + XP'],
+const COMBOS: [GaugeKey, GaugeKey, string, string][] = [
+  ['endu', 'matu', 'Endu + Matu', 'Stam + Matu'],
+  ['amour', 'matu', 'Amour + Matu', 'Love + Matu'],
+  ['endu', 'xp', 'Endu + XP', 'Stam + XP'],
+  ['amour', 'xp', 'Amour + XP', 'Love + XP'],
+  ['serNeg', 'xp', 'Sér− + XP', 'Ser− + XP'],
+  ['serPos', 'xp', 'Sér+ + XP', 'Ser+ + XP'],
 ];
 
 interface TimerDisplayEntry {
@@ -102,6 +107,8 @@ export const EnclosTimersView: React.FC = () => {
     clearDoneTimers,
     stopAlarmSound,
   } = useEnclosTimers();
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
 
   const [massPresetId, setMassPresetId] = useState('set_140000');
   const [batchOpen, setBatchOpen] = useState(false);
@@ -136,7 +143,7 @@ export const EnclosTimersView: React.FC = () => {
     const g = GAUGE_MAP[key];
     const gs = currentEnclos.gauges[key];
     if (g.type === 'ser') {
-      const plan = computeSerenityPlan(key, gs, state.rates10s, state.serSafetyMargin);
+      const plan = computeSerenityPlan(key, gs, state.rates10s, state.serSafetyMargin, locale);
       if (plan.wrongDir || plan.straddleWrongSide || plan.hasInZoneMounts || !plan.allOk) return sum;
       return sum + plan.waves.length;
     }
@@ -153,16 +160,20 @@ export const EnclosTimersView: React.FC = () => {
           ===================================================================== */}
       <section
         className="rounded-xl border border-white/10 bg-[#13151a] p-4 space-y-3"
-        aria-label="Enclos 1 à 6 et timers en cours"
+        aria-label={isEn ? 'Paddocks 1 to 6 and active timers' : 'Enclos 1 à 6 et timers en cours'}
       >
         <div className="relative flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
             <Clock className="h-4 w-4 text-zinc-400" />
             <h1 className="text-base font-bold text-zinc-100">
-              Enclos &amp; Timers
+              {isEn ? 'Paddocks & Timers' : 'Enclos & Timers'}
             </h1>
             <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-xs font-bold text-zinc-200 tabular-nums">
-              {doneTimerCount > 0
+              {isEn
+                ? doneTimerCount > 0
+                  ? `${activeTimerCount} active · ${doneTimerCount} done`
+                  : `${activeTimerCount} active`
+                : doneTimerCount > 0
                 ? `${activeTimerCount} actif${activeTimerCount > 1 ? 's' : ''} · ${doneTimerCount} fini${doneTimerCount > 1 ? 's' : ''}`
                 : `${activeTimerCount} actif${activeTimerCount > 1 ? 's' : ''}`}
             </span>
@@ -176,7 +187,7 @@ export const EnclosTimersView: React.FC = () => {
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-rose-400 bg-rose-500/25 px-3 py-1.5 text-sm font-bold text-rose-100 transition hover:bg-rose-500/35"
               >
                 <VolumeX className="h-4 w-4" />
-                Couper le son
+                {isEn ? 'Mute alarm' : 'Couper le son'}
               </button>
             )}
 
@@ -186,7 +197,7 @@ export const EnclosTimersView: React.FC = () => {
               onClick={clearDoneTimers}
               className="min-h-8 rounded-md border border-white/10 bg-[#1a1d24] px-3 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/25 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Effacer terminés
+              {isEn ? 'Clear finished' : 'Effacer terminés'}
             </button>
 
             {/* NIVEAU 3 — POPOVER « TOUS LES ENCLOS » (replié par défaut) */}
@@ -202,7 +213,7 @@ export const EnclosTimersView: React.FC = () => {
                     : 'border-white/10 bg-[#1a1d24] text-zinc-200 hover:border-white/25 hover:text-white'
                 }`}
               >
-                <span>Tous les enclos</span>
+                <span>{isEn ? 'All paddocks' : 'Tous les enclos'}</span>
                 <ChevronDown
                   className={`h-4 w-4 text-zinc-400 transition-transform duration-150 ${
                     batchOpen ? 'rotate-180' : ''
@@ -213,17 +224,17 @@ export const EnclosTimersView: React.FC = () => {
               {batchOpen && (
                 <div
                   role="dialog"
-                  aria-label="Remplissage global des 6 enclos"
+                  aria-label={isEn ? 'Bulk fill all 6 paddocks' : 'Remplissage global des 6 enclos'}
                   className="absolute left-0 right-0 sm:left-auto sm:right-0 top-full z-30 mt-1.5 w-full sm:w-80 rounded-lg border border-white/15 bg-[#13151a] p-3 shadow-2xl space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                     <span className="text-xs font-bold text-zinc-100">
-                      Remplir les 6 enclos
+                      {isEn ? 'Fill all 6 paddocks' : 'Remplir les 6 enclos'}
                     </span>
                     <button
                       type="button"
                       onClick={() => setBatchOpen(false)}
-                      aria-label="Fermer le panneau batch"
+                      aria-label={isEn ? 'Close batch panel' : 'Fermer le panneau batch'}
                       className="inline-flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -233,7 +244,7 @@ export const EnclosTimersView: React.FC = () => {
                   <div
                     className="grid grid-cols-2 rounded-md border border-white/10 bg-[#0c0d10] p-0.5"
                     role="group"
-                    aria-label="Portée du remplissage global"
+                    aria-label={isEn ? 'Bulk fill scope' : 'Portée du remplissage global'}
                   >
                     <button
                       type="button"
@@ -245,7 +256,7 @@ export const EnclosTimersView: React.FC = () => {
                           : 'border border-transparent text-zinc-400 hover:text-zinc-100'
                       }`}
                     >
-                      Jauges actives
+                      {isEn ? 'Active gauges' : 'Jauges actives'}
                     </button>
                     <button
                       type="button"
@@ -257,30 +268,34 @@ export const EnclosTimersView: React.FC = () => {
                           : 'border border-transparent text-zinc-400 hover:text-zinc-100'
                       }`}
                     >
-                      Toutes (36)
+                      {isEn ? 'All (36)' : 'Toutes (36)'}
                     </button>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <select
                       value={massPresetId}
-                      aria-label="Palier carburant à appliquer aux 6 enclos"
+                      aria-label={isEn ? 'Fuel tier to apply to all 6 paddocks' : 'Palier carburant à appliquer aux 6 enclos'}
                       onChange={(e) => setMassPresetId(e.target.value)}
                       className="min-w-0 flex-1 rounded-md border border-white/10 bg-[#0c0d10] px-2.5 py-1.5 text-xs font-semibold text-zinc-100 focus:border-[#f5b82e] focus:outline-none"
                     >
                       {MASS_PRESETS.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.label}
+                          {isEn ? p.labelEn : p.labelFr}
                         </option>
                       ))}
                     </select>
 
                     {state.massScope === 'all' ? (
                       <ConfirmActionButton
-                        label="Appliquer"
-                        confirmLabel="Confirmer (36)"
+                        label={isEn ? 'Apply' : 'Appliquer'}
+                        confirmLabel={isEn ? 'Confirm (36)' : 'Confirmer (36)'}
                         tone="neutral"
-                        title="Appliquer ce palier aux 36 jauges des 6 enclos"
+                        title={
+                          isEn
+                            ? 'Apply this tier to all 36 gauges across 6 paddocks'
+                            : 'Appliquer ce palier aux 36 jauges des 6 enclos'
+                        }
                         onConfirm={() => {
                           applyMassFuel(selectedPreset.mode, selectedPreset.value);
                           setBatchOpen(false);
@@ -294,10 +309,14 @@ export const EnclosTimersView: React.FC = () => {
                           applyMassFuel(selectedPreset.mode, selectedPreset.value);
                           setBatchOpen(false);
                         }}
-                        title="Appliquer ce palier aux jauges actives des 6 enclos"
+                        title={
+                          isEn
+                            ? 'Apply this tier to active gauges across 6 paddocks'
+                            : 'Appliquer ce palier aux jauges actives des 6 enclos'
+                        }
                         className="inline-flex items-center justify-center rounded-md border border-white/20 bg-[#1a1d24] px-3 py-1.5 text-xs font-bold text-zinc-100 transition hover:border-white/35 hover:bg-[#27272a] whitespace-nowrap"
                       >
-                        Appliquer
+                        {isEn ? 'Apply' : 'Appliquer'}
                       </button>
                     )}
                   </div>
@@ -310,11 +329,12 @@ export const EnclosTimersView: React.FC = () => {
         {/* Rail des 6 enclos : grid-cols-2 md:grid-cols-3 xl:grid-cols-6 */}
         <div
           role="region"
-          aria-label="Enclos 1 à 6"
+          aria-label={isEn ? 'Paddocks 1 to 6' : 'Enclos 1 à 6'}
           className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5 items-start"
         >
           {state.enclos.map((enc, idx) => {
             const isSelected = idx === state.selectedEnclos;
+            const encName = getLocalizedEnclosName(enc.name, idx, locale);
             const encTimers = state.timers
               .filter((t) => t.enclosId === idx)
               .sort((a, b) => a.endAt - b.endAt);
@@ -337,7 +357,7 @@ export const EnclosTimersView: React.FC = () => {
                       e.stopPropagation();
                       selectEnclos(idx);
                     }}
-                    title={`Sélectionner ${enc.name}`}
+                    title={isEn ? `Select ${encName}` : `Sélectionner ${encName}`}
                     className={`flex min-w-0 flex-1 flex-col gap-1 text-left ${
                       isSelected ? 'cursor-default' : 'cursor-pointer'
                     }`}
@@ -359,22 +379,25 @@ export const EnclosTimersView: React.FC = () => {
                             : 'text-zinc-200 group-hover:text-white'
                         }`}
                       >
-                        {enc.name}
+                        {encName}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-1.5 pl-6">
                       <span className="flex items-center gap-1">
-                        {sortGaugeKeys(enc.active).map((k) => (
-                          <span
-                            key={k}
-                            className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: GAUGE_MAP[k].color }}
-                            title={GAUGE_MAP[k].label}
-                          >
-                            <span className="sr-only">{GAUGE_MAP[k].label}</span>
-                          </span>
-                        ))}
+                        {sortGaugeKeys(enc.active).map((k) => {
+                          const gLbl = getGaugeLabel(k, locale);
+                          return (
+                            <span
+                              key={k}
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: GAUGE_MAP[k].color }}
+                              title={gLbl}
+                            >
+                              <span className="sr-only">{gLbl}</span>
+                            </span>
+                          );
+                        })}
                       </span>
                       {encTimers.length > 0 && (
                         <span className="font-mono text-xs text-zinc-300 tabular-nums">
@@ -390,8 +413,8 @@ export const EnclosTimersView: React.FC = () => {
                       e.stopPropagation();
                       setRenameIdx(idx);
                     }}
-                    aria-label={`Renommer ${enc.name}`}
-                    title={`Renommer ${enc.name}`}
+                    aria-label={isEn ? `Rename ${encName}` : `Renommer ${encName}`}
+                    title={isEn ? `Rename ${encName}` : `Renommer ${encName}`}
                     className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
                   >
                     <Pencil className="h-3.5 w-3.5" />
@@ -400,7 +423,7 @@ export const EnclosTimersView: React.FC = () => {
 
                 {encTimers.length === 0 ? (
                   <div className="rounded border border-dashed border-white/10 py-1.5 px-2 text-center text-xs text-zinc-400 select-none">
-                    Aucun timer
+                    {isEn ? 'No timer' : 'Aucun timer'}
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -415,7 +438,7 @@ export const EnclosTimersView: React.FC = () => {
                       const endStr = `${String(endDate.getHours()).padStart(2, '0')}:${String(
                         endDate.getMinutes()
                       ).padStart(2, '0')}`;
-                      const liveText = formatTimerLiveStatus(t, nowMs);
+                      const liveText = formatTimerLiveStatus(t, nowMs, locale);
                       const isExpanded = Boolean(expandedBatches[batchKey]);
 
                       return (
@@ -442,7 +465,11 @@ export const EnclosTimersView: React.FC = () => {
                                 <button
                                   type="button"
                                   aria-expanded={isExpanded}
-                                  title={`${isExpanded ? 'Masquer' : 'Afficher'} les ${rest.length} autre${rest.length > 1 ? 's' : ''} vague${rest.length > 1 ? 's' : ''}`}
+                                  title={
+                                    isEn
+                                      ? `${isExpanded ? 'Hide' : 'Show'} ${rest.length} other wave${rest.length > 1 ? 's' : ''}`
+                                      : `${isExpanded ? 'Masquer' : 'Afficher'} les ${rest.length} autre${rest.length > 1 ? 's' : ''} vague${rest.length > 1 ? 's' : ''}`
+                                  }
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setExpandedBatches((prev) => ({
@@ -465,7 +492,7 @@ export const EnclosTimersView: React.FC = () => {
                                   e.stopPropagation();
                                   deleteTimer(t.id);
                                 }}
-                                aria-label={`Supprimer le timer ${t.shortLabel}`}
+                                aria-label={isEn ? `Delete timer ${t.shortLabel}` : `Supprimer le timer ${t.shortLabel}`}
                                 className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
                               >
                                 <X className="h-3.5 w-3.5" />
@@ -499,7 +526,7 @@ export const EnclosTimersView: React.FC = () => {
                                 t.done ? 'text-emerald-300' : 'text-zinc-100'
                               }`}
                             >
-                              {t.done ? 'TERMINÉ' : fmtDuration(remSec)}
+                              {t.done ? (isEn ? 'DONE' : 'TERMINÉ') : fmtDuration(remSec, locale)}
                             </strong>
                           </div>
 
@@ -514,7 +541,7 @@ export const EnclosTimersView: React.FC = () => {
                           </div>
 
                           <div className="flex items-center justify-between font-mono text-xs text-zinc-400 tabular-nums">
-                            <span>Fin {endStr}</span>
+                            <span>{isEn ? `Ends ${endStr}` : `Fin ${endStr}`}</span>
                             <span>{Math.round(pct)} %</span>
                           </div>
 
@@ -534,10 +561,10 @@ export const EnclosTimersView: React.FC = () => {
                                     <div className="min-w-0 flex-1 space-y-0.5">
                                       <div className="flex items-center justify-between gap-1.5 font-mono tabular-nums whitespace-nowrap">
                                         <span className="font-bold text-zinc-200">
-                                          Vague {w.waveIndex}/{w.waveCount}
+                                          {isEn ? `Wave ${w.waveIndex}/${w.waveCount}` : `Vague ${w.waveIndex}/${w.waveCount}`}
                                         </span>
                                         <span className="text-zinc-300">
-                                          {w.done ? 'TERMINÉ' : `${fmtDurationCompact(wRemSec)}`}
+                                          {w.done ? (isEn ? 'DONE' : 'TERMINÉ') : `${fmtDurationCompact(wRemSec, locale)}`}
                                         </span>
                                       </div>
                                       <div className="inline-flex items-center gap-1 text-zinc-400 leading-tight">
@@ -552,6 +579,8 @@ export const EnclosTimersView: React.FC = () => {
                                         <span>
                                           {w.actionText
                                             ? `${w.actionText}${w.done ? '' : ` · ${wEndStr}`}`
+                                            : isEn
+                                            ? `Ends ${wEndStr}`
                                             : `Fin ${wEndStr}`}
                                         </span>
                                       </div>
@@ -562,7 +591,7 @@ export const EnclosTimersView: React.FC = () => {
                                         e.stopPropagation();
                                         deleteTimer(w.id);
                                       }}
-                                      aria-label={`Supprimer ${w.shortLabel}`}
+                                      aria-label={isEn ? `Delete ${w.shortLabel}` : `Supprimer ${w.shortLabel}`}
                                       className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
                                     >
                                       <X className="h-3 w-3" />
@@ -589,12 +618,13 @@ export const EnclosTimersView: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-[22rem_minmax(0,1fr)] gap-4 items-start">
         <aside className="rounded-xl border border-white/10 bg-[#13151a] p-4 space-y-3.5">
           <h2 className="text-base font-bold text-zinc-100 truncate">
-            {currentEnclos.name}
+            {getLocalizedEnclosName(currentEnclos.name, state.selectedEnclos, locale)}
           </h2>
 
           {/* 6 combos rapides en grille 2x3 compacte */}
-          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Combos rapides">
-            {COMBOS.map(([k1, k2, lbl]) => {
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label={isEn ? 'Quick combos' : 'Combos rapides'}>
+            {COMBOS.map(([k1, k2, lblFr, lblEn]) => {
+              const lbl = isEn ? lblEn : lblFr;
               const isMatch =
                 currentEnclos.active.length === 2 &&
                 currentEnclos.active.includes(k1) &&
@@ -603,7 +633,7 @@ export const EnclosTimersView: React.FC = () => {
               const k2Color = k2 === 'serNeg' ? '#f0abfc' : GAUGE_MAP[k2].color;
               return (
                 <button
-                  key={lbl}
+                  key={lblFr}
                   type="button"
                   aria-pressed={isMatch}
                   onClick={() => applyCombo([k1, k2])}
@@ -633,12 +663,13 @@ export const EnclosTimersView: React.FC = () => {
                 const isAct = currentEnclos.active.includes(g.key);
                 const t = getTierForFuel(gs.fuel);
                 const labelColor = g.key === 'serNeg' ? '#f0abfc' : g.color;
+                const gLabel = getGaugeLabel(g.key, locale);
                 return (
                   <button
                     key={g.key}
                     type="button"
                     aria-pressed={isAct}
-                    title={`${g.label} — Cliquer pour activer/désactiver`}
+                    title={isEn ? `${gLabel} — Click to toggle` : `${gLabel} — Cliquer pour activer/désactiver`}
                     onClick={() => toggleGauge(g.key)}
                     className={`flex flex-col items-center gap-1 rounded-md border py-2 px-1 transition ${
                       isAct
@@ -671,7 +702,7 @@ export const EnclosTimersView: React.FC = () => {
                       className="text-xs font-bold leading-none"
                       style={{ color: labelColor }}
                     >
-                      {g.short}
+                      {getGaugeShort(g.key, locale)}
                     </span>
                     <span className="font-mono text-xs font-bold text-zinc-200 tabular-nums">
                       {Math.round(gs.fuel / 1000)}k
@@ -680,7 +711,7 @@ export const EnclosTimersView: React.FC = () => {
                       className="font-mono text-xs font-bold"
                       style={{ color: t ? t.color : '#fb7185' }}
                     >
-                      {t ? t.code : 'Vide'}
+                      {t ? t.code : isEn ? 'Empty' : 'Vide'}
                     </span>
                   </button>
                 );
@@ -689,7 +720,7 @@ export const EnclosTimersView: React.FC = () => {
             <div className="mt-1 grid grid-cols-6 gap-1.5" aria-hidden="true">
               <div className="col-span-2 flex items-center justify-center gap-1 text-xs font-semibold text-zinc-400">
                 <span className="h-2 flex-1 rounded-bl border-b border-l border-fuchsia-400/50" />
-                <span>Liées</span>
+                <span>{isEn ? 'Linked' : 'Liées'}</span>
                 <span className="h-2 flex-1 rounded-br border-b border-r border-fuchsia-400/50" />
               </div>
             </div>
@@ -703,7 +734,13 @@ export const EnclosTimersView: React.FC = () => {
             className="flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-2 text-sm font-bold text-zinc-100 transition hover:border-white/30 hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Play className="h-4 w-4 fill-current text-zinc-300" />
-            {launchableTimerCount > 0
+            {isEn
+              ? launchableTimerCount > 0
+                ? launchableTimerCount > 1
+                  ? `Start all ${launchableTimerCount} timers`
+                  : 'Start active timer'
+                : `Start ${currentEnclos.active.length} active timer${currentEnclos.active.length > 1 ? 's' : ''}`
+              : launchableTimerCount > 0
               ? `Lancer ${launchableTimerCount > 1 ? `les ${launchableTimerCount} timers` : 'le timer actif'}`
               : `Lancer les ${currentEnclos.active.length} timer${currentEnclos.active.length > 1 ? 's' : ''} actif${currentEnclos.active.length > 1 ? 's' : ''}`}
           </button>
@@ -712,11 +749,13 @@ export const EnclosTimersView: React.FC = () => {
         {/* Zone droite : 2 cartes actives ajustées à leur contenu */}
         <section
           className="min-w-0 grid grid-cols-1 lg:grid-cols-2 items-start gap-4"
-          aria-label="Calculateurs des jauges activées"
+          aria-label={isEn ? 'Active gauge calculators' : 'Calculateurs des jauges activées'}
         >
           {currentEnclos.active.length === 0 ? (
             <div className="col-span-full rounded-xl border border-dashed border-white/15 bg-[#13151a] p-10 text-center text-sm text-zinc-400">
-              Aucune jauge activée sur cet enclos. Sélectionnez 1 ou 2 jauges ou un combo à gauche.
+              {isEn
+                ? 'No gauge enabled on this paddock. Select 1 or 2 gauges or a combo on the left.'
+                : 'Aucune jauge activée sur cet enclos. Sélectionnez 1 ou 2 jauges ou un combo à gauche.'}
             </div>
           ) : (
             sortGaugeKeys(currentEnclos.active).map((key) => (
@@ -737,11 +776,11 @@ export const EnclosTimersView: React.FC = () => {
         <summary className="flex flex-wrap min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold text-zinc-300 transition hover:text-zinc-100 group-open:text-zinc-100 select-none">
           <span className="inline-flex items-center gap-2">
             <Clock className="h-4 w-4 text-zinc-400" />
-            <span>Paliers &amp; Vidange (200k max)</span>
+            <span>{isEn ? 'Tiers & Drain (200k max)' : 'Paliers & Vidange (200k max)'}</span>
           </span>
           <span className="inline-flex items-center gap-2 font-mono text-xs font-normal text-zinc-400 tabular-nums">
             <span>
-              Vidange {fmtDurationExact(totalDrainSec)} · {state.rates10s.join('/')} /10s
+              {isEn ? 'Drain' : 'Vidange'} {fmtDurationExact(totalDrainSec)} · {state.rates10s.join('/')} /10s
             </span>
             <ChevronDown className="h-4 w-4 transition-transform duration-150 group-open:rotate-180" />
           </span>
@@ -750,8 +789,8 @@ export const EnclosTimersView: React.FC = () => {
         <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
           <div className="rounded-md border border-white/10 bg-[#0c0d10] p-3.5 text-sm tabular-nums space-y-2">
             <div className="flex items-center justify-between text-xs text-zinc-400 font-semibold border-b border-white/10 pb-1.5">
-              <span>Palier (200k max)</span>
-              <span>Durée de vidange</span>
+              <span>{isEn ? 'Tier (200k max)' : 'Palier (200k max)'}</span>
+              <span>{isEn ? 'Drain duration' : 'Durée de vidange'}</span>
             </div>
             {TIERS.slice()
               .reverse()
@@ -766,7 +805,7 @@ export const EnclosTimersView: React.FC = () => {
                         aria-hidden="true"
                       />
                       <span>
-                        {t.code} {t.name}
+                        {t.code} {getTierName(t.code, locale)}
                       </span>
                       <span className="font-mono text-xs text-zinc-400 font-normal">
                         ({state.rates10s[t.idx]}/10s)
@@ -785,10 +824,21 @@ export const EnclosTimersView: React.FC = () => {
           </div>
 
           <p className="text-xs text-zinc-400">
-            Alarme et notifications sont disponibles dans{' '}
-            <strong className="font-semibold text-zinc-200">Réglages → Enclos &amp; Timers</strong>.
-            Raccourcis : <code className="font-mono text-zinc-200">1–6</code> pour changer d&apos;enclos ·{' '}
-            <code className="font-mono text-zinc-200">Ctrl+Z</code> pour annuler.
+            {isEn ? (
+              <>
+                Alarm and notification options are available in{' '}
+                <strong className="font-semibold text-zinc-200">Settings → Paddocks &amp; Timers</strong>.
+                Shortcuts: <code className="font-mono text-zinc-200">1–6</code> to switch paddock ·{' '}
+                <code className="font-mono text-zinc-200">Ctrl+Z</code> to undo.
+              </>
+            ) : (
+              <>
+                Alarme et notifications sont disponibles dans{' '}
+                <strong className="font-semibold text-zinc-200">Réglages → Enclos &amp; Timers</strong>.
+                Raccourcis : <code className="font-mono text-zinc-200">1–6</code> pour changer d&apos;enclos ·{' '}
+                <code className="font-mono text-zinc-200">Ctrl+Z</code> pour annuler.
+              </>
+            )}
           </p>
         </div>
       </details>

@@ -7,6 +7,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
+import { useI18n } from '../../i18n';
 import { useBreedingStore } from '../../store/useBreedingStore';
 import { SpeciesAchievements, SpeciesId } from '../../types/breeding';
 import { MountBadge } from '../common/MountBadge';
@@ -44,6 +45,8 @@ export const AchievementsView: React.FC = () => {
   const sp = state.activeSpecies;
   const meta = SPECIES_REGISTRY[sp];
   const ach = state.achievements[sp];
+  const { locale, t, getMountName, getSpeciesName, formatStats } = useI18n();
+  const isEn = locale === 'en';
 
   const [filterMode, setFilterMode] = useState<'all' | 'missing' | 'obtained'>('all');
   const [search, setSearch] = useState('');
@@ -138,7 +141,7 @@ export const AchievementsView: React.FC = () => {
               className="h-5 w-5"
             />
             <h1 className="text-base font-bold text-zinc-100">
-              Succès {meta.labelPlural} —{' '}
+              {t('ach.title')} {getSpeciesName(sp, true)} —{' '}
               <span
                 className={`font-mono tabular-nums ${
                   globalProgress.done === globalProgress.total && globalProgress.total > 0
@@ -153,7 +156,7 @@ export const AchievementsView: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 font-mono text-zinc-400 tabular-nums">
-              G1 Captures :{' '}
+              {t('ach.progress.captures')}:{' '}
               <strong
                 className={
                   globalProgress.capturesDone === globalProgress.capturesTotal &&
@@ -166,7 +169,7 @@ export const AchievementsView: React.FC = () => {
               </strong>
             </span>
             <span className="rounded border border-white/10 bg-[#0c0d10] px-3 py-1.5 font-mono text-zinc-400 tabular-nums">
-              G2–G10 Naissances :{' '}
+              {t('ach.progress.births')}:{' '}
               <strong
                 className={
                   globalProgress.birthsDone === globalProgress.birthsTotal &&
@@ -186,17 +189,17 @@ export const AchievementsView: React.FC = () => {
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
             <input
               type="text"
-              aria-label="Filtrer les succès par couleur ou bonus"
+              aria-label={t('ach.search.placeholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filtrer une couleur ou un bonus..."
+              placeholder={t('ach.search.placeholder')}
               className="w-full rounded-md border border-white/10 bg-[#0c0d10] py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.28] focus:outline-none"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                aria-label="Effacer le filtre des succès"
+                aria-label={isEn ? 'Clear search filter' : 'Effacer le filtre des succès'}
                 className="absolute right-2 top-2 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
               >
                 <X className="h-4 w-4" />
@@ -206,14 +209,14 @@ export const AchievementsView: React.FC = () => {
 
           <div
             role="group"
-            aria-label="Filtrer les succès par statut"
+            aria-label={isEn ? 'Filter achievements by status' : 'Filtrer les succès par statut'}
             className="flex items-center gap-0.5 rounded-md border border-white/10 bg-[#0c0d10] p-0.5 text-sm"
           >
             {(
               [
-                { id: 'all', label: 'Tous' },
-                { id: 'missing', label: 'Manquants' },
-                { id: 'obtained', label: 'Obtenus' },
+                { id: 'all', label: t('ach.filter.all') },
+                { id: 'missing', label: t('ach.filter.missing') },
+                { id: 'obtained', label: t('ach.filter.done') },
               ] as const
             ).map((f) => {
               const isActive = filterMode === f.id;
@@ -241,7 +244,7 @@ export const AchievementsView: React.FC = () => {
       {generationSections.length === 0 ? (
         <section className="rounded-xl border border-white/10 bg-[#13151a] p-8 text-center space-y-3">
           <p className="text-sm text-zinc-400">
-            Aucun succès ne correspond aux filtres actuels.
+            {t('ach.empty')}
           </p>
           {(search.trim() !== '' || filterMode !== 'all') && (
             <button
@@ -252,7 +255,7 @@ export const AchievementsView: React.FC = () => {
               }}
               className="inline-flex min-h-8 items-center rounded-md border border-white/15 bg-[#1a1d24] px-3.5 py-1.5 text-sm font-semibold text-zinc-200 transition hover:border-white/[0.28] hover:bg-[#27272a]"
             >
-              Réinitialiser les filtres
+              {isEn ? 'Reset filters' : 'Réinitialiser les filtres'}
             </button>
           )}
         </section>
@@ -287,7 +290,12 @@ export const AchievementsView: React.FC = () => {
                     G{gen}
                   </span>
                   <span className="text-sm text-zinc-400">
-                    {gen === 1 ? 'Captures sauvages' : 'Naissances'} ·{' '}
+                    {gen === 1
+                      ? isEn
+                        ? 'Wild captures'
+                        : 'Captures sauvages'
+                      : t('ach.bulk.birth')}{' '}
+                    ·{' '}
                     <strong
                       className={`font-mono tabular-nums ${
                         doneInGen === totalInGen ? 'text-emerald-400' : 'text-zinc-200'
@@ -306,15 +314,15 @@ export const AchievementsView: React.FC = () => {
                       className="inline-flex min-h-8 items-center gap-1 rounded-md border border-white/10 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-[#27272a]"
                     >
                       <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      Tout cocher G{gen}
+                      {t('ach.bulk.checkAll')} G{gen}
                     </button>
                   )}
                   {doneInGen > 0 && (
                     <ConfirmActionButton
-                      label="Réinitialiser"
-                      confirmLabel={`Décocher G${gen}`}
-                      title={`Décocher tous les succès G${gen}`}
-                      ariaLabel={`Réinitialiser les succès G${gen}`}
+                      label={t('common.reset')}
+                      confirmLabel={isEn ? `Uncheck G${gen}` : `Décocher G${gen}`}
+                      title={isEn ? `Uncheck all G${gen} achievements` : `Décocher tous les succès G${gen}`}
+                      ariaLabel={isEn ? `Reset G${gen} achievements` : `Réinitialiser les succès G${gen}`}
                       onConfirm={() => {
                         setGenerationAchievements(gen, false);
                         setCollapsedByGen((prev) => ({ ...prev, [gen]: false }));
@@ -365,7 +373,7 @@ export const AchievementsView: React.FC = () => {
                           <div className="min-w-0 flex-1 space-y-1">
                             <MountBadge node={node} variant="plain" showGen={false} compact />
                             <p className="text-xs leading-snug text-zinc-400">
-                              {node.stats.join(' · ')}
+                              {node.stats.map((s) => formatStats(s)).join(' · ')}
                             </p>
                           </div>
                         </button>
@@ -381,11 +389,11 @@ export const AchievementsView: React.FC = () => {
                               });
                               setActiveTab('mating');
                             }}
-                            aria-label={`Cibler ${node.name} dans le planner`}
-                            title={`Cibler ${node.name} dans le planner`}
+                            aria-label={t('ach.card.targetAria', { name: getMountName(node) })}
+                            title={t('ach.card.targetTitle', { name: getMountName(node) })}
                             className="inline-flex min-h-8 shrink-0 items-center rounded-md border border-white/15 bg-[#1a1d24] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/50 hover:bg-amber-400/10 hover:text-amber-300"
                           >
-                            <span>Cibler</span>
+                            <span>{isEn ? 'Target' : 'Cibler'}</span>
                           </button>
                         )}
                       </div>

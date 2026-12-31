@@ -31,11 +31,15 @@ import {
   fmtNum,
   fmtPct,
   fmtSer,
+  getGaugeLabel,
+  getSerZoneTooltip,
+  getXpMilestoneTag,
   simulatePoints,
   targetGenChance,
   xpForLevel,
 } from '../../engine/enclosTimers';
 import { useEnclosTimers } from '../../store/useEnclosTimersStore';
+import { useI18n } from '../../i18n';
 import { DofusAssetIcon } from '../common/DofusAssetIcon';
 import { NumericDraftInput } from '../common/NumericDraftInput';
 
@@ -52,25 +56,28 @@ const FUEL_SNAPS: {
   value: number;
   ratio: number;
   label: string;
-  title: string;
+  titleFr: string;
+  titleEn: string;
 }[] = [
-  { value: 0, ratio: 0, label: '0', title: 'Vider la jauge (0)' },
-  { value: 80000, ratio: 0.4, label: '80k', title: 'Extrait — 80 000 (T1)' },
-  { value: 140000, ratio: 0.7, label: '140k', title: 'Philtre — 140 000 (T2)' },
-  { value: 180000, ratio: 0.9, label: '180k', title: 'Potion — 180 000 (T3)' },
-  { value: 200000, ratio: 1, label: '200k', title: 'Élixir — 200 000 (T4)' },
+  { value: 0, ratio: 0, label: '0', titleFr: 'Vider la jauge (0)', titleEn: 'Empty gauge (0)' },
+  { value: 80000, ratio: 0.4, label: '80k', titleFr: 'Extrait — 80 000 (T1)', titleEn: 'Extract — 80,000 (T1)' },
+  { value: 140000, ratio: 0.7, label: '140k', titleFr: 'Philtre — 140 000 (T2)', titleEn: 'Philter — 140,000 (T2)' },
+  { value: 180000, ratio: 0.9, label: '180k', titleFr: 'Potion — 180 000 (T3)', titleEn: 'Potion — 180,000 (T3)' },
+  { value: 200000, ratio: 1, label: '200k', titleFr: 'Élixir — 200 000 (T4)', titleEn: 'Elixir — 200,000 (T4)' },
 ];
 
 const STAT_SNAPS: {
   value: number;
   ratio: number;
   label: string;
-  title: string;
+  labelEn: string;
+  titleFr: string;
+  titleEn: string;
 }[] = [
-  { value: 0, ratio: 0, label: '0', title: 'Monture à 0' },
-  { value: 5000, ratio: 0.25, label: '5 000', title: 'Monture à 5 000' },
-  { value: 10000, ratio: 0.5, label: '10 000', title: 'Monture à 10 000' },
-  { value: 15000, ratio: 0.75, label: '15 000', title: 'Monture à 15 000' },
+  { value: 0, ratio: 0, label: '0', labelEn: '0', titleFr: 'Monture à 0', titleEn: 'Mount at 0' },
+  { value: 5000, ratio: 0.25, label: '5 000', labelEn: '5,000', titleFr: 'Monture à 5 000', titleEn: 'Mount at 5,000' },
+  { value: 10000, ratio: 0.5, label: '10 000', labelEn: '10,000', titleFr: 'Monture à 10 000', titleEn: 'Mount at 10,000' },
+  { value: 15000, ratio: 0.75, label: '15 000', labelEn: '15,000', titleFr: 'Monture à 15 000', titleEn: 'Mount at 15,000' },
 ];
 
 export const SERENITY_MOOD_ASSETS: Record<1 | 2 | 3 | 4, { src: string; alt: string }> = {
@@ -79,6 +86,20 @@ export const SERENITY_MOOD_ASSETS: Record<1 | 2 | 3 | 4, { src: string; alt: str
   3: { src: '/assets/dofus/ui-serenity-3.png', alt: 'Sérénité :) rose (0 à +2 000)' },
   4: { src: '/assets/dofus/ui-serenity-4.png', alt: 'Sérénité :D vert (+2 001 à +5 000)' },
 };
+
+function getSerenityMoodAlt(mood: 1 | 2 | 3 | 4, isEn: boolean): string {
+  if (!isEn) return SERENITY_MOOD_ASSETS[mood].alt;
+  switch (mood) {
+    case 1:
+      return 'Red serenity (−5,000 to −2,001)';
+    case 2:
+      return ':( purple serenity (−2,000 to −1)';
+    case 3:
+      return ':) pink serenity (0 to +2,000)';
+    case 4:
+      return ':D green serenity (+2,001 to +5,000)';
+  }
+}
 
 const SER_ZONE_ORDER: SerZonePreset[] = ['neg2k_0', '0_pos2k'];
 
@@ -145,6 +166,9 @@ export const EnclosGaugeCard: React.FC<{
     flipSerenityGauge,
     startTimer,
   } = useEnclosTimers();
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+  const gaugeLabel = getGaugeLabel(gauge.key, locale);
 
   const uid = useId();
   const rulerRef = useRef<HTMLDivElement>(null);
@@ -221,7 +245,8 @@ export const EnclosGaugeCard: React.FC<{
             ? { ...gs, fuel: displayedFuel, serMin: effectiveSerMin, serMax: effectiveSerMax }
             : gs,
           state.rates10s,
-          state.serSafetyMargin
+          state.serSafetyMargin,
+          locale
         )
       : null;
   const calc = computeGaugePointsNeeded(gauge.key, gs);
@@ -407,7 +432,7 @@ export const EnclosGaugeCard: React.FC<{
   return (
     <article
       className="min-w-0 rounded-xl border border-white/10 bg-[#13151a] flex flex-col divide-y divide-white/10"
-      aria-label={`Calculateur ${gauge.label}`}
+      aria-label={isEn ? `${gaugeLabel} calculator` : `Calculateur ${gaugeLabel}`}
     >
       {/* ===================================================================
           NIVEAU 1 — EN-TÊTE, MONITORING & LANCEMENT (toujours visible)
@@ -417,7 +442,7 @@ export const EnclosGaugeCard: React.FC<{
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#1a1d24] p-1">
             <DofusAssetIcon
               src={GAUGE_UI_ASSET_BY_KEY[gauge.key]}
-              alt={gauge.label}
+              alt={gaugeLabel}
               size={26}
               className="h-6.5 w-6.5"
               fallback={
@@ -428,7 +453,7 @@ export const EnclosGaugeCard: React.FC<{
             />
           </div>
           <div className="min-w-0">
-            <h3 className="text-base font-bold text-zinc-100 truncate">{gauge.label}</h3>
+            <h3 className="text-base font-bold text-zinc-100 truncate">{gaugeLabel}</h3>
           </div>
         </div>
 
@@ -443,7 +468,7 @@ export const EnclosGaugeCard: React.FC<{
           </span>
         ) : (
           <span className="shrink-0 rounded border border-rose-500/35 bg-rose-500/10 px-2.5 py-0.5 font-mono text-xs font-bold text-rose-300">
-            Vide · 0/10s
+            {isEn ? 'Empty · 0/10s' : 'Vide · 0/10s'}
           </span>
         )}
       </div>
@@ -469,9 +494,13 @@ export const EnclosGaugeCard: React.FC<{
                     >
                       {doneWave
                         ? doneWave.waveCount && doneWave.waveCount > 1
-                          ? `Vague ${doneWave.waveIndex}/${doneWave.waveCount} prête`
+                          ? isEn
+                            ? `Wave ${doneWave.waveIndex}/${doneWave.waveCount} ready`
+                            : `Vague ${doneWave.waveIndex}/${doneWave.waveCount} prête`
+                          : isEn
+                          ? 'Wave ready'
                           : 'Vague prête'
-                        : fmtDuration(remSec)}
+                        : fmtDuration(remSec, locale)}
                     </div>
                     <div
                       className={`font-mono text-sm font-bold tabular-nums ${
@@ -479,28 +508,34 @@ export const EnclosGaugeCard: React.FC<{
                       }`}
                     >
                       {doneWave
-                        ? 'À retirer en jeu'
+                        ? isEn
+                          ? 'Remove in game'
+                          : 'À retirer en jeu'
                         : nextPending && nextPending.waveCount && nextPending.waveCount > 1
-                        ? `Vague ${nextPending.waveIndex}/${nextPending.waveCount} · ${fmtEta(remSec, true)}`
-                        : fmtEta(remSec)}
+                        ? isEn
+                          ? `Wave ${nextPending.waveIndex}/${nextPending.waveCount} · ${fmtEta(remSec, true, undefined, locale)}`
+                          : `Vague ${nextPending.waveIndex}/${nextPending.waveCount} · ${fmtEta(remSec, true, undefined, locale)}`
+                        : fmtEta(remSec, false, undefined, locale)}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
                     <div>
-                      <span className="text-zinc-400">Décalage en cours : </span>
+                      <span className="text-zinc-400">{isEn ? 'Current shift: ' : 'Décalage en cours : '}</span>
                       <strong className="font-mono tabular-nums text-amber-300">
                         {liveBatch.dir > 0 ? '+' : '−'}
-                        {fmtNum(liveBatch.pts)} pts ({liveBatch.dir > 0 ? '+' : '−'}
+                        {fmtNum(liveBatch.pts, locale)} pts ({liveBatch.dir > 0 ? '+' : '−'}
                         {liveBatch.currentRate10s}/10s)
                       </strong>
                     </div>
                     <div>
-                      <span className="text-zinc-400">Reste jauge : </span>
+                      <span className="text-zinc-400">{isEn ? 'Fuel left: ' : 'Reste jauge : '}</span>
                       <strong className="font-mono tabular-nums text-emerald-400">
                         {liveBatch.mode === 'maintained' && drain.curTier
-                          ? `${drain.curTier.code} maintenu`
-                          : `${fmtNum(liveBatch.liveFuel)} pts`}
+                          ? isEn
+                            ? `${drain.curTier.code} maintained`
+                            : `${drain.curTier.code} maintenu`
+                          : `${fmtNum(liveBatch.liveFuel, locale)} pts`}
                       </strong>
                     </div>
                   </div>
@@ -511,13 +546,13 @@ export const EnclosGaugeCard: React.FC<{
                         {doneWave.mood && (
                           <DofusAssetIcon
                             src={SERENITY_MOOD_ASSETS[doneWave.mood].src}
-                            alt={SERENITY_MOOD_ASSETS[doneWave.mood].alt}
+                            alt={getSerenityMoodAlt(doneWave.mood, isEn)}
                             size={15}
                             className="h-4 w-4 shrink-0"
                           />
                         )}
                         <span className="font-semibold">
-                          {doneWave.actionText || 'Montures prêtes à retirer'}
+                          {doneWave.actionText || (isEn ? 'Mounts ready to remove' : 'Montures prêtes à retirer')}
                         </span>
                       </span>
                       <button
@@ -525,7 +560,7 @@ export const EnclosGaugeCard: React.FC<{
                         onClick={() => acknowledgeSerWave(doneWave.id)}
                         className="min-h-7 rounded-md border border-emerald-400/60 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-emerald-200 whitespace-nowrap transition hover:bg-emerald-500/25"
                       >
-                        Vague retirée
+                        {isEn ? 'Wave removed' : 'Vague retirée'}
                       </button>
                     </div>
                   )}
@@ -538,7 +573,11 @@ export const EnclosGaugeCard: React.FC<{
                     >
                       <Play className="h-4 w-4 fill-current" />
                       {liveBatch.batch.length > 1
-                        ? `${liveBatch.batch.length} vagues en cours`
+                        ? isEn
+                          ? `${liveBatch.batch.length} waves running`
+                          : `${liveBatch.batch.length} vagues en cours`
+                        : isEn
+                        ? 'Timer running'
                         : 'Timer en cours'}
                     </button>
 
@@ -550,7 +589,11 @@ export const EnclosGaugeCard: React.FC<{
                     >
                       <Bell className="h-3.5 w-3.5 text-zinc-400" />
                       {drain.curTier
-                        ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
+                        ? isEn
+                          ? `${gs.mode === 'maintained' ? 'Alert' : 'End'} ${drain.curTier.code} (${fmtDuration(drain.dropSec, locale)})`
+                          : `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec, locale)})`
+                        : isEn
+                        ? 'Tier end'
                         : 'Fin palier'}
                     </button>
                   </div>
@@ -565,11 +608,11 @@ export const EnclosGaugeCard: React.FC<{
               const isReady = serPlan.alreadyInZone && serPlan.waves.length === 0;
               const hasFuelError = !hasBlockedIssue && !isReady && !serPlan.allOk;
               const otherKey: GaugeKey = gauge.key === 'serPos' ? 'serNeg' : 'serPos';
-              const otherLabel = otherKey === 'serPos' ? 'Sérénité +' : 'Sérénité −';
+              const otherLabel = getGaugeLabel(otherKey, locale);
               const canFlipToOpposite =
                 currentEnclos.active.includes(gauge.key) ||
                 state.enclos.some((e) => e.active.includes(otherKey));
-              const recLabel = serPlan.recommendedKey === 'serPos' ? 'Sérénité +' : 'Sérénité −';
+              const recLabel = getGaugeLabel(serPlan.recommendedKey, locale);
               const inZoneMoodText = serPlan.inZoneMood === 2 ? ':(' : ':)';
 
               return (
@@ -587,16 +630,26 @@ export const EnclosGaugeCard: React.FC<{
                       }`}
                     >
                       {serPlan.wrongDir
-                        ? 'Mauvais sens'
+                        ? isEn
+                          ? 'Wrong direction'
+                          : 'Mauvais sens'
                         : serPlan.straddleWrongSide
-                        ? 'Borne dépassée'
+                        ? isEn
+                          ? 'Bound exceeded'
+                          : 'Borne dépassée'
                         : serPlan.hasInZoneMounts
-                        ? `Retirer déjà en ${inZoneMoodText}`
+                        ? isEn
+                          ? `Remove already in ${inZoneMoodText}`
+                          : `Retirer déjà en ${inZoneMoodText}`
                         : isReady
-                        ? 'Objectif atteint'
+                        ? isEn
+                          ? 'Target reached'
+                          : 'Objectif atteint'
                         : hasFuelError
-                        ? 'Carburant insuffisant'
-                        : fmtDuration(firstWave.cumSec)}
+                        ? isEn
+                          ? 'Insufficient fuel'
+                          : 'Carburant insuffisant'
+                        : fmtDuration(firstWave.cumSec, locale)}
                     </div>
                     <div
                       className={`font-mono text-sm font-bold tabular-nums ${
@@ -610,38 +663,71 @@ export const EnclosGaugeCard: React.FC<{
                       }`}
                     >
                       {serPlan.wrongDir
-                        ? 'Inversez de jauge'
+                        ? isEn
+                          ? 'Switch gauge'
+                          : 'Inversez de jauge'
                         : serPlan.straddleWrongSide
-                        ? 'Lot à cheval'
+                        ? isEn
+                          ? 'Straddling batch'
+                          : 'Lot à cheval'
                         : serPlan.hasInZoneMounts &&
                           serPlan.inZoneFrom !== null &&
                           serPlan.inZoneTo !== null
-                        ? `${fmtSer(serPlan.inZoneFrom)} .. ${fmtSer(serPlan.inZoneTo)}`
+                        ? `${fmtSer(serPlan.inZoneFrom, locale)} .. ${fmtSer(serPlan.inZoneTo, locale)}`
                         : isReady
-                        ? 'Prêt'
+                        ? isEn
+                          ? 'Ready'
+                          : 'Prêt'
                         : hasFuelError
                         ? serPlan.waves.length > 1 && serPlan.firstFailIndex !== null
-                          ? `Panne avant Vague ${serPlan.firstFailIndex + 1}`
+                          ? isEn
+                            ? `Runs out before Wave ${serPlan.firstFailIndex + 1}`
+                            : `Panne avant Vague ${serPlan.firstFailIndex + 1}`
                           : displayedFuel > 0
-                          ? `Panne après ${fmtDuration(
-                              simulatePoints(
-                                displayedFuel,
-                                serPlan.totalPts,
-                                gs.mode,
-                                state.rates10s
-                              ).totalSec
-                            )}`
+                          ? isEn
+                            ? `Runs out after ${fmtDuration(
+                                simulatePoints(
+                                  displayedFuel,
+                                  serPlan.totalPts,
+                                  gs.mode,
+                                  state.rates10s
+                                ).totalSec,
+                                locale
+                              )}`
+                            : `Panne après ${fmtDuration(
+                                simulatePoints(
+                                  displayedFuel,
+                                  serPlan.totalPts,
+                                  gs.mode,
+                                  state.rates10s
+                                ).totalSec,
+                                locale
+                              )}`
+                          : isEn
+                          ? 'Empty gauge'
                           : 'Jauge vide'
                         : serPlan.waves.length > 1
-                        ? `Vague 1/${serPlan.waves.length} · ${fmtEta(firstWave.cumSec, true)}`
-                        : fmtEta(firstWave.cumSec)}
+                        ? isEn
+                          ? `Wave 1/${serPlan.waves.length} · ${fmtEta(firstWave.cumSec, true, undefined, locale)}`
+                          : `Vague 1/${serPlan.waves.length} · ${fmtEta(firstWave.cumSec, true, undefined, locale)}`
+                        : fmtEta(firstWave.cumSec, false, undefined, locale)}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
                     <div>
                       <span className="text-zinc-400">
-                        {hasFuelError ? 'Manque : ' : serPlan.waves.length > 1 ? 'Conso totale : ' : 'Conso : '}
+                        {hasFuelError
+                          ? isEn
+                            ? 'Shortage: '
+                            : 'Manque : '
+                          : serPlan.waves.length > 1
+                          ? isEn
+                            ? 'Total cost: '
+                            : 'Conso totale : '
+                          : isEn
+                          ? 'Cost: '
+                          : 'Conso : '}
                       </span>
                       <strong className="font-mono tabular-nums text-rose-400">
                         {hasBlockedIssue
@@ -649,18 +735,26 @@ export const EnclosGaugeCard: React.FC<{
                           : isReady
                           ? '0 pts'
                           : hasFuelError
-                          ? `${fmtNum(serPlan.shortage)} pts`
-                          : `−${fmtNum(serPlan.totalFuelUsed)} pts`}
+                          ? `${fmtNum(serPlan.shortage, locale)} pts`
+                          : `−${fmtNum(serPlan.totalFuelUsed, locale)} pts`}
                       </strong>
                     </div>
                     <div>
                       <span className="text-zinc-400">
                         {gs.mode === 'maintained' && !hasBlockedIssue && !hasFuelError && !isReady
-                          ? 'Mode : '
+                          ? isEn
+                            ? 'Mode: '
+                            : 'Mode : '
                           : hasFuelError
                           ? serPlan.waves.length > 1
-                            ? 'Vagues faisables : '
+                            ? isEn
+                              ? 'Feasible waves: '
+                              : 'Vagues faisables : '
+                            : isEn
+                            ? 'Gain before empty: '
                             : 'Gain avant panne : '
+                          : isEn
+                          ? 'Fuel left: '
                           : 'Reste jauge : '}
                       </span>
                       <strong className="font-mono tabular-nums text-emerald-400">
@@ -669,12 +763,14 @@ export const EnclosGaugeCard: React.FC<{
                         !hasFuelError &&
                         !isReady &&
                         drain.curTier
-                          ? `${drain.curTier.code} maintenu`
+                          ? isEn
+                            ? `${drain.curTier.code} maintained`
+                            : `${drain.curTier.code} maintenu`
                           : hasFuelError
                           ? serPlan.waves.length > 1
                             ? `${serPlan.feasibleCount}/${serPlan.waves.length}`
-                            : `+${fmtNum(serPlan.totalFuelUsed)} pts`
-                          : `${fmtNum(serPlan.finalFuelLeft)} pts`}
+                            : `+${fmtNum(serPlan.totalFuelUsed, locale)} pts`
+                          : `${fmtNum(serPlan.finalFuelLeft, locale)} pts`}
                       </strong>
                     </div>
                   </div>
@@ -683,8 +779,9 @@ export const EnclosGaugeCard: React.FC<{
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
                       <span className="flex items-center gap-1.5">
                         <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-                        Pour amener [{fmtSer(serPlan.serMin)} .. {fmtSer(serPlan.serMax)}] vers{' '}
-                        {SER_ZONE_META[serPlan.zone].shortLabel}, utilisez {recLabel}.
+                        {isEn
+                          ? `To move [${fmtSer(serPlan.serMin, locale)} .. ${fmtSer(serPlan.serMax, locale)}] toward ${SER_ZONE_META[serPlan.zone].shortLabel}, use ${recLabel}.`
+                          : `Pour amener [${fmtSer(serPlan.serMin, locale)} .. ${fmtSer(serPlan.serMax, locale)}] vers ${SER_ZONE_META[serPlan.zone].shortLabel}, utilisez ${recLabel}.`}
                       </span>
                       {canFlipToOpposite && (
                         <button
@@ -700,7 +797,7 @@ export const EnclosGaugeCard: React.FC<{
                           }}
                           className="min-h-7 rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
                         >
-                          Passer sur {otherLabel}
+                          {isEn ? `Switch to ${otherLabel}` : `Passer sur ${otherLabel}`}
                         </button>
                       )}
                     </div>
@@ -712,9 +809,9 @@ export const EnclosGaugeCard: React.FC<{
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
                         <span className="flex items-center gap-1.5">
                           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-                          Les montures {serPlan.dir === 1 ? '>' : '<'}{' '}
-                          {fmtSer(serPlan.straddleTrimValue)} s&apos;éloignent de la cible en{' '}
-                          {gauge.label}.
+                          {isEn
+                            ? `Mounts ${serPlan.dir === 1 ? '>' : '<'} ${fmtSer(serPlan.straddleTrimValue, locale)} are moving away from the target in ${gaugeLabel}.`
+                            : `Les montures ${serPlan.dir === 1 ? '>' : '<'} ${fmtSer(serPlan.straddleTrimValue, locale)} s'éloignent de la cible en ${gaugeLabel}.`}
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -724,13 +821,15 @@ export const EnclosGaugeCard: React.FC<{
                                 gauge.key,
                                 serPlan.straddleTrimField!,
                                 serPlan.straddleTrimValue!,
-                                `Borne ajustée (${serPlan.straddleTrimField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.straddleTrimValue!)})`
+                                isEn
+                                  ? `Bound adjusted (${serPlan.straddleTrimField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.straddleTrimValue!, locale)})`
+                                  : `Borne ajustée (${serPlan.straddleTrimField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.straddleTrimValue!, locale)})`
                               )
                             }
                             className="min-h-7 rounded-md border border-rose-400/50 bg-[#1a1d24] px-2.5 py-1 text-xs font-bold text-rose-100 whitespace-nowrap transition hover:bg-rose-500/20"
                           >
                             {serPlan.straddleTrimField === 'serMax' ? 'Max' : 'Min'} →{' '}
-                            {fmtSer(serPlan.straddleTrimValue)}
+                            {fmtSer(serPlan.straddleTrimValue, locale)}
                           </button>
                           {canFlipToOpposite && (
                             <button
@@ -763,18 +862,30 @@ export const EnclosGaugeCard: React.FC<{
                           {serPlan.inZoneMood && (
                             <DofusAssetIcon
                               src={SERENITY_MOOD_ASSETS[serPlan.inZoneMood].src}
-                              alt={SERENITY_MOOD_ASSETS[serPlan.inZoneMood].alt}
+                              alt={getSerenityMoodAlt(serPlan.inZoneMood, isEn)}
                               size={15}
                               className="h-4 w-4 shrink-0"
                             />
                           )}
                           <span>
-                            Les montures entre{' '}
-                            <strong className="font-mono tabular-nums">
-                              {fmtSer(serPlan.inZoneFrom)} et {fmtSer(serPlan.inZoneTo)}
-                            </strong>{' '}
-                            sont déjà en <strong>{inZoneMoodText}</strong> : retirez-les
-                            d&apos;abord en jeu.
+                            {isEn ? (
+                              <>
+                                Mounts between{' '}
+                                <strong className="font-mono tabular-nums">
+                                  {fmtSer(serPlan.inZoneFrom, locale)} and {fmtSer(serPlan.inZoneTo, locale)}
+                                </strong>{' '}
+                                are already in <strong>{inZoneMoodText}</strong>: remove them first in game.
+                              </>
+                            ) : (
+                              <>
+                                Les montures entre{' '}
+                                <strong className="font-mono tabular-nums">
+                                  {fmtSer(serPlan.inZoneFrom, locale)} et {fmtSer(serPlan.inZoneTo, locale)}
+                                </strong>{' '}
+                                sont déjà en <strong>{inZoneMoodText}</strong> : retirez-les
+                                d&apos;abord en jeu.
+                              </>
+                            )}
                           </span>
                         </span>
                         <button
@@ -784,13 +895,15 @@ export const EnclosGaugeCard: React.FC<{
                               gauge.key,
                               serPlan.trimInZoneField!,
                               serPlan.trimInZoneValue!,
-                              `Montures déjà en ${inZoneMoodText} retirées (${serPlan.trimInZoneField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.trimInZoneValue!)})`
+                              isEn
+                                ? `Mounts already in ${inZoneMoodText} removed (${serPlan.trimInZoneField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.trimInZoneValue!, locale)})`
+                                : `Montures déjà en ${inZoneMoodText} retirées (${serPlan.trimInZoneField === 'serMax' ? 'Max' : 'Min'} → ${fmtSer(serPlan.trimInZoneValue!, locale)})`
                             )
                           }
                           className="min-h-7 rounded-md border border-[#f5b82e]/50 bg-[#1a1d24] px-2.5 py-1 font-mono text-xs font-bold text-amber-100 whitespace-nowrap transition hover:bg-[#f5b82e]/20"
                         >
-                          Retirées ({serPlan.trimInZoneField === 'serMax' ? 'Max' : 'Min'} →{' '}
-                          {fmtSer(serPlan.trimInZoneValue)})
+                          {isEn ? 'Removed' : 'Retirées'} ({serPlan.trimInZoneField === 'serMax' ? 'Max' : 'Min'} →{' '}
+                          {fmtSer(serPlan.trimInZoneValue, locale)})
                         </button>
                       </div>
                     )}
@@ -816,9 +929,11 @@ export const EnclosGaugeCard: React.FC<{
                         >
                           <Play className="h-4 w-4 fill-current" />
                           {!hasBlockedIssue && serPlan.waves.length > 0 && serPlan.allOk
-                            ? `Recalculer le lot (${serPlan.waves.length} vague${
-                                serPlan.waves.length > 1 ? 's' : ''
-                              })`
+                            ? isEn
+                              ? `Recalculate batch (${serPlan.waves.length} wave${serPlan.waves.length > 1 ? 's' : ''})`
+                              : `Recalculer le lot (${serPlan.waves.length} vague${serPlan.waves.length > 1 ? 's' : ''})`
+                            : isEn
+                            ? 'Recalculate batch'
                             : 'Recalculer le lot'}
                         </button>
 
@@ -827,7 +942,7 @@ export const EnclosGaugeCard: React.FC<{
                           onClick={() => setManualDraft(null)}
                           className="inline-flex min-h-9 items-center justify-center rounded-md border border-white/15 bg-[#1a1d24] px-3 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-white/30 hover:text-white"
                         >
-                          Annuler
+                          {isEn ? 'Cancel' : 'Annuler'}
                         </button>
                       </>
                     ) : (
@@ -842,7 +957,11 @@ export const EnclosGaugeCard: React.FC<{
                         >
                           <Play className="h-4 w-4 fill-current" />
                           {serPlan.waves.length > 1
-                            ? `Lancer les ${serPlan.waves.length} vagues`
+                            ? isEn
+                              ? `Start all ${serPlan.waves.length} waves`
+                              : `Lancer les ${serPlan.waves.length} vagues`
+                            : isEn
+                            ? 'Start timer (Target)'
                             : 'Lancer timer (Objectif)'}
                         </button>
 
@@ -854,7 +973,11 @@ export const EnclosGaugeCard: React.FC<{
                         >
                           <Bell className="h-3.5 w-3.5 text-zinc-400" />
                           {drain.curTier
-                            ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
+                            ? isEn
+                              ? `${gs.mode === 'maintained' ? 'Alert' : 'End'} ${drain.curTier.code} (${fmtDuration(drain.dropSec, locale)})`
+                              : `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec, locale)})`
+                            : isEn
+                            ? 'Tier end'
                             : 'Fin palier'}
                         </button>
                       </>
@@ -877,10 +1000,14 @@ export const EnclosGaugeCard: React.FC<{
                 }`}
               >
                 {calc.needed === 0
-                  ? 'Objectif atteint'
+                  ? isEn
+                    ? 'Target reached'
+                    : 'Objectif atteint'
                   : !sim.ok
-                  ? 'Carburant insuffisant'
-                  : fmtDuration(sim.totalSec)}
+                  ? isEn
+                    ? 'Insufficient fuel'
+                    : 'Carburant insuffisant'
+                  : fmtDuration(sim.totalSec, locale)}
               </div>
               <div
                 className={`font-mono text-sm font-bold tabular-nums ${
@@ -892,40 +1019,62 @@ export const EnclosGaugeCard: React.FC<{
                 }`}
               >
                 {calc.needed === 0
-                  ? 'Prêt'
+                  ? isEn
+                    ? 'Ready'
+                    : 'Prêt'
                   : !sim.ok
                   ? gs.fuel > 0
-                    ? `Panne après ${fmtDuration(sim.totalSec)}`
+                    ? isEn
+                      ? `Runs out after ${fmtDuration(sim.totalSec, locale)}`
+                      : `Panne après ${fmtDuration(sim.totalSec, locale)}`
+                    : isEn
+                    ? 'Empty gauge'
                     : 'Jauge vide'
-                  : fmtEta(sim.totalSec)}
+                  : fmtEta(sim.totalSec, false, undefined, locale)}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
               <div>
-                <span className="text-zinc-400">{!sim.ok ? 'Manque : ' : 'Conso : '}</span>
+                <span className="text-zinc-400">
+                  {!sim.ok
+                    ? isEn
+                      ? 'Shortage: '
+                      : 'Manque : '
+                    : isEn
+                    ? 'Cost: '
+                    : 'Conso : '}
+                </span>
                 <strong className="font-mono tabular-nums text-rose-400">
                   {calc.needed === 0
                     ? '0 pts'
                     : !sim.ok
-                    ? `${fmtNum(sim.shortage)} pts`
-                    : `−${fmtNum(sim.fuelUsed)} pts`}
+                    ? `${fmtNum(sim.shortage, locale)} pts`
+                    : `−${fmtNum(sim.fuelUsed, locale)} pts`}
                 </strong>
               </div>
               <div>
                 <span className="text-zinc-400">
                   {gs.mode === 'maintained' && sim.ok && calc.needed > 0
-                    ? 'Mode : '
+                    ? isEn
+                      ? 'Mode: '
+                      : 'Mode : '
                     : !sim.ok
-                    ? 'Gain avant panne : '
+                    ? isEn
+                      ? 'Gain before empty: '
+                      : 'Gain avant panne : '
+                    : isEn
+                    ? 'Fuel left: '
                     : 'Reste jauge : '}
                 </span>
                 <strong className="font-mono tabular-nums text-emerald-400">
                   {gs.mode === 'maintained' && sim.ok && calc.needed > 0 && drain.curTier
-                    ? `${drain.curTier.code} maintenu`
+                    ? isEn
+                      ? `${drain.curTier.code} maintained`
+                      : `${drain.curTier.code} maintenu`
                     : !sim.ok
-                    ? `+${fmtNum(sim.fuelUsed)} pts`
-                    : `${fmtNum(sim.fuelLeft)} pts`}
+                    ? `+${fmtNum(sim.fuelUsed, locale)} pts`
+                    : `${fmtNum(sim.fuelLeft, locale)} pts`}
                 </strong>
               </div>
             </div>
@@ -938,7 +1087,7 @@ export const EnclosGaugeCard: React.FC<{
                 className="flex-1 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5b82e] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Lancer timer (Objectif)
+                {isEn ? 'Start timer (Target)' : 'Lancer timer (Objectif)'}
               </button>
 
               <button
@@ -949,7 +1098,11 @@ export const EnclosGaugeCard: React.FC<{
               >
                 <Bell className="h-3.5 w-3.5 text-zinc-400" />
                 {drain.curTier
-                  ? `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec)})`
+                  ? isEn
+                    ? `${gs.mode === 'maintained' ? 'Alert' : 'End'} ${drain.curTier.code} (${fmtDuration(drain.dropSec, locale)})`
+                    : `${gs.mode === 'maintained' ? 'Alerte' : 'Fin'} ${drain.curTier.code} (${fmtDuration(drain.dropSec, locale)})`
+                  : isEn
+                  ? 'Tier end'
                   : 'Fin palier'}
               </button>
             </div>
@@ -969,7 +1122,7 @@ export const EnclosGaugeCard: React.FC<{
                     htmlFor={`${uid}-fuel`}
                     className="text-sm font-semibold text-zinc-300"
                   >
-                    Carburant
+                    {isEn ? 'Fuel' : 'Carburant'}
                   </label>
                   <NumericDraftInput
                     id={`${uid}-fuel`}
@@ -977,7 +1130,7 @@ export const EnclosGaugeCard: React.FC<{
                     max={MAX_FUEL}
                     step={100}
                     liveCommit
-                    ariaLabel={`Carburant (${gauge.label})`}
+                    ariaLabel={isEn ? `Fuel (${gaugeLabel})` : `Carburant (${gaugeLabel})`}
                     value={displayedFuel}
                     onCommit={commitFuelEdit}
                     className="w-24 rounded border border-white/10 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
@@ -988,7 +1141,7 @@ export const EnclosGaugeCard: React.FC<{
                 <div
                   className="inline-flex rounded-md border border-white/10 bg-[#0c0d10] p-0.5"
                   role="group"
-                  aria-label={`Mode de consommation ${gauge.label}`}
+                  aria-label={isEn ? `Drain mode ${gaugeLabel}` : `Mode de consommation ${gaugeLabel}`}
                 >
                   <button
                     type="button"
@@ -1000,12 +1153,16 @@ export const EnclosGaugeCard: React.FC<{
                         : 'border border-transparent text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Naturelle
+                    {isEn ? 'Natural' : 'Naturelle'}
                   </button>
                   <button
                     type="button"
                     aria-pressed={gs.mode === 'maintained'}
-                    title="Suppose que vous réapprovisionnez pour rester au palier actuel"
+                    title={
+                      isEn
+                        ? 'Assumes you refill to stay at the current tier'
+                        : 'Suppose que vous réapprovisionnez pour rester au palier actuel'
+                    }
                     onClick={() => updateGaugeMode(gauge.key, 'maintained')}
                     className={`inline-flex min-h-7 items-center justify-center rounded px-2.5 py-1 text-xs font-semibold transition ${
                       gs.mode === 'maintained'
@@ -1013,7 +1170,7 @@ export const EnclosGaugeCard: React.FC<{
                         : 'border border-transparent text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Maintenu
+                    {isEn ? 'Maintained' : 'Maintenu'}
                   </button>
                 </div>
               </div>
@@ -1027,7 +1184,7 @@ export const EnclosGaugeCard: React.FC<{
                     max={MAX_FUEL}
                     step={100}
                     value={displayedFuel}
-                    aria-label={`Niveau carburant ${gauge.label}`}
+                    aria-label={isEn ? `Fuel level ${gaugeLabel}` : `Niveau carburant ${gaugeLabel}`}
                     onChange={(e) => commitFuelEdit(Number(e.target.value))}
                     className="dofus-slider relative z-10"
                     style={sliderStyle(fuelPct, 0, 100, gauge.color)}
@@ -1059,7 +1216,7 @@ export const EnclosGaugeCard: React.FC<{
                       <button
                         key={snap.value}
                         type="button"
-                        title={snap.title}
+                        title={isEn ? snap.titleEn : snap.titleFr}
                         onClick={() => commitFuelEdit(snap.value)}
                         style={posStyle}
                         className={`absolute top-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums whitespace-nowrap transition ${
@@ -1081,9 +1238,9 @@ export const EnclosGaugeCard: React.FC<{
 
               <div className="flex justify-end text-xs text-zinc-400 tabular-nums">
                 {drain.curTier ? (
-                  <span>Vide dans {fmtDuration(drain.emptySec)}</span>
+                  <span>{isEn ? `Empty in ${fmtDuration(drain.emptySec, locale)}` : `Vide dans ${fmtDuration(drain.emptySec, locale)}`}</span>
                 ) : (
-                  <span>Jauge vide</span>
+                  <span>{isEn ? 'Empty gauge' : 'Jauge vide'}</span>
                 )}
               </div>
             </div>
@@ -1096,7 +1253,7 @@ export const EnclosGaugeCard: React.FC<{
                     htmlFor={`${uid}-stat`}
                     className="text-sm font-semibold text-zinc-300"
                   >
-                    Monture
+                    {isEn ? 'Mount' : 'Monture'}
                   </label>
                   <NumericDraftInput
                     id={`${uid}-stat`}
@@ -1104,12 +1261,12 @@ export const EnclosGaugeCard: React.FC<{
                     max={MAX_STAT}
                     step={10}
                     liveCommit
-                    ariaLabel={`État actuel monture ${gauge.label}`}
+                    ariaLabel={isEn ? `Current mount value ${gaugeLabel}` : `État actuel monture ${gaugeLabel}`}
                     value={statCur}
                     onCommit={(val) => updateStatCur(gauge.key, val)}
                     className="w-24 rounded border border-white/10 bg-[#0c0d10] px-2 py-1 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
                   />
-                  <span className="font-mono text-xs text-zinc-400">/ 20 000</span>
+                  <span className="font-mono text-xs text-zinc-400">{isEn ? '/ 20,000' : '/ 20 000'}</span>
                 </div>
 
                 {/* Slider Monture avec graduations cliquables intégrées (0, 5k, 10k, 15k) */}
@@ -1121,7 +1278,7 @@ export const EnclosGaugeCard: React.FC<{
                       max={MAX_STAT}
                       step={10}
                       value={statCur}
-                      aria-label={`Slider monture ${gauge.label}`}
+                      aria-label={isEn ? `Mount slider ${gaugeLabel}` : `Slider monture ${gaugeLabel}`}
                       onChange={(e) => updateStatCur(gauge.key, Number(e.target.value))}
                       className="dofus-slider relative z-10"
                       style={sliderStyle(statCur, 0, MAX_STAT, gauge.color)}
@@ -1148,7 +1305,7 @@ export const EnclosGaugeCard: React.FC<{
                         <button
                           key={snap.value}
                           type="button"
-                          title={snap.title}
+                          title={isEn ? snap.titleEn : snap.titleFr}
                           onClick={() => updateStatCur(gauge.key, snap.value)}
                           style={posStyle}
                           className={`absolute top-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums whitespace-nowrap transition ${
@@ -1159,7 +1316,7 @@ export const EnclosGaugeCard: React.FC<{
                               : 'border-transparent text-zinc-400 hover:border-white/15 hover:bg-[#1a1d24] hover:text-zinc-100'
                           }`}
                         >
-                          {snap.label}
+                          {isEn ? snap.labelEn : snap.label}
                         </button>
                       );
                     })}
@@ -1172,7 +1329,7 @@ export const EnclosGaugeCard: React.FC<{
               <div className="border-t border-white/10 pt-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-300">
-                    <span>Sérénité du lot</span>
+                    <span>{isEn ? 'Batch serenity' : 'Sérénité du lot'}</span>
                     {liveBatch && (
                       <span className="inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[0.6875rem] font-bold text-emerald-300 tabular-nums">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -1183,7 +1340,11 @@ export const EnclosGaugeCard: React.FC<{
                   </span>
                   <span className="font-mono text-xs text-zinc-400 tabular-nums">
                     {displayedMax - displayedMin > 0
-                      ? `Écart ${fmtNum(displayedMax - displayedMin)}`
+                      ? isEn
+                        ? `Spread ${fmtNum(displayedMax - displayedMin, locale)}`
+                        : `Écart ${fmtNum(displayedMax - displayedMin, locale)}`
+                      : isEn
+                      ? '1 value'
                       : '1 valeur'}
                   </span>
                 </div>
@@ -1203,11 +1364,15 @@ export const EnclosGaugeCard: React.FC<{
                     <div className="flex h-full w-full overflow-hidden rounded">
                       <div
                         className="w-[30%] border-r border-[#0c0d10] bg-rose-500/12 flex items-center justify-center"
-                        title="Endurance seule (−5 000 à −2 001)"
+                        title={
+                          isEn
+                            ? 'Stamina only (−5,000 to −2,001)'
+                            : 'Endurance seule (−5 000 à −2 001)'
+                        }
                       >
                         <DofusAssetIcon
                           src={SERENITY_MOOD_ASSETS[1].src}
-                          alt={SERENITY_MOOD_ASSETS[1].alt}
+                          alt={getSerenityMoodAlt(1, isEn)}
                           size={16}
                           className="h-4 w-4 opacity-85"
                           fallback={<span className="font-mono text-[0.625rem] font-bold text-rose-300">:(</span>}
@@ -1215,11 +1380,11 @@ export const EnclosGaugeCard: React.FC<{
                       </div>
                       <div
                         className="w-[20%] border-r border-[#0c0d10] bg-indigo-400/18 flex items-center justify-center"
-                        title="État :( violet — Endurance + Maturité (−2 000 à −1)"
+                        title={getSerZoneTooltip('neg2k_0', locale)}
                       >
                         <DofusAssetIcon
                           src={SERENITY_MOOD_ASSETS[2].src}
-                          alt={SERENITY_MOOD_ASSETS[2].alt}
+                          alt={getSerenityMoodAlt(2, isEn)}
                           size={16}
                           className="h-4 w-4"
                           fallback={<span className="font-mono text-[0.625rem] font-bold text-indigo-300">:(</span>}
@@ -1227,11 +1392,11 @@ export const EnclosGaugeCard: React.FC<{
                       </div>
                       <div
                         className="w-[20%] border-r border-[#0c0d10] bg-fuchsia-400/18 flex items-center justify-center"
-                        title="État :) rose — Amour + Maturité (0 à +2 000)"
+                        title={getSerZoneTooltip('0_pos2k', locale)}
                       >
                         <DofusAssetIcon
                           src={SERENITY_MOOD_ASSETS[3].src}
-                          alt={SERENITY_MOOD_ASSETS[3].alt}
+                          alt={getSerenityMoodAlt(3, isEn)}
                           size={16}
                           className="h-4 w-4"
                           fallback={<span className="font-mono text-[0.625rem] font-bold text-fuchsia-300">:)</span>}
@@ -1239,11 +1404,15 @@ export const EnclosGaugeCard: React.FC<{
                       </div>
                       <div
                         className="w-[30%] bg-emerald-500/12 flex items-center justify-center"
-                        title="État :D vert — Amour seul (+2 001 à +5 000)"
+                        title={
+                          isEn
+                            ? ':D green mood — Love only (+2,001 to +5,000)'
+                            : 'État :D vert — Amour seul (+2 001 à +5 000)'
+                        }
                       >
                         <DofusAssetIcon
                           src={SERENITY_MOOD_ASSETS[4].src}
-                          alt={SERENITY_MOOD_ASSETS[4].alt}
+                          alt={getSerenityMoodAlt(4, isEn)}
                           size={16}
                           className="h-4 w-4 opacity-85"
                           fallback={<span className="font-mono text-[0.625rem] font-bold text-emerald-300">:D</span>}
@@ -1261,7 +1430,11 @@ export const EnclosGaugeCard: React.FC<{
                           serPct(serPlan.rawTgtMax) - serPct(serPlan.rawTgtMin)
                         )}%`,
                       }}
-                      title={`Zone cible : ${SER_ZONE_META[serZone].label}`}
+                      title={
+                        isEn
+                          ? `Target zone: ${SER_ZONE_META[serZone].shortLabel}`
+                          : `Zone cible : ${SER_ZONE_META[serZone].label}`
+                      }
                     />
 
                     {/* Barre de plage actuelle [displayedMin .. displayedMax] en ambre : corps = main (déplacer), bords = ↔ (redimensionner / inverser) */}
@@ -1270,7 +1443,7 @@ export const EnclosGaugeCard: React.FC<{
                       onPointerMove={handleDragMove}
                       onPointerUp={handleDragEnd}
                       onPointerCancel={handleDragEnd}
-                      title="Glissez la barre pour déplacer le lot"
+                      title={isEn ? 'Drag bar to shift the batch' : 'Glissez la barre pour déplacer le lot'}
                       className={`absolute top-0.5 bottom-0.5 z-20 rounded-sm border-y border-[#f5b82e] bg-[#f5b82e]/32 shadow-[0_0_0_1px_rgba(12,13,16,0.45)] ${
                         dragState?.mode === 'edge'
                           ? 'cursor-ew-resize'
@@ -1291,7 +1464,7 @@ export const EnclosGaugeCard: React.FC<{
                       {/* Poignée gauche (curseur ↔, peut traverser la borne opposée) */}
                       <div
                         role="slider"
-                        aria-label={`Poignée Min (${fmtSer(displayedMin)})`}
+                        aria-label={isEn ? `Min handle (${fmtSer(displayedMin, locale)})` : `Poignée Min (${fmtSer(displayedMin, locale)})`}
                         aria-valuemin={-5000}
                         aria-valuemax={5000}
                         aria-valuenow={displayedMin}
@@ -1299,7 +1472,7 @@ export const EnclosGaugeCard: React.FC<{
                         onPointerMove={handleDragMove}
                         onPointerUp={handleDragEnd}
                         onPointerCancel={handleDragEnd}
-                        title="Glissez pour ajuster la borne Min"
+                        title={isEn ? 'Drag to adjust Min bound' : 'Glissez pour ajuster la borne Min'}
                         className="absolute -left-1.5 top-0 bottom-0 z-30 flex w-3 cursor-ew-resize items-center justify-start"
                       >
                         <span
@@ -1312,7 +1485,7 @@ export const EnclosGaugeCard: React.FC<{
                       {/* Poignée droite (curseur ↔, peut traverser la borne opposée) */}
                       <div
                         role="slider"
-                        aria-label={`Poignée Max (${fmtSer(displayedMax)})`}
+                        aria-label={isEn ? `Max handle (${fmtSer(displayedMax, locale)})` : `Poignée Max (${fmtSer(displayedMax, locale)})`}
                         aria-valuemin={-5000}
                         aria-valuemax={5000}
                         aria-valuenow={displayedMax}
@@ -1320,7 +1493,7 @@ export const EnclosGaugeCard: React.FC<{
                         onPointerMove={handleDragMove}
                         onPointerUp={handleDragEnd}
                         onPointerCancel={handleDragEnd}
-                        title="Glissez pour ajuster la borne Max"
+                        title={isEn ? 'Drag to adjust Max bound' : 'Glissez pour ajuster la borne Max'}
                         className="absolute -right-1.5 top-0 bottom-0 z-30 flex w-3 cursor-ew-resize items-center justify-end"
                       >
                         <span
@@ -1341,7 +1514,11 @@ export const EnclosGaugeCard: React.FC<{
                             key={w.index}
                             className="pointer-events-none absolute top-0.5 bottom-0.5 z-30 border-l-2 border-dashed border-[#0c0d10]/85"
                             style={{ left: `${serPct(cutVal)}%` }}
-                            title={`Coupe Vague ${w.index}/${serPlan.waves.length} (${fmtSer(cutVal)})`}
+                            title={
+                              isEn
+                                ? `Wave ${w.index}/${serPlan.waves.length} split (${fmtSer(cutVal, locale)})`
+                                : `Coupe Vague ${w.index}/${serPlan.waves.length} (${fmtSer(cutVal, locale)})`
+                            }
                           />
                         );
                       })}
@@ -1359,7 +1536,7 @@ export const EnclosGaugeCard: React.FC<{
                             key={w.id}
                             className="pointer-events-none absolute top-0.5 bottom-0.5 z-30 border-l-2 border-dashed border-[#0c0d10]/85"
                             style={{ left: `${serPct(liveCut)}%` }}
-                            title={`Coupe ${w.shortLabel} (${fmtSer(liveCut)})`}
+                            title={isEn ? `Split ${w.shortLabel} (${fmtSer(liveCut, locale)})` : `Coupe ${w.shortLabel} (${fmtSer(liveCut, locale)})`}
                           />
                         );
                       })}
@@ -1393,7 +1570,7 @@ export const EnclosGaugeCard: React.FC<{
                       max={5000}
                       step={10}
                       liveCommit
-                      ariaLabel={`Sérénité minimum du lot ${gauge.label}`}
+                      ariaLabel={isEn ? `Batch minimum serenity ${gaugeLabel}` : `Sérénité minimum du lot ${gaugeLabel}`}
                       value={
                         dragState
                           ? dragState.min
@@ -1435,7 +1612,7 @@ export const EnclosGaugeCard: React.FC<{
                       max={5000}
                       step={10}
                       liveCommit
-                      ariaLabel={`Sérénité maximum du lot ${gauge.label}`}
+                      ariaLabel={isEn ? `Batch maximum serenity ${gaugeLabel}` : `Sérénité maximum du lot ${gaugeLabel}`}
                       value={
                         dragState
                           ? dragState.max
@@ -1467,21 +1644,22 @@ export const EnclosGaugeCard: React.FC<{
                 {isSerRangeInverted && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
                     <span className="tabular-nums">
-                      Bornes inversées — calculées comme [{fmtSer(displayedMin)} ..{' '}
-                      {fmtSer(displayedMax)}].
+                      {isEn
+                        ? `Inverted bounds — calculated as [${fmtSer(displayedMin, locale)} .. ${fmtSer(displayedMax, locale)}].`
+                        : `Bornes inversées — calculées comme [${fmtSer(displayedMin, locale)} .. ${fmtSer(displayedMax, locale)}].`}
                     </span>
                     <button
                       type="button"
                       onClick={() => setSerRange(gauge.key, displayedMin, displayedMax)}
                       className="rounded border border-amber-400/50 bg-[#1a1d24] px-2 py-0.5 text-[0.6875rem] font-semibold text-amber-100 hover:bg-amber-500/20"
                     >
-                      Inverser
+                      {isEn ? 'Swap' : 'Inverser'}
                     </button>
                   </div>
                 )}
 
                 {/* 2 zones cibles (auto-bascule Sér−/Sér+ au clic) */}
-                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Zone cible de sérénité">
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label={isEn ? 'Target serenity zone' : 'Zone cible de sérénité'}>
                   {SER_ZONE_ORDER.map((zk) => {
                     const meta = SER_ZONE_META[zk];
                     const isMatch = serZone === zk;
@@ -1490,7 +1668,7 @@ export const EnclosGaugeCard: React.FC<{
                         key={zk}
                         type="button"
                         aria-pressed={isMatch}
-                        title={meta.tooltip}
+                        title={getSerZoneTooltip(zk, locale)}
                         onClick={() => selectSerZone(gauge.key, zk)}
                         className={`flex min-h-9 flex-col items-center justify-center gap-0.5 rounded border px-1.5 py-1 text-center transition ${
                           isMatch
@@ -1507,7 +1685,7 @@ export const EnclosGaugeCard: React.FC<{
                               <DofusAssetIcon
                                 key={m}
                                 src={SERENITY_MOOD_ASSETS[m].src}
-                                alt={SERENITY_MOOD_ASSETS[m].alt}
+                                alt={getSerenityMoodAlt(m, isEn)}
                                 size={13}
                                 className="h-3.5 w-3.5"
                                 fallback={
@@ -1552,7 +1730,11 @@ export const EnclosGaugeCard: React.FC<{
                                 />
                                 <span>
                                   {w.waveCount && w.waveCount > 1
-                                    ? `Vague ${w.waveIndex}/${w.waveCount}`
+                                    ? isEn
+                                      ? `Wave ${w.waveIndex}/${w.waveCount}`
+                                      : `Vague ${w.waveIndex}/${w.waveCount}`
+                                    : isEn
+                                    ? 'Single wave'
                                     : '1 seule vague'}
                                 </span>
                               </span>
@@ -1563,11 +1745,11 @@ export const EnclosGaugeCard: React.FC<{
                                   onClick={() => acknowledgeSerWave(w.id)}
                                   className="min-h-6 rounded border border-emerald-400/50 bg-[#1a1d24] px-2 py-0.5 text-[0.6875rem] font-bold text-emerald-200 transition hover:bg-emerald-500/20"
                                 >
-                                  Vague retirée
+                                  {isEn ? 'Wave removed' : 'Vague retirée'}
                                 </button>
                               ) : (
                                 <span className="font-mono font-bold text-zinc-100">
-                                  {fmtEta(wRemSec, true)}
+                                  {fmtEta(wRemSec, true, undefined, locale)}
                                 </span>
                               )}
                             </div>
@@ -1577,7 +1759,7 @@ export const EnclosGaugeCard: React.FC<{
                                 {w.mood && (
                                   <DofusAssetIcon
                                     src={SERENITY_MOOD_ASSETS[w.mood].src}
-                                    alt={SERENITY_MOOD_ASSETS[w.mood].alt}
+                                    alt={getSerenityMoodAlt(w.mood, isEn)}
                                     size={14}
                                     className="h-3.5 w-3.5 shrink-0"
                                   />
@@ -1587,7 +1769,7 @@ export const EnclosGaugeCard: React.FC<{
                                   {!w.done && (
                                     <span className="font-mono text-zinc-200 tabular-nums">
                                       {' '}
-                                      dans {fmtDurationCompact(wRemSec)}
+                                      {isEn ? 'in' : 'dans'} {fmtDurationCompact(wRemSec, locale)}
                                     </span>
                                   )}
                                 </span>
@@ -1598,7 +1780,9 @@ export const EnclosGaugeCard: React.FC<{
                       })}
                     </div>
                     <p className="text-xs text-zinc-400">
-                      Modifiez Min / Max si de nouvelles montures arrivent après un retrait.
+                      {isEn
+                        ? 'Update Min / Max if new mounts are added after a removal.'
+                        : 'Modifiez Min / Max si de nouvelles montures arrivent après un retrait.'}
                     </p>
                   </div>
                 ) : (
@@ -1618,22 +1802,28 @@ export const EnclosGaugeCard: React.FC<{
                               />
                               <span>
                                 {serPlan.waves.length > 1
-                                  ? `Vague ${w.index}/${serPlan.waves.length}`
+                                  ? isEn
+                                    ? `Wave ${w.index}/${serPlan.waves.length}`
+                                    : `Vague ${w.index}/${serPlan.waves.length}`
+                                  : isEn
+                                  ? 'Single wave'
                                   : '1 seule vague'}
                               </span>
                               <span className="font-mono text-zinc-400">
                                 {serPlan.dir > 0 ? '+' : '−'}
-                                {fmtNum(w.cumPts)} pts
+                                {fmtNum(w.cumPts, locale)} pts
                               </span>
                             </span>
 
                             {w.ok ? (
                               <span className="font-mono font-bold text-zinc-100">
-                                {fmtEta(w.cumSec, true)}
+                                {fmtEta(w.cumSec, true, undefined, locale)}
                               </span>
                             ) : (
                               <span className="font-mono font-bold text-rose-400">
-                                Panne (−{fmtNum(w.shortage)} pts)
+                                {isEn
+                                  ? `Empty (−${fmtNum(w.shortage, locale)} pts)`
+                                  : `Panne (−${fmtNum(w.shortage, locale)} pts)`}
                               </span>
                             )}
                           </div>
@@ -1643,7 +1833,7 @@ export const EnclosGaugeCard: React.FC<{
                               {w.mood && (
                                 <DofusAssetIcon
                                   src={SERENITY_MOOD_ASSETS[w.mood].src}
-                                  alt={SERENITY_MOOD_ASSETS[w.mood].alt}
+                                  alt={getSerenityMoodAlt(w.mood, isEn)}
                                   size={14}
                                   className="h-3.5 w-3.5 shrink-0"
                                 />
@@ -1653,14 +1843,14 @@ export const EnclosGaugeCard: React.FC<{
                                 {w.ok ? (
                                   <span className="font-mono text-zinc-200 tabular-nums">
                                     {' '}
-                                    dans {fmtDurationCompact(w.cumSec)}
+                                    {isEn ? 'in' : 'dans'} {fmtDurationCompact(w.cumSec, locale)}
                                   </span>
                                 ) : null}
                               </span>
                             </span>
                             {w.index > 1 && w.ok && (
                               <span className="font-mono text-zinc-400 tabular-nums">
-                                +{fmtDurationCompact(w.stepSec)}
+                                +{fmtDurationCompact(w.stepSec, locale)}
                               </span>
                             )}
                           </div>
@@ -1678,7 +1868,11 @@ export const EnclosGaugeCard: React.FC<{
                   (serPlan.effectiveMargin > 0 || serPlan.marginReduced) && (
                     <p className="text-xs text-zinc-400">
                       {serPlan.marginReduced
-                        ? `Marge de ${state.serSafetyMargin} pts désactivée (ajouterait 1 vague).`
+                        ? isEn
+                          ? `${state.serSafetyMargin}-pt margin disabled (would add 1 wave).`
+                          : `Marge de ${state.serSafetyMargin} pts désactivée (ajouterait 1 vague).`
+                        : isEn
+                        ? `Multi-wave margin ±${serPlan.effectiveMargin} pts included (Settings).`
                         : `Marge multi-vagues ±${serPlan.effectiveMargin} pts incluse (Réglages).`}
                     </p>
                   )}
@@ -1688,9 +1882,11 @@ export const EnclosGaugeCard: React.FC<{
             {gauge.type === 'xp' && (
               <div className="border-t border-white/10 pt-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-zinc-300">Niveau &amp; XP</span>
+                  <span className="text-sm font-semibold text-zinc-300">
+                    {isEn ? 'Level & XP' : 'Niveau & XP'}
+                  </span>
                   <div className="font-mono text-xs text-zinc-400 tabular-nums">
-                    ×2: <strong className="text-zinc-200">{fmtPct(xpRawChance)}</strong>
+                    ×2: <strong className="text-zinc-200">{fmtPct(xpRawChance, locale)}</strong>
                     {' · '}
                     +Opti:{' '}
                     <strong
@@ -1698,7 +1894,7 @@ export const EnclosGaugeCard: React.FC<{
                         xpOptiChance >= 100 ? 'text-emerald-400' : 'text-zinc-100'
                       }
                     >
-                      {fmtPct(xpOptiChance)}
+                      {fmtPct(xpOptiChance, locale)}
                     </strong>
                   </div>
                 </div>
@@ -1708,14 +1904,14 @@ export const EnclosGaugeCard: React.FC<{
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-1">
                       <label htmlFor={`${uid}-xplvl`} className="text-xs text-zinc-400">
-                        Niv. actuel
+                        {isEn ? 'Current lv.' : 'Niv. actuel'}
                       </label>
                       <NumericDraftInput
                         id={`${uid}-xplvl`}
                         min={1}
                         max={199}
                         liveCommit
-                        ariaLabel="Niveau actuel de la monture (nombre)"
+                        ariaLabel={isEn ? 'Current mount level (number)' : 'Niveau actuel de la monture (nombre)'}
                         value={xpLevel}
                         onCommit={(val) => updateXp('xpLevel', val)}
                         className="w-16 rounded border border-white/10 bg-[#0c0d10] px-2 py-0.5 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
@@ -1726,7 +1922,7 @@ export const EnclosGaugeCard: React.FC<{
                       min={1}
                       max={199}
                       value={xpLevel}
-                      aria-label="Niveau actuel de la monture"
+                      aria-label={isEn ? 'Current mount level' : 'Niveau actuel de la monture'}
                       onChange={(e) => updateXp('xpLevel', Number(e.target.value))}
                       className="dofus-slider"
                       style={sliderStyle(xpLevel, 1, 199, gauge.color)}
@@ -1739,14 +1935,14 @@ export const EnclosGaugeCard: React.FC<{
                         htmlFor={`${uid}-xptgt`}
                         className="text-xs font-semibold text-zinc-200"
                       >
-                        Cible
+                        {isEn ? 'Target' : 'Cible'}
                       </label>
                       <NumericDraftInput
                         id={`${uid}-xptgt`}
                         min={Math.min(200, xpLevel + 1)}
                         max={200}
                         liveCommit
-                        ariaLabel="Niveau cible de la monture (nombre)"
+                        ariaLabel={isEn ? 'Target mount level (number)' : 'Niveau cible de la monture (nombre)'}
                         value={xpTarget}
                         onCommit={(val) => updateXp('xpTarget', val)}
                         className="w-16 rounded border border-white/25 bg-[#0c0d10] px-2 py-0.5 text-right font-mono text-sm font-bold text-zinc-100 tabular-nums focus:border-[#f5b82e] focus:outline-none"
@@ -1757,7 +1953,7 @@ export const EnclosGaugeCard: React.FC<{
                       min={Math.min(200, xpLevel + 1)}
                       max={200}
                       value={xpTarget}
-                      aria-label="Niveau cible de la monture"
+                      aria-label={isEn ? 'Target mount level' : 'Niveau cible de la monture'}
                       onChange={(e) => updateXp('xpTarget', Number(e.target.value))}
                       className="dofus-slider"
                       style={sliderStyle(xpTarget, Math.min(200, xpLevel + 1), 200, '#e4e4e7')}
@@ -1768,10 +1964,10 @@ export const EnclosGaugeCard: React.FC<{
                 <details className="group rounded border border-white/10 bg-[#0c0d10] p-2">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-1 py-0.5 text-xs select-none">
                     <span className="font-bold text-zinc-300 group-open:text-zinc-100">
-                      Paliers XP &amp; rentabilité (cliquer = cible)
+                      {isEn ? 'XP milestones & efficiency (click = target)' : 'Paliers XP & rentabilité (cliquer = cible)'}
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-400 tabular-nums">
-                      <span>Cible {xpTarget}</span>
+                      <span>{isEn ? `Target ${xpTarget}` : `Cible ${xpTarget}`}</span>
                       <ChevronDown className="h-3.5 w-3.5 transition-transform duration-150 group-open:rotate-180" />
                     </span>
                   </summary>
@@ -1779,11 +1975,11 @@ export const EnclosGaugeCard: React.FC<{
                     <table className="w-full border-collapse text-xs tabular-nums">
                       <thead>
                         <tr className="border-b border-white/10 text-zinc-400">
-                          <th className="py-1 px-1 text-left font-semibold">Palier</th>
-                          <th className="py-1 px-1 text-right font-semibold">Durée / Heure</th>
-                          <th className="py-1 px-1 text-right font-semibold">Gén. ×2 / +Opti</th>
+                          <th className="py-1 px-1 text-left font-semibold">{isEn ? 'Tier' : 'Palier'}</th>
+                          <th className="py-1 px-1 text-right font-semibold">{isEn ? 'Duration / ETA' : 'Durée / Heure'}</th>
+                          <th className="py-1 px-1 text-right font-semibold">{isEn ? 'Gen. ×2 / +Opti' : 'Gén. ×2 / +Opti'}</th>
                           <th className="hidden sm:table-cell py-1 px-1 text-right font-semibold">
-                            Coût (+1 %)
+                            {isEn ? 'Cost (+1%)' : 'Coût (+1 %)'}
                           </th>
                         </tr>
                       </thead>
@@ -1822,7 +2018,7 @@ export const EnclosGaugeCard: React.FC<{
                                     if (lvl > xpLevel && lvl <= 200) updateXp('xpTarget', lvl);
                                   }}
                                   disabled={lvl <= xpLevel || lvl > 200}
-                                  aria-label={`Définir le palier cible niveau ${lvl}`}
+                                  aria-label={isEn ? `Set target level ${lvl}` : `Définir le palier cible niveau ${lvl}`}
                                   className={`inline-flex items-center text-left hover:underline focus:underline focus:outline-none disabled:cursor-default disabled:no-underline ${
                                     isTgt ? 'font-bold text-white' : 'font-semibold text-zinc-200'
                                   }`}
@@ -1832,7 +2028,7 @@ export const EnclosGaugeCard: React.FC<{
                                     <span
                                       className={`ml-1 rounded border px-1 py-0.5 text-[0.6875rem] leading-none font-bold ${meta.cls}`}
                                     >
-                                      {meta.tag}
+                                      {getXpMilestoneTag(lvl, locale)}
                                     </span>
                                   )}
                                 </button>
@@ -1841,15 +2037,15 @@ export const EnclosGaugeCard: React.FC<{
                                 {rowSim.ok ? (
                                   <span>
                                     <strong className="text-zinc-100">
-                                      {fmtDurationCompact(rowSim.totalSec)}
+                                      {fmtDurationCompact(rowSim.totalSec, locale)}
                                     </strong>
                                     <span className="text-zinc-400"> · </span>
                                     <span className="font-semibold text-zinc-300">
-                                      {fmtEta(rowSim.totalSec, true)}
+                                      {fmtEta(rowSim.totalSec, true, undefined, locale)}
                                     </span>
                                   </span>
                                 ) : (
-                                  <span className="font-bold text-rose-400">Panne</span>
+                                  <span className="font-bold text-rose-400">{isEn ? 'Empty' : 'Panne'}</span>
                                 )}
                               </td>
                               <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
@@ -1858,7 +2054,7 @@ export const EnclosGaugeCard: React.FC<{
                                     cRaw >= 80 ? 'font-bold text-zinc-100' : 'text-zinc-300'
                                   }
                                 >
-                                  {fmtPct(cRaw)}
+                                  {fmtPct(cRaw, locale)}
                                 </span>
                                 <span className="text-zinc-400"> / </span>
                                 <span
@@ -1870,13 +2066,13 @@ export const EnclosGaugeCard: React.FC<{
                                       : 'text-zinc-300'
                                   }
                                 >
-                                  {fmtPct(cOpti)}
+                                  {fmtPct(cOpti, locale)}
                                 </span>
                               </td>
                               <td className="hidden sm:table-cell py-1 px-1 text-right font-mono whitespace-nowrap">
-                                <span className="text-zinc-400">+{fmtCompactXp(req)}</span>
+                                <span className="text-zinc-400">+{fmtCompactXp(req, locale)}</span>
                                 <span className="text-zinc-400"> · </span>
-                                <span className={costCls}>{fmtCompactXp(xpPerOnePct)}</span>
+                                <span className={costCls}>{fmtCompactXp(xpPerOnePct, locale)}</span>
                               </td>
                             </tr>
                           );

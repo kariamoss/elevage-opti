@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { SPECIES_REGISTRY } from '../../data';
+import { useI18n } from '../../i18n';
 import { useBreedingStore } from '../../store/useBreedingStore';
 import { MountBadge } from '../common/MountBadge';
 import { CaptureTravelCommand } from '../common/CaptureTravelCommand';
@@ -18,6 +19,11 @@ export const LineageExplorer: React.FC = () => {
   const meta = SPECIES_REGISTRY[sp];
   const stock = state.stocks[sp];
   const ach = state.achievements[sp];
+  const { locale, t, getSpeciesName, formatStats } = useI18n();
+  const isEn = locale === 'en';
+  const spSingle = getSpeciesName(sp, false);
+  const spPlural = getSpeciesName(sp, true);
+  const captureZoneLabel = t(`zone.${sp}`);
 
   const [selectedId, setSelectedId] = useState<string>(() => {
     const firstG3 = meta.nodes.find((n) => n.generation === 3);
@@ -43,11 +49,14 @@ export const LineageExplorer: React.FC = () => {
 
   const getCountLabel = (id: string) => {
     const sc = stock[id];
-    if (!sc) return '0 Féc · 0 Enc · 0 Sté';
+    const fecLbl = isEn ? 'Fert' : 'Féc';
+    const ferLbl = isEn ? 'Pad' : 'Enc';
+    const steLbl = isEn ? 'Ster' : 'Sté';
+    if (!sc) return `0 ${fecLbl} · 0 ${ferLbl} · 0 ${steLbl}`;
     const fec = sc.fecond.M + sc.fecond.F;
     const fer = sc.fertile.M + sc.fertile.F;
     const ste = sc.sterile.M + sc.sterile.F;
-    return `${fec} Féc · ${fer} Enc · ${ste} Sté`;
+    return `${fec} ${fecLbl} · ${fer} ${ferLbl} · ${ste} ${steLbl}`;
   };
 
   return (
@@ -58,17 +67,17 @@ export const LineageExplorer: React.FC = () => {
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
           <input
             type="text"
-            aria-label={`Rechercher une monture ${meta.singularPrefix}`}
+            aria-label={isEn ? `Search a ${spSingle}` : `Rechercher une monture ${meta.singularPrefix}`}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={`Choisir ${meta.singularPrefix}...`}
+            placeholder={isEn ? `Choose a ${spSingle}...` : `Choisir ${meta.singularPrefix}...`}
             className="w-full rounded-md border border-white/10 bg-[#0c0d10] py-2 pl-9 pr-8 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.28] focus:outline-none"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
-              aria-label="Effacer la recherche"
+              aria-label={isEn ? 'Clear search' : 'Effacer la recherche'}
               className="absolute right-2 top-2 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
             >
               <X className="h-4 w-4" />
@@ -78,7 +87,7 @@ export const LineageExplorer: React.FC = () => {
 
         <div
           role="group"
-          aria-label="Filtrer par génération"
+          aria-label={isEn ? 'Filter by generation' : 'Filtrer par génération'}
           className="grid grid-cols-6 gap-1.5"
         >
           <button
@@ -91,7 +100,7 @@ export const LineageExplorer: React.FC = () => {
                 : 'border-white/10 bg-[#1a1d24] text-zinc-400 hover:border-white/20 hover:text-[#f4f4f5]'
             }`}
           >
-            Tous
+            {isEn ? 'All' : 'Tous'}
           </button>
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((g) => {
             const isActive = genFilter === g;
@@ -116,7 +125,7 @@ export const LineageExplorer: React.FC = () => {
         <div className="max-h-[min(65vh,680px)] space-y-1 overflow-y-auto pr-1">
           {filteredList.length === 0 ? (
             <p className="rounded-md border border-white/10 bg-[#0c0d10] px-3 py-4 text-center text-sm text-zinc-400">
-              Aucune monture trouvée.
+              {t('tree.noMatch')}
             </p>
           ) : (
             filteredList.map((n) => {
@@ -147,7 +156,9 @@ export const LineageExplorer: React.FC = () => {
       <section className="rounded-xl border border-white/10 bg-[#13151a] p-4 sm:p-5 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
           <div className="space-y-2">
-            <h1 className="sr-only">Arbre généalogique — {meta.labelPlural}</h1>
+            <h1 className="sr-only">
+              {t('tree.title')} — {spPlural}
+            </h1>
             <div className="flex flex-wrap items-center gap-2.5">
               <MountBadge node={activeNode} />
               <span className="rounded border border-white/10 bg-[#0c0d10] px-2.5 py-1 font-mono text-xs text-zinc-300 tabular-nums">
@@ -155,8 +166,10 @@ export const LineageExplorer: React.FC = () => {
               </span>
             </div>
             <p className="text-sm text-zinc-400">
-              Bonus Niv. 200 :{' '}
-              <strong className="text-zinc-200">{activeNode.stats.join(' · ')}</strong>
+              {isEn ? 'Lv. 200 Bonus:' : 'Bonus Niv. 200 :'}{' '}
+              <strong className="text-zinc-200">
+                {activeNode.stats.map((s) => formatStats(s)).join(' · ')}
+              </strong>
             </p>
           </div>
 
@@ -172,7 +185,7 @@ export const LineageExplorer: React.FC = () => {
               }}
               className="inline-flex min-h-8 items-center rounded-md bg-[#f5b82e] px-3.5 py-1.5 text-sm font-bold text-[#0c0d10] transition hover:bg-amber-300"
             >
-              Cibler dans le planner
+              {t('tree.focusBtn')}
             </button>
           )}
         </div>
@@ -180,14 +193,25 @@ export const LineageExplorer: React.FC = () => {
         {/* Parent Recipes */}
         <div className="space-y-3">
           <h2 className="text-base font-bold text-zinc-100">
-            Recettes d’obtention ({activeNode.recipes.length})
+            {isEn
+              ? `Breeding recipes (${activeNode.recipes.length})`
+              : `Recettes d’obtention (${activeNode.recipes.length})`}
           </h2>
 
           {activeNode.generation === 1 ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-[#0c0d10] p-3.5 text-sm text-zinc-300">
               <span>
-                Monture de <strong>Génération 1 (sauvage)</strong> : capture avec filet dans la zone{' '}
-                <strong>{meta.captureZone}</strong>.
+                {isEn ? (
+                  <>
+                    <strong>Generation 1 (wild)</strong> mount: capture with a net in{' '}
+                    <strong>{captureZoneLabel}</strong>.
+                  </>
+                ) : (
+                  <>
+                    Monture de <strong>Génération 1 (sauvage)</strong> : capture avec filet dans la zone{' '}
+                    <strong>{captureZoneLabel}</strong>.
+                  </>
+                )}
               </span>
               <CaptureTravelCommand travel={meta.captureTravel} />
             </div>
@@ -230,7 +254,7 @@ export const LineageExplorer: React.FC = () => {
                       </div>
                       {isBest && activeNode.recipes.length > 1 && (
                         <span className="shrink-0 rounded border border-emerald-400/35 bg-[#0c0d10] px-2 py-0.5 text-xs font-semibold text-emerald-300">
-                          Optimale
+                          {isEn ? 'Optimal' : 'Optimale'}
                         </span>
                       )}
                     </div>
@@ -244,12 +268,13 @@ export const LineageExplorer: React.FC = () => {
         {/* Unlocked Children */}
         <div className="space-y-2.5 border-t border-white/10 pt-4">
           <h2 className="text-base font-bold text-zinc-100">
-            Sert de parent pour ({childrenNodes.length} monture
-            {childrenNodes.length > 1 ? 's' : ''})
+            {isEn
+              ? `Used as parent for (${childrenNodes.length} mount${childrenNodes.length > 1 ? 's' : ''})`
+              : `Sert de parent pour (${childrenNodes.length} monture${childrenNodes.length > 1 ? 's' : ''})`}
           </h2>
           {childrenNodes.length === 0 ? (
             <p className="text-sm text-zinc-400">
-              Monture terminale (G10) : aucun croisement supérieur.
+              {t('tree.g10Max')}
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
