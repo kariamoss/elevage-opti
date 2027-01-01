@@ -300,7 +300,7 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
     return (
       <section
         aria-label={isEn ? 'Beginner checklist (collapsed)' : 'Checklist débutant (réduite)'}
-        className="mb-3 flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#13151a] px-3.5 py-1.5 text-xs"
+        className="mb-3 flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.04] px-3.5 py-1.5 text-xs"
       >
         <div className="flex min-w-0 items-center gap-2">
           <span className="font-semibold text-[#f4f4f5]">
@@ -354,10 +354,10 @@ export const BeginnerCompanionBar: React.FC<BeginnerCompanionBarProps> = ({
   return (
     <section
       aria-label={isEn ? 'Step-by-step beginner checklist' : 'Checklist débutant pas-à-pas'}
-      className="mb-4 rounded-xl border border-white/10 bg-[#13151a] px-4 py-3 text-xs"
+      className="mb-4 rounded-xl border border-amber-400/20 bg-amber-500/[0.04] px-4 py-3 text-xs"
     >
       {/* Ligne haute : titre + mini-stepper + contrôles */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/10 pb-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="rounded border border-white/10 bg-[#1a1d24] px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-[#f4f4f5] tabular-nums">
             {isEn ? `Step ${currentStep + 1}/5` : `Étape ${currentStep + 1}/5`}

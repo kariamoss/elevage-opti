@@ -1,4 +1,8 @@
 <p align="center">
+  <sub>Available in English inside the app — switch <strong>FR | EN</strong> in Settings (top right).</sub>
+</p>
+
+<p align="center">
   <a href="https://elevage-opti.pages.dev/">
     <img src="public/icon-256.png" alt="Icône Élevage.opti" width="96" height="96" />
   </a>
@@ -33,6 +37,8 @@ En parallèle, trois onglets dédiés restent accessibles à tout moment :
 - **Succès** : suivi complet de la progression de `G1` à `G10`.
 - **Arbre** : explorateur des lignées et de tous les croisements (y compris les croisements multiples des Muldos et Volkornes), avec possibilité de cibler une couleur précise dans le planner.
 - **Guide** : mémo Dofus 3.7+ illustré avec simulateurs interactifs (chances d'accouplement, clonage, paliers carburant `T1–T4`).
+
+Un **Mode Génétons (G9)** permet également d'optimiser le rendement en génétons (boucle `G9 × G9 → G10`, duplication `G9 × G1` et suivi des porteuses, avec estimation en équivalent puissants parchemins).
 
 ### Mode Enclos & Timers
 
