@@ -49,8 +49,8 @@ export const LineageExplorer: React.FC = () => {
 
   const getCountLabel = (id: string) => {
     const sc = stock[id];
-    const fecLbl = isEn ? 'Fert' : 'Féc';
-    const ferLbl = isEn ? 'Pad' : 'Enc';
+    const fecLbl = isEn ? 'Breed' : 'Féc';
+    const ferLbl = isEn ? 'Fert' : 'Enc';
     const steLbl = isEn ? 'Ster' : 'Sté';
     if (!sc) return `0 ${fecLbl} · 0 ${ferLbl} · 0 ${steLbl}`;
     const fec = sc.fecond.M + sc.fecond.F;

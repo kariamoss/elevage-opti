@@ -822,7 +822,7 @@ export function buildGenetonPlan(
       ? `G9×G9 production active: ${nameA} × ${nameB} → ${nodeName(selectedG10Id)} (+1,000 genetons / success).`
       : loopStatus === 'bootstrapping'
       ? reserveReached
-        ? `Bootstrapping G9 (${nameA} ${activeA}/${prodThreshold} · ${nameB} ${activeB}/${prodThreshold}): reserve reached, production starts at ${prodThreshold}+ (opposite fertile pair).`
+        ? `Bootstrapping G9 (${nameA} ${activeA}/${prodThreshold} · ${nameB} ${activeB}/${prodThreshold}): reserve reached, production starts at ${prodThreshold}+ (opposite breedable pair).`
         : `Bootstrapping G9 (${nameA} ${activeA}/${prodThreshold} · ${nameB} ${activeB}/${prodThreshold}): prioritize duplication and paddock before G9 × G9 → G10.`
       : loopStatus === 'single_g9'
       ? `Only one G9 owned (${missingG9Ids[0] === g9A ? nameB : nameA}): duplication active on it. Raise or acquire ${nodeName(missingG9Ids[0])} to start G9×G9 → G10.`
@@ -1124,7 +1124,7 @@ export function buildGenetonPlan(
       if (g9Set.has(nodeId)) {
         reason = duplicationEnabled
           ? isEn
-            ? `Reserved fertile G9 · awaiting pure G1 (${oppositeSex(sex)}) or G9 partner.`
+            ? `Reserved breedable G9 · awaiting pure G1 (${oppositeSex(sex)}) or G9 partner.`
             : `G9 féconde réservée · en attente de G1 pure (${oppositeSex(sex)}) ou partenaire G9.`
           : isEn
           ? 'Breedable G9 awaiting an opposite-sex G9 partner.'
@@ -1731,8 +1731,8 @@ export function buildGenetonPlan(
           totalRec > 0 ? Math.round((need.recommendedCount / totalRec) * 100) : 100,
         reason: isEn
           ? isImmediate
-            ? `${need.immediateMissing} ${g1Name} ${sexSymbol(need.sex)} missing for fertile G9 / carriers ${sexSymbol(opp)} (after deducting fertile + paddock + clones)${need.pipelineMissing > 0 ? ` · +${need.pipelineMissing} for paddock` : ''}.`
-            : `${need.pipelineMissing} ${g1Name} ${sexSymbol(need.sex)} needed for G9 / carriers ${sexSymbol(opp)} in paddock (after deducting fertile + paddock + clones).`
+            ? `${need.immediateMissing} ${g1Name} ${sexSymbol(need.sex)} missing for breedable G9 / carriers ${sexSymbol(opp)} (after deducting breedable + paddock + clones)${need.pipelineMissing > 0 ? ` · +${need.pipelineMissing} for paddock` : ''}.`
+            : `${need.pipelineMissing} ${g1Name} ${sexSymbol(need.sex)} needed for G9 / carriers ${sexSymbol(opp)} in paddock (after deducting breedable + paddock + clones).`
           : isImmediate
           ? `${need.immediateMissing} ${g1Name} ${sexSymbol(need.sex)} manquante(s) pour les G9 / porteuses ${sexSymbol(opp)} fécondes (après déduction fécondes + enclos + clones)${need.pipelineMissing > 0 ? ` · +${need.pipelineMissing} pour l’enclos` : ''}.`
           : `${need.pipelineMissing} ${g1Name} ${sexSymbol(need.sex)} à prévoir pour les G9 / porteuses ${sexSymbol(opp)} en enclos (après déduction fécondes + enclos + clones).`,

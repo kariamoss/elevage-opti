@@ -283,7 +283,7 @@ export const EnclosurePhase: React.FC<EnclosurePhaseProps> = ({
               >
                 <span>
                   {isEn
-                    ? `Mark all Fertile (${genetonTotal})`
+                    ? `Mark all Breedable (${genetonTotal})`
                     : `Passer en Fécondes (${genetonTotal})`}
                 </span>
                 <ArrowRight className="h-4 w-4" />
@@ -554,7 +554,7 @@ export const EnclosurePhase: React.FC<EnclosurePhaseProps> = ({
                     }`}
                   >
                     <Check className="h-4 w-4 text-emerald-400" />
-                    <span>{isEn ? 'Fertile' : 'Féconde'}</span>
+                    <span>{isEn ? 'Breedable' : 'Féconde'}</span>
                   </button>
                 </div>
               );

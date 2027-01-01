@@ -1424,7 +1424,7 @@ export const MatingPhase: React.FC = () => {
               <span>
                 {isEn ? (
                   <>
-                    Some fertile mounts have an estimated sex: import{' '}
+                    Some breedable mounts have an estimated sex: import{' '}
                     <code className="rounded bg-[#1a1d24] px-1.5 py-0.5 font-mono text-xs text-zinc-100">
                       feconde_male
                     </code>{' '}
@@ -1652,7 +1652,7 @@ export const MatingPhase: React.FC = () => {
               </div>
               <p className="text-xs leading-relaxed text-zinc-400">
                 {isEn
-                  ? `Mate your already fertile G10s one last time before extracting them into ${g10ResourceLabel}: both parents become sterile (value kept) and the G10 baby goes straight to extraction.`
+                  ? `Mate your already breedable G10s one last time before extracting them into ${g10ResourceLabel}: both parents become sterile (value kept) and the G10 baby goes straight to extraction.`
                   : `Accouple tes G10 déjà fécondes une dernière fois avant de les extraire en ${g10ResourceLabel} : les 2 parents passent stériles (valeur conservée) et le bébé G10 part directement à l'extraction.`}
               </p>
             </div>
@@ -1816,7 +1816,7 @@ export const MatingPhase: React.FC = () => {
           <summary className="cursor-pointer text-sm font-semibold text-zinc-300 tabular-nums select-none hover:text-zinc-100">
             <span>
               {isEn
-                ? `Fertile mounts resting this cycle (${restingSummary.total} with no immediate partner)`
+                ? `Breedable mounts resting this cycle (${restingSummary.total} with no immediate partner)`
                 : `Montures fécondes au repos ce tour (${restingSummary.total} sans partenaire immédiat)`}
             </span>
             {restingSummary.groups.some((g) => g.action !== 'none') && (

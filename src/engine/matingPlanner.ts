@@ -1122,15 +1122,15 @@ function buildRestingMountInfo(params: {
     top.oppSterileCount === 0
   ) {
     reason = isEn
-      ? `Waiting for ${partnerTitle} — 0 fertile · 0 in paddock · 1 sterile → capture`
+      ? `Waiting for ${partnerTitle} — 0 breedable · 0 in paddock · 1 sterile → capture`
       : `Attend ${partnerTitle} — 0 fécond · 0 en enclos · 1 stérile → à capturer`;
   } else if (top.engagedFecond > 0 && top.freeFecond === 0) {
     reason = isEn
-      ? `Waiting for ${partnerTitle} — 0 free fertile (${top.engagedFecond} engaged) · ${top.fertileCount} in paddock · ${top.sterileCount} sterile`
+      ? `Waiting for ${partnerTitle} — 0 free breedable (${top.engagedFecond} engaged) · ${top.fertileCount} in paddock · ${top.sterileCount} sterile`
       : `Attend ${partnerTitle} — 0 fécond libre (${top.engagedFecond} engagé${top.engagedFecond > 1 ? 's' : ''}) · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
   } else {
     reason = isEn
-      ? `Waiting for ${partnerTitle} — ${top.freeFecond} fertile · ${top.fertileCount} in paddock · ${top.sterileCount} sterile`
+      ? `Waiting for ${partnerTitle} — ${top.freeFecond} breedable · ${top.fertileCount} in paddock · ${top.sterileCount} sterile`
       : `Attend ${partnerTitle} — ${formatFecondCount(top.freeFecond)} · ${top.fertileCount} en enclos · ${formatSterileCount(top.sterileCount)}`;
   }
 

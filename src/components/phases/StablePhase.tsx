@@ -900,10 +900,10 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                         </div>
                         <div className="flex flex-wrap gap-1.5 font-mono text-xs tabular-nums">
                           <span className="text-emerald-300">
-                            {isEn ? `Fert: ${sum.fecond}` : `Féc: ${sum.fecond}`}
+                            {isEn ? `Breed: ${sum.fecond}` : `Féc: ${sum.fecond}`}
                           </span>
                           <span className="text-sky-300">
-                            {isEn ? `· Pad: ${sum.fertile}` : `· Enclos: ${sum.fertile}`}
+                            {isEn ? `· Fert: ${sum.fertile}` : `· Enclos: ${sum.fertile}`}
                           </span>
                           <span className="text-rose-300">
                             {isEn ? `· Ster: ${sum.sterile}` : `· Sté: ${sum.sterile}`}
@@ -1140,11 +1140,11 @@ export const StablePhase: React.FC<StablePhaseProps> = ({
                     <div className="flex flex-wrap items-center gap-2 ml-auto">
                       <span className="font-mono text-xs text-zinc-300 tabular-nums whitespace-nowrap">
                         <span className="text-emerald-300">
-                          {isEn ? 'Fert.' : 'Féc.'} {cCounts.fecond.M}♂·{cCounts.fecond.F}♀
+                          {isEn ? 'Breed.' : 'Féc.'} {cCounts.fecond.M}♂·{cCounts.fecond.F}♀
                         </span>
                         <span className="mx-1.5 text-zinc-600">·</span>
                         <span className="text-sky-300">
-                          {isEn ? 'Pad.' : 'Encl.'} {cCounts.fertile.M}♂·{cCounts.fertile.F}♀
+                          {isEn ? 'Fert.' : 'Encl.'} {cCounts.fertile.M}♂·{cCounts.fertile.F}♀
                         </span>
                         <span className="mx-1.5 text-zinc-600">·</span>
                         <span className="text-rose-300">
